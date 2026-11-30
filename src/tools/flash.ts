@@ -455,30 +455,51 @@ export function fileSha(p: string): string | null {
   }
 }
 
-function summarizeFlash(args: FlashArgs, pf: FlashPreflight): string {
-  const sha = fileSha(pf.firmware_path);
+/** Overridden blockers read `forced past CODE: ...` in the warnings (applyForce). */
+const FORCED_PREFIX = "forced past ";
+
+/**
+ * The lead of the flash headline when the preflight found something the person
+ * must weigh: how many blockers `force` overrode and how many warnings stand
+ * (a stale build is one of them). Counts, capped at 9, so it stays short and
+ * sits in the headline's fixed part, which is never clipped.
+ */
+export function flashRiskMarker(pf: FlashPreflight): string {
+  const forced = pf.warnings.filter((w) => w.startsWith(FORCED_PREFIX)).length;
+  const others = Math.max(pf.warnings.length - forced, pf.stale && pf.warnings.length === 0 ? 1 : 0);
+  const parts: string[] = [];
+  if (forced > 0) parts.push(`FORCED ${Math.min(forced, 9)}`);
+  if (others > 0) parts.push(`${Math.min(others, 9)} warn`);
+  return parts.length ? `⚠ ${parts.join(", ")} — ` : "";
+}
+
+/**
+ * What the confirmation says about a flash: a headline (marker, object, target),
+ * then the preflight's warnings, then the rest. Pure: the image's SHA-256 and
+ * the ST-Link serial are passed in.
+ */
+export function summarizeFlash(args: FlashArgs, pf: FlashPreflight, sha: string | null, probe: string): string {
   const shaText = sha ? ` (sha256 ${sha.slice(0, 12)}…)` : "";
   const name = fileName(pf.firmware_path);
   const shaShort = sha ? ` (sha256 ${sha.slice(0, 12)})` : "";
+  const lead = flashRiskMarker(pf) + "Flash ";
+  const warn = pf.warnings.length ? `Warnings (${pf.warnings.length}): ${pf.warnings.join(" | ")}\n` : "";
   if (args.target === "stm") {
-    const probe = resolveConfigValue("probe_serial", "CROSSPAD_PROBE_SERIAL",
-      process.env.CROSSPAD_PROBE_SERIAL, "");
     const via = args.method === "swd" ? `ST-Link ${probe || "(first probe found)"}` : "DFU";
     const head = args.method === "swd"
-      ? headline("Flash ", name, shaShort + ` to the STM32 over SWD (${probe ? "probe " + clip(probe, 24) : "first probe found"})?`)
-      : headline("Flash ", name, shaShort + " to the STM32 over DFU?");
+      ? headline(lead, name, shaShort + ` to the STM32 over SWD (${probe ? "probe " + clip(probe, 10) : "first probe found"})?`)
+      : headline(lead, name, shaShort + " to the STM32 over DFU?");
     return withHeadline(head,
-      `Flash STM32 firmware ${pf.firmware_path}${shaText} over ${String(args.method).toUpperCase()} via ${via} — the USB console, CDC and MIDI vanish until it completes.`);
+      `${warn}Flash STM32 firmware ${pf.firmware_path}${shaText} over ${String(args.method).toUpperCase()} via ${via} — the USB console, CDC and MIDI vanish until it completes.`);
   }
   const rev = pf.build_board_rev ? ` (board rev ${pf.build_board_rev})` : "";
   const ver = pf.firmware_version ? ` version "${pf.firmware_version}"` : "";
   const stale = pf.stale ? " ⚠ this binary is older than the newest source file" : "";
-  const warn = pf.warnings.length ? `\nWarnings: ${pf.warnings.join(" | ")}` : "";
-  const target = clip(pf.device ?? "the only CrossPad", 32);
+  const target = clip(pf.device ?? "the only CrossPad", 24);
   return withHeadline(
-    headline("Flash ", name, shaShort + ` to ${target} over ${String(args.transport).toUpperCase()}?`),
-    `Flash ${pf.firmware_path}${shaText}${ver}${rev} to ${pf.device ?? "the only CrossPad"} over ${String(args.transport).toUpperCase()}` +
-    `${pf.port ? ` (${pf.port}, role ${pf.port_role})` : ""}. This overwrites the running firmware.${stale}${warn}`);
+    headline(lead, name, shaShort + ` to ${target} over ${String(args.transport).toUpperCase()}?`),
+    `${warn}Flash ${pf.firmware_path}${shaText}${ver}${rev} to ${pf.device ?? "the only CrossPad"} over ${String(args.transport).toUpperCase()}` +
+    `${pf.port ? ` (${pf.port}, role ${pf.port_role})` : ""}. This overwrites the running firmware.${stale}`);
 }
 
 /** Drain a FlashResult-style onLine stream into the job's progress channel. */
@@ -592,7 +613,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
         // bound into the token, and checked again right before anything is written.
         const imageSha = fileSha(preflight.firmware_path);
         const c = await requireConfirmation(
-          server, extra, TOOL_NAME, confirmArgs, summarizeFlash(args, preflight),
+          server, extra, TOOL_NAME, confirmArgs, summarizeFlash(args, preflight, imageSha, resolveConfigValue("probe_serial", "CROSSPAD_PROBE_SERIAL", process.env.CROSSPAD_PROBE_SERIAL, "")),
           `${preflight.device ?? ""}#sha256:${imageSha ?? "unreadable"}`,
         );
         if (c.status === "input_required") return c.result as ToolResult;

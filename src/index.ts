@@ -704,8 +704,8 @@ function summarizeTrace(a: Record<string, unknown>): string {
   const where = ` on the STM32 over SWD${probe ? ` (probe ${clip(probe, 24)})` : ""}?`;
   if (action === "write") {
     const writes = (a.writes as string[] | undefined) ?? [];
-    const list = writes.length === 0 ? "(none)" : clip(writes.join(", "), 48) + (writes.length > 1 ? ` (${writes.length} writes)` : "");
-    return withHeadline(headline("Write ", list, where),
+    const count = writes.length > 1 ? ` (${writes.length} writes)` : "";
+    return withHeadline(headline("Write ", writes.length === 0 ? "(none)" : writes.join(", "), count + where),
       `Poke the STM32 through SWD: ${writes.join(", ") || "(none)"}. ` +
       "These are raw memory writes to live SRAM or peripheral registers on a running board.");
   }

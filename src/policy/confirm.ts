@@ -197,7 +197,22 @@ export const HEADLINE_MAX = 100;
 /** `s` cut to `max` characters, ending in an ellipsis when it was cut. */
 export function clip(s: string, max: number = HEADLINE_MAX): string {
   const t = s.replace(/\s+/g, " ").trim();
-  return t.length <= max ? t : t.slice(0, Math.max(1, max - 1)).trimEnd() + "…";
+  if (t.length <= max) return t;
+  let cut = t.slice(0, Math.max(1, max - 1));
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // never half a surrogate pair
+  return cut.trimEnd() + "…";
+}
+
+/** `s` shortened in the middle (`first…last`) so a file name keeps its extension. */
+export function clipMiddle(s: string, max: number): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const tail = Math.min(12, Math.floor((max - 1) / 2));
+  let head = t.slice(0, Math.max(1, max - 1 - tail));
+  let end = t.slice(t.length - tail);
+  if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+  if (/^[\uDC00-\uDFFF]/.test(end)) end = end.slice(1);
+  return head.trimEnd() + "…" + end.trimStart();
 }
 
 /** The last component of a path, either separator. */
@@ -214,7 +229,7 @@ export function fileName(p: string): string {
 export function headline(before: string, flex: string, after: string): string {
   const fixed = before.length + after.length;
   const room = Math.max(8, HEADLINE_MAX - fixed);
-  return clip(before + clip(flex, room) + after);
+  return clip(before + clipMiddle(flex, room) + after);
 }
 
 /** Headline first, then the details after a blank line. */

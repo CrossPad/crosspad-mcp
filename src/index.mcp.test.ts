@@ -408,6 +408,13 @@ describe("crosspad_trace danger actions are confirmed (S2)", () => {
     const head = String(sc.confirmation.summary).split("\n")[0];
     expect(head.length).toBeLessThanOrEqual(100);
     expect(head).toMatch(/^Write @0x50000414:u16=0xFFFF on the STM32 over SWD.*\?$/);
+    const many = await client.callTool({
+      name: "crosspad_trace",
+      arguments: { action: "write", writes: Array.from({ length: 12 }, (_, i) => `@0x5000041${i % 10}:u16=0xFFFF${"F".repeat(10)}`) },
+    });
+    const mh = String((many.structuredContent as any).confirmation.summary).split("\n")[0];
+    expect(mh.length).toBeLessThanOrEqual(100);
+    expect(mh).toContain("(12 writes) on the STM32 over SWD");
     expect(sc.confirmation.token).toMatch(/^cfm_/);
   });
 

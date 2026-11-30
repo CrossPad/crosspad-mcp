@@ -116,14 +116,16 @@ scenarios) run as tasks you can check on, wait for or cancel.
 
 ## Works with
 
-Tried on 2026-11-30 against a real CrossPad, with each client finding and calling
-the tools itself. "Revision" is the MCP protocol revision the client negotiated.
+Observed on 2026-11-30 with a pre-release 11.0.0 build, against a real CrossPad:
+what each client did when asked, in its own words, to find and use the tools.
+"Revision" is the MCP protocol revision it negotiated.
 
 | Client | Transport | Revision | Finds and calls tools | Sees images | Confirmation | Skills |
 |---|---|---|---|---|---|---|
-| Claude Code 2.1.332 | stdio, HTTP | 2026-07-28 | yes | yes | form | yes (stdio) |
-| Codex CLI 0.156.1 | stdio | 2025-06-18 | yes | yes | form (served through the 2025 handshake) | yes |
-| Antigravity CLI 1.5.20 | stdio, HTTP | 2026-07-28 | yes | yes | one-time token (it cancels forms instantly) | yes (stdio) |
+| Claude Code 2.1.332 | stdio, HTTP | 2026-07-28 | yes | yes | form (its UI cut long text off; the first line now carries the essentials) | yes (stdio) |
+| Codex CLI 0.156.1 | stdio | 2025-06-18 (served through the 2025 handshake) | yes | yes | form (it pre-selected the approving answer; the form now declares "no" as its default; not re-run since) | yes |
+| Antigravity CLI 1.5.20 | stdio | 2026-07-28 | yes | yes | one-time token (it cancels forms instantly) | yes |
+| Antigravity CLI 1.5.20 | HTTP | 2026-07-28 | yes | yes | not verified (device read not verified either) | not verified |
 | T3 Code 0.1.13 | - | not verified | not verified | not verified | not verified | not verified (see the [install guide](skills/crosspad/reference/install.md#t3-code)) |
 
 The hardware part of the run was a device read and a declined flash on a real

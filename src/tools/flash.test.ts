@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fakeDaemon } from "../testing/fake-daemon.js";
 import { fakeServer, fakeExtra, modernExtra } from "../testing/fake-server.js";
 import { confirmStateCodec, setServerEra } from "../policy/confirm.js";
-import { registerFlashTool, TOOL_NAME, setFlashProbeForTest, type FlashProbe } from "./flash.js";
+import { summarizeFlash, type FlashPreflight, registerFlashTool, TOOL_NAME, setFlashProbeForTest, type FlashProbe } from "./flash.js";
 import { JobRegistry } from "../tasks.js";
 import { HandleRegistry } from "../handles.js";
 import type { ToolContext } from "../tool-context.js";
@@ -419,32 +419,62 @@ describe("the flash confirmation leads with a headline", () => {
       nodefs.rmSync(dir, { recursive: true, force: true });
     }
   });
+});
 
-  it("stm swd and dfu: the target is the STM32 and the method", async () => {
-    const os = await import("os");
-    const nodefs = await import("fs");
-    const path = await import("path");
-    const { ALLOWED_PATHS_ENV } = await import("../utils/paths.js");
-    const dir = nodefs.mkdtempSync(path.join(os.tmpdir(), "flash-stm-"));
-    const elf = path.join(dir, "CrossPad_STM32_r20.elf");
-    nodefs.writeFileSync(elf, "elf");
-    const saved = process.env[ALLOWED_PATHS_ENV];
-    process.env[ALLOWED_PATHS_ENV] = dir;
-    try {
-      for (const method of ["swd", "dfu"]) {
-        const fsrv = fakeServer();
-        registerFlashTool(fsrv.server, ctxFor(fakeDaemon({ "devices.list": () => ({ devices: [] }) })));
-        const r = await fsrv.tools.get(TOOL_NAME)!.cb({ target: "stm", method, firmware_path: elf }, fakeExtra());
-        const summary = (r.structuredContent as any)?.confirmation?.summary as string | undefined;
-        if (!summary) continue; // a preflight refusal on this host carries no confirmation; the esp case above covers the gate
-        const head = summary.split("\n")[0];
-        expect(head.length).toBeLessThanOrEqual(100);
-        expect(head).toMatch(new RegExp(`^Flash CrossPad_STM32_r20\\.elf .*to the STM32 over ${method.toUpperCase()}`));
-        expect(summary).toContain(elf);
-      }
-    } finally {
-      if (saved === undefined) delete process.env[ALLOWED_PATHS_ENV]; else process.env[ALLOWED_PATHS_ENV] = saved;
-      nodefs.rmSync(dir, { recursive: true, force: true });
+describe("summarizeFlash (pure): the headline and the marker", () => {
+  const pf = (over: Partial<FlashPreflight> = {}): FlashPreflight => ({
+    target: "esp", transport: "ota", device: "dev_a001", usb_mode: "cdc", port: null, port_role: null,
+    bootloader_pid: false, build_dir: null, firmware_path: "/b/build_v2/CrossPad.bin", firmware_exists: true,
+    firmware_mtime_ms: 1, firmware_version: "v20", newest_source_path: null, newest_source_mtime_ms: null, stale: false,
+    build_board_rev: "v2", device_board_rev: "v2", board_rev_match: true, blockers: [], warnings: [], notes: [], ok: true, ...over,
+  });
+  const SHA = "3fa9c1a2b3c4d5e6f708";
+  const head = (s: string) => s.split("\n")[0];
+  const esp = (over: Partial<FlashPreflight> = {}, a: Record<string, unknown> = {}) =>
+    summarizeFlash({ target: "esp", transport: "ota", ...a } as any, pf(over), SHA, "");
+
+  it("esp ota and uart, no warnings: no marker, file and board in the line", () => {
+    expect(head(esp())).toBe("Flash CrossPad.bin (sha256 3fa9c1a2b3c4) to dev_a001 over OTA?");
+    expect(head(esp({}, { transport: "uart" }))).toBe("Flash CrossPad.bin (sha256 3fa9c1a2b3c4) to dev_a001 over UART?");
+    expect(esp()).not.toContain("Warnings (");
+  });
+  it("stm swd with a probe, without, and dfu", () => {
+    const stm = (method: string, probe: string, over: Partial<FlashPreflight> = {}) =>
+      summarizeFlash({ target: "stm", method } as any, pf({ target: "stm", firmware_path: "/x/CrossPad_STM32_r20.elf", device: null, ...over }), SHA, probe);
+    expect(head(stm("swd", "066B12345678"))).toBe("Flash CrossPad_STM32_r20.elf (sha256 3fa9c1a2b3c4) to the STM32 over SWD (probe 066B12345…)?");
+    expect(head(stm("swd", ""))).toBe("Flash CrossPad_STM32_r20.elf (sha256 3fa9c1a2b3c4) to the STM32 over SWD (first probe found)?");
+    expect(head(stm("dfu", ""))).toBe("Flash CrossPad_STM32_r20.elf (sha256 3fa9c1a2b3c4) to the STM32 over DFU?");
+    expect(stm("swd", "066B12345678")).toContain("/x/CrossPad_STM32_r20.elf");
+    expect(head(stm("dfu", "", { warnings: ["The STM binary is older than a.c."], stale: true }))).toMatch(/^⚠ 1 warn — Flash .* to the STM32 over DFU\?$/);
+  });
+  it("1 and 3 warnings, stale, forced: counted in the marker, texts at the top of the details", () => {
+    const w1 = esp({ warnings: ["w one"] });
+    expect(head(w1)).toBe("⚠ 1 warn — Flash CrossPad.bin (sha256 3fa9c1a2b3c4) to dev_a001 over OTA?");
+    expect(w1.split("\n\n")[1].startsWith("Warnings (1): w one\n")).toBe(true);
+    const w3 = esp({ warnings: ["a", "b", "c"] });
+    expect(head(w3)).toMatch(/^⚠ 3 warn — Flash /);
+    const stale = esp({ stale: true, warnings: ["The firmware is older than x."] });
+    expect(head(stale)).toMatch(/^⚠ 1 warn — /);
+    const forced = esp({ warnings: ["forced past BOARD_REV: mismatch", "other"] });
+    expect(head(forced)).toMatch(/^⚠ FORCED 1, 1 warn — Flash /);
+    expect(forced.split("\n\n")[1]).toContain("forced past BOARD_REV: mismatch | other");
+    expect(head(esp({ warnings: ["forced past A: x", "forced past B: y"] }))).toMatch(/^⚠ FORCED 2 — Flash /);
+  });
+  it("a 200-character file name with a marker: marker, target and '?' intact, within 100", () => {
+    const name = "L".repeat(190) + ".bin";
+    for (const over of [{ warnings: ["forced past X: y", "w"] }, { stale: true, warnings: ["s"] }, {}]) {
+      const h = head(esp({ ...over, firmware_path: "/b/" + name, device: "D".repeat(80) }));
+      expect(h.length).toBeLessThanOrEqual(100);
+      expect(h.endsWith(" over OTA?")).toBe(true);
+      expect(h).toContain("(sha256 3fa9c1a2b3c4)");
+      expect(h).toContain("D".repeat(10));
+      expect(h).toContain(".bin (sha256");
+      if ("warnings" in over) expect(h.startsWith("⚠ ")).toBe(true);
     }
+    const stmH = head(summarizeFlash({ target: "stm", method: "swd" } as any,
+      pf({ target: "stm", firmware_path: "/x/" + name, warnings: ["forced past X: y", "w"] }), SHA, "P".repeat(60)));
+    expect(stmH.length).toBeLessThanOrEqual(100);
+    expect(stmH.startsWith("⚠ FORCED 1, 1 warn — Flash ")).toBe(true);
+    expect(stmH.endsWith(")?")).toBe(true);
   });
 });

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { CLIENT_CAPABILITIES_META_KEY, type McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import {
   mintToken, verifyToken, consumeToken, resetSpentTokens, canonicalJson,
-  requireConfirmation, formMessage, withHeadline, headline, HEADLINE_MAX, setServerEra, enforce, confirmStateCodec, confirmationUnresolved, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
+  requireConfirmation, formMessage, withHeadline, headline, clip, clipMiddle, HEADLINE_MAX, setServerEra, enforce, confirmStateCodec, confirmationUnresolved, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
 } from "./confirm.js";
 import type { Policy } from "./policy.js";
 
@@ -514,5 +514,23 @@ describe("the form leads with a headline and defaults to no", () => {
     const s = withHeadline("Put dev_a001 into the ROM bootloader?", "BOOTLOADER_REQUEST on dev_a001: ...");
     const r = await requireConfirmation(server, extra, "crosspad_cdc", ARGS, s);
     expect((asResult(r).structuredContent as any).confirmation.summary).toBe(s);
+  });
+});
+
+describe("shortening", () => {
+  it("clipMiddle keeps the extension and the tail of a file name", () => {
+    const n = "CrossPad_" + "x".repeat(100) + "_v20.bin";
+    const c = clipMiddle(n, 40);
+    expect(c.length).toBeLessThanOrEqual(40);
+    expect(c.startsWith("CrossPad_")).toBe(true);
+    expect(c.endsWith("_v20.bin")).toBe(true);
+    expect(c).toContain("…");
+  });
+  it("clip and clipMiddle never split a surrogate pair", () => {
+    const emoji = "😀".repeat(60);
+    for (const out of [clip(emoji, 21), clipMiddle(emoji, 21), clipMiddle(emoji, 20)]) {
+      expect(out).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+      expect(out).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    }
   });
 });
