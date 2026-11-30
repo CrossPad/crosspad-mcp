@@ -30,6 +30,13 @@ describe("tierOf arg-dependent tools", () => {
     expect(tierOf("crosspad_build", { platform: "pc", mode: "incremental" })).toBe("stimulus");
     expect(tierOf("crosspad_build", {})).toBe("stimulus");
   });
+  it("crosspad_console: open reboots the board only with reset, and that is a stimulus", () => {
+    expect(tierOf("crosspad_console", { action: "open", reset: true })).toBe("stimulus");
+    expect(tierOf("crosspad_console", { action: "open", reset: false })).toBe("read");
+    expect(tierOf("crosspad_console", { action: "open" })).toBe("read");
+    expect(tierOf("crosspad_console", { action: "reset", handle: "con_1" })).toBe("stimulus");
+    expect(tierOf("crosspad_console", { action: "read", handle: "con_1", reset: true })).toBe("read");
+  });
   it("crosspad_cdc: bootloader_request / stm_dfu are danger, status verbs are read", () => {
     expect(tierOf("crosspad_cdc", { verb: "bootloader_request" })).toBe("danger");
     expect(tierOf("crosspad_cdc", { verb: "stm_dfu" })).toBe("danger");

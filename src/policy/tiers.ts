@@ -51,7 +51,9 @@ const traceTier: TierFn = (args) => {
   return "stimulus";
 };
 
-const consoleTier: TierFn = (args) => (str(args, "action") === "reset" ? "stimulus" : "read");
+// `open` with `reset` pulses the board's reset line, so it is not a read.
+const consoleTier: TierFn = (args) =>
+  str(args, "action") === "reset" || (str(args, "action") === "open" && args.reset === true) ? "stimulus" : "read";
 const taskTier: TierFn = (args) => (str(args, "action") === "cancel" ? "stimulus" : "read");
 const audioRouteTier: TierFn = (args) => (str(args, "action") === "query" ? "read" : "stimulus");
 // action='get' is a devices.list read — it must stay reachable under --read-only.

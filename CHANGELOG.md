@@ -138,6 +138,7 @@ first item below.
   a `notice` field later releases use), which adds about 6 kB to `tools/list`.
 
 ### Fixed
+- **`crosspad_console action=open` with `reset` is a stimulus**, so `--read-only` no longer allows a board reboot; `open` without `reset` stays a read.
 - **The Claude Code plugin starts its server.** Its `.mcp.json` ran
   `dist/index.js` from the plugin's checkout, which has no `dist/` (built
   files are not in git), so the plugin brought skills and no tools.
