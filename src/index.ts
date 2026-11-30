@@ -17,7 +17,7 @@ import type { AnySchema, ZodRawShapeCompat } from "@modelcontextprotocol/sdk/ser
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { decide, loadPolicy } from "./policy/policy.js";
 import { CONFIRMATION_OUTPUT, requireConfirmation } from "./policy/confirm.js";
-import { ToolsetManager, initialToolsets, hasReadOnlyFlag } from "./toolsets.js";
+import { ToolsetManager, parseToolsets, hasReadOnlyFlag } from "./toolsets.js";
 import { registerAll, loadV10Modules, type V10Modules } from "./registry.js";
 import { isSimulatorRunning as _isSimRunning } from "./utils/remote-client.js";
 import { getRepos as _getRepos } from "./config.js";
@@ -100,8 +100,6 @@ WHY: these tools resolve repos dynamically from env vars, parse build output int
 
 DISCOVERY: if unsure whether a repo is detected, check the \`crosspad://workspace\` resource — it lists detected repos, current branches, dirty counts, and sim status.
 
-TOOLSETS: only the \`core\` toolset (devices, doctor, snapshot, build, flash, repo_status, toolsets, task, confirm, bench_claim/bench_release/bench_status) is visible at start. Other tools live in toolsets — device (cdc/console/ui/midi/usb_mode/audio_route), sim (run/kill/check/screenshot/input/stats/settings/test_run), code (search_symbols/list_interfaces/…), git (repo_diff/submodule_update/commit), apps (apps_*), trace (crosspad_trace), hil. If a tool you need is not listed, call crosspad_toolsets action=enable toolset=<name> and re-list tools; do NOT fall back to the shell. The server also accepts --toolsets a,b / CROSSPAD_TOOLSETS at startup and --read-only (hides every non-read tool).
-
 SHARED BENCH: several sessions share one CrossPad, and opening its CDC port or flashing it breaks whoever is mid-test. Before ANY hardware call (flash, cdc, console, midi device, snapshot device, hil_run, capture, stimulus, usb_mode, trace start/write/call) call crosspad_bench_claim with your session name and purpose. granted=false means another session holds the board: do not touch it — hardware tools answer BENCH_BUSY naming the holder and ETA; claim again later. When done, crosspad_bench_release with firmware_left (what is on the board now). crosspad_bench_status shows holder, queue and what firmware was left.
 
 SAFETY: flash, bootloader/DFU requests, trace write/call are "danger" tier. In the default strict policy the tool returns resultType="confirmation_required" with a confirm_token instead of acting; re-issue the identical call with confirm_token to proceed (120 s), or the client is asked directly when it supports elicitation. A declined confirmation returns error code CANCELLED_BY_USER — do not retry it on your own.
@@ -130,7 +128,7 @@ export async function loadShared(
   const readOnly = hasReadOnlyFlag(argv);
   const policy = loadPolicy({ env, readOnlyFlag: readOnly });
   const ctx: ToolContext = { daemon: getHilDaemon, policy, jobs, handles };
-  return { ctx, modules: await loadV10Modules(), enabledToolsets: initialToolsets(argv, env), readOnly };
+  return { ctx, modules: await loadV10Modules(), enabledToolsets: parseToolsets(argv, env), readOnly };
 }
 
 /** A fresh McpServer with every tool, resource and prompt registered on it. */
@@ -1742,9 +1740,11 @@ server.registerResource(
 // than taking the server down with it.
 // ═══════════════════════════════════════════════════════════════════════
 
-const toolsetManager = new ToolsetManager(server, policy);
+const toolsetManager = new ToolsetManager(policy, shared.enabledToolsets);
 registerAll(server, toolContext, toolsetManager, legacyTools, shared.modules);
-for (const ts of shared.enabledToolsets) toolsetManager.enable(ts);
+// The SDK declares tools.listChanged on the first registerTool(); the list is
+// fixed for the connection, so say so.
+server.server.registerCapabilities({ tools: { listChanged: false } });
 console.error(
   `crosspad-mcp v${version}: policy=${policy.mode} toolsets=${toolsetManager.enabled().join(",")}` +
     (toolsetManager.hiddenTools().length ? ` hidden=${toolsetManager.hiddenTools().length}` : ""),

@@ -21,30 +21,26 @@ function stub(server: McpServer, name: string): RegisteredTool {
 describe("registerAll", () => {
   it("registers the built-in v10 tools and files legacy tools into their toolsets; unknown legacy names go nowhere", async () => {
     const server = new McpServer({ name: "t", version: "0" });
-    const manager = new ToolsetManager(server, policy);
+    const manager = new ToolsetManager(policy);
     const legacy = new Map<string, RegisteredTool>();
     for (const name of ["crosspad_build", "crosspad_commit", "crosspad_log", "crosspad_obsolete"]) {
       legacy.set(name, stub(server, name));
     }
     registerAll(server, ctx, manager, legacy);
-    manager.enable("core");
     const [ct, st] = InMemoryTransport.createLinkedPair();
     await server.connect(st);
     const client = new Client({ name: "t", version: "0" });
     await client.connect(ct);
     const names = (await client.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(["crosspad_build", "crosspad_toolsets", "crosspad_task", "crosspad_confirm"]);
-    manager.enable("git"); manager.enable("sim");
-    const after = (await client.listTools()).tools.map((t) => t.name);
-    expect(after).toEqual(["crosspad_build", "crosspad_commit", "crosspad_log", "crosspad_toolsets", "crosspad_task", "crosspad_confirm"]);
-    expect(after).not.toContain("crosspad_obsolete");
+    expect(names).toEqual(["crosspad_build", "crosspad_task", "crosspad_confirm", "crosspad_log", "crosspad_commit"]);
+    expect(names).not.toContain("crosspad_obsolete");
     expect(Object.keys(TOOLSETS)).toContain("hil");
     await client.close(); await server.close();
   });
 
   it("a v10 tool replaces the v9 tool of the same name instead of colliding with it", async () => {
     const server = new McpServer({ name: "t", version: "0" });
-    const manager = new ToolsetManager(server, policy);
+    const manager = new ToolsetManager(policy);
     const legacy = new Map<string, RegisteredTool>([["crosspad_devices", stub(server, "crosspad_devices")]]);
     const extras: ToolRegistrar[] = [
       {
@@ -57,7 +53,6 @@ describe("registerAll", () => {
       },
     ];
     expect(() => registerAll(server, ctx, manager, legacy, { tools: extras })).not.toThrow();
-    manager.enable("core");
     const [ct, st] = InMemoryTransport.createLinkedPair();
     await server.connect(st);
     const client = new Client({ name: "t", version: "0" });
@@ -69,7 +64,7 @@ describe("registerAll", () => {
 
   it("extras are registered in TOOLSETS order, not call order", async () => {
     const server = new McpServer({ name: "t", version: "0" });
-    const manager = new ToolsetManager(server, policy);
+    const manager = new ToolsetManager(policy);
     const order: string[] = [];
     const extras: ToolRegistrar[] = ["crosspad_ui", "crosspad_snapshot", "crosspad_cdc", "crosspad_devices"].map((name) => ({
       name,

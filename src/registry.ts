@@ -11,7 +11,6 @@
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ToolsetManager, toolsetOf, toolsetOrder, toolOrder } from "./toolsets.js";
 import type { ToolContext } from "./tool-context.js";
-import { registerToolsetsTool } from "./tools/toolsets-tool.js";
 import { registerTaskTool } from "./tools/task.js";
 import { registerConfirmTool } from "./tools/confirm-tool.js";
 import { registerKnowledgeResources } from "./resources/knowledge.js";
@@ -140,6 +139,22 @@ function byToolsetOrder(a: ToolRegistrar, b: ToolRegistrar): number {
   return toolsetOrder(a.toolset) - toolsetOrder(b.toolset) || toolOrder(a.name) - toolOrder(b.name);
 }
 
+/**
+ * tools/list serves the SDK's registration order, and the v9 tools were
+ * registered before the v10 ones. Re-key the SDK's table into TOOLSETS order so
+ * the list is the same whatever the registration history — a stable list is
+ * what prompt caching needs. (_registeredTools is the SDK's own plain object;
+ * if a future SDK moves it, the list stays in registration order.)
+ */
+function sortToolsByToolset(server: McpServer): void {
+  const table = (server as unknown as { _registeredTools?: Record<string, RegisteredTool> })._registeredTools;
+  if (!table) return;
+  const rank = (n: string) => toolsetOrder(toolsetOf(n) ?? "") * 1e6 + Math.min(toolOrder(n), 999_999);
+  const sorted = Object.entries(table).sort(([a], [b]) => rank(a) - rank(b));
+  for (const [name] of sorted) delete table[name];
+  for (const [name, tool] of sorted) table[name] = tool;
+}
+
 export function registerAll(
   server: McpServer,
   ctx: ToolContext,
@@ -152,7 +167,6 @@ export function registerAll(
 
   // ── new-style tools, in TOOLSETS order ──
   const builtIn: ToolRegistrar[] = [
-    { name: "crosspad_toolsets", toolset: "core", register: (s, c) => registerToolsetsTool(s, c, manager) },
     { name: "crosspad_task", toolset: "core", register: registerTaskTool },
     { name: "crosspad_confirm", toolset: "core",
       register: (s, c) => registerConfirmTool(s, c, (n) => manager.toolFor(n)) },
@@ -180,6 +194,8 @@ export function registerAll(
     manager.register(name, tool, toolset);
     registered.add(name);
   }
+
+  sortToolsByToolset(server);
 
   // ── resources (not toolset-gated: a resource costs no tool-schema context) ──
   for (const register of extra.resources ?? []) register(server, ctx);

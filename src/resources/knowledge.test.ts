@@ -122,7 +122,7 @@ describe("knowledge resources", () => {
       jobs: new JobRegistry(),
       handles: new HandleRegistry(),
     };
-    const manager = new ToolsetManager(fs.server, ctx.policy);
+    const manager = new ToolsetManager(ctx.policy);
     registerAll(fs.server, ctx, manager);
     expect(fs.resources.has("crosspad-cdc-catalog")).toBe(true);
     expect(fs.resources.has("crosspad-sysex-catalog")).toBe(true);

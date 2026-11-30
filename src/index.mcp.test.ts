@@ -127,6 +127,8 @@ afterAll(async () => {
   await server.close();
 });
 
+const COUNT = 52;
+
 describe("createServer factory", () => {
   it("two servers from one SharedState list the same tools", async () => {
     const shared = await loadShared([], {});
@@ -142,6 +144,47 @@ describe("createServer factory", () => {
     expect(token).toBeTruthy();
     const second = await callTool(createServer(shared), "crosspad_confirm", { token, summary });
     expect(second.structuredContent.error?.code).not.toBe("UNKNOWN_TOKEN");
+  });
+});
+
+describe("flat static tool list", () => {
+  it("lists every tool by default, in TOOLSETS order, without crosspad_toolsets", async () => {
+    const names = await listToolNames(createServer(await loadShared([], {})));
+    expect(names).toHaveLength(COUNT);
+    expect(names).not.toContain("crosspad_toolsets");
+    expect(names.slice(0, 3)).toEqual(["crosspad_devices", "crosspad_doctor", "crosspad_snapshot"]);
+  });
+
+  it("--toolsets narrows the list at startup", async () => {
+    const names = await listToolNames(createServer(await loadShared(["--toolsets", "trace"], {})));
+    expect(names).toContain("crosspad_trace");
+    expect(names).toContain("crosspad_devices");
+    expect(names).not.toContain("crosspad_cdc");
+  });
+
+  it("declares no tools.listChanged capability", async () => {
+    const caps = await withClient(createServer(await loadShared([], {})), async (c) => c.getServerCapabilities());
+    expect(caps?.tools).toBeDefined();
+    expect(caps?.tools?.listChanged).toBeFalsy();
+  });
+
+  it("crosspad_confirm refuses a token for a tool the startup filter left out", async () => {
+    const wide = await loadShared(["--toolsets", "all"], {});
+    const { token, summary } = (await callTool(createServer(wide), "crosspad_trace",
+      { action: "write", writes: ["@0x50000414:u16=0xFFFF"] })).structuredContent.confirmation;
+    // --toolsets core keeps crosspad_confirm listed but leaves crosspad_trace out
+    const narrow = await loadShared(["--toolsets", "core"], {});
+    const res = await callTool(createServer(narrow), "crosspad_confirm", { token, summary });
+    expect(res.structuredContent.error.code).toBe("TOOL_UNAVAILABLE");
+  });
+
+  it("under --read-only a danger tool is not registered and neither is crosspad_confirm", async () => {
+    const narrow = await loadShared(["--read-only"], {});
+    const names = await listToolNames(createServer(narrow));
+    expect(names).not.toContain("crosspad_flash");
+    expect(names).not.toContain("crosspad_confirm");
+    const res = await callTool(createServer(narrow), "crosspad_confirm", { token: "cfm_1_0000000000000000_" + "0".repeat(64), summary: "x" });
+    expect(res.isError).toBe(true);
   });
 });
 
