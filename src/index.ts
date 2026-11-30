@@ -316,6 +316,14 @@ const O_BuildCheck = {
   reasons: z.array(z.string()),
   exe_exists: z.boolean(),
   exe_path: z.string(),
+  needs_reconfigure: z.boolean().describe("CMake must run again (new source files, or a submodule pin moved)."),
+  exe_age_seconds: z.number().nullable().describe("Seconds since the simulator binary was built; null when there is none."),
+  submodule_changes: z.record(z.string(), z.object({
+    pinned: z.string().nullable(),
+    current: z.string().nullable(),
+    changed: z.boolean(),
+  })).describe("crosspad-core / crosspad-gui: the pinned commit against the checked-out one."),
+  new_source_files: z.array(z.string()).describe("Source files the CMake cache does not know yet."),
   ...ErrorField,
 };
 
@@ -368,6 +376,11 @@ const O_Trace = {
   file_path: z.string().optional(),
   ui_url: z.string().optional(),
   key: z.string().optional(),
+  results: z.array(z.unknown()).optional().describe("write: one entry per target=value written."),
+  r0: z.number().optional().describe("call: the function's return register."),
+  decoded: z.unknown().optional().describe("call: r0 decoded as ret_type, when that is not u32."),
+  type: z.string().optional().describe("call: the tracer's frame type."),
+  id: z.number().optional().describe("call: the tracer's command id."),
   // §11.6: last few daemon stderr lines, surfaced when device_state is an
   // error / probe_lost / exited so the caller sees *why* without a re-run.
   stderr_tail: z.string().optional(),
@@ -429,16 +442,24 @@ const O_SettingsSet = {
 };
 
 // Repo-status & repo-diff are loose aggregate structures — only the top
-// `success` is guaranteed; everything else passes through.
+// `success` is guaranteed; every repo and diff entry passes through, but every key of the
+// result itself is declared: the advertised schema is closed, and a client refuses an extra one.
 const O_RepoStatus = {
   success: z.boolean(),
   repos: z.array(z.record(z.string(), z.unknown())).optional(),
+  crosspad_pc_mode: z.enum(["dev-mode", "submodule-mode", "unknown"]).optional()
+    .describe("How crosspad-pc holds crosspad-core: dev-mode (a symlink to the sibling checkout), submodule-mode (a real submodule), or unknown (no crosspad-pc, or no such submodule)."),
+  submodule_sync: z.record(z.string(), z.object({
+    pinned: z.string().nullable().describe("The commit the parent repo pins."),
+    local_head: z.string().nullable().describe("HEAD of the local checkout; null when it is not there."),
+    in_sync: z.boolean().describe("The local HEAD is the pinned commit."),
+  })).optional().describe("Keyed '<parent>/<submodule>' (crosspad-pc and platform-idf, crosspad-core and crosspad-gui)."),
   ...ErrorField,
 };
 
 const O_RepoDiff = {
   success: z.boolean(),
-  parent: z.string().optional(),
+  parent_repo: z.string().optional().describe("The parent repo that was inspected."),
   submodules: z.array(z.record(z.string(), z.unknown())).optional(),
   ...ErrorField,
 };
@@ -466,18 +487,22 @@ const O_Commit = {
 
 const O_SearchSymbols = {
   success: z.boolean(),
-  matches: z.array(z.record(z.string(), z.unknown())).optional(),
-  total: z.number().int().optional(),
-  truncated: z.boolean().optional(),
+  query: z.string().optional().describe("The search text, as given."),
+  kind_filter: z.string().optional().describe("The kind filter, when one was given."),
+  results: z.array(z.record(z.string(), z.unknown())).optional().describe("The matches, up to max_results."),
+  total_matches: z.number().int().optional().describe("How many matches were found before the cut at max_results."),
+  truncated: z.boolean().optional().describe("The list stops at max_results."),
   ...ErrorField,
 };
 
 const O_Architecture = {
   success: z.boolean(),
-  // any of: interfaces[], implementations[], capabilities, etc.
+  // which of these arrives depends on the query: list, implementations <name>, capabilities
   interfaces: z.array(z.unknown()).optional(),
+  interface: z.string().optional().describe("implementations: the interface asked about."),
+  defined_in: z.string().optional().describe("implementations: the header that declares it, or 'not found'."),
   implementations: z.array(z.unknown()).optional(),
-  capabilities: z.array(z.unknown()).optional(),
+  flags: z.array(z.string()).optional().describe("capabilities: the Capability enum flags."),
   platforms: z.record(z.string(), z.unknown()).optional(),
   ...ErrorField,
 };

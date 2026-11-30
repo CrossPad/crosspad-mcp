@@ -26,6 +26,10 @@ process.env.XDG_STATE_HOME = path.join(dir, "state");
 process.env.XDG_CONFIG_HOME = path.join(dir, "config");
 process.env.XDG_CACHE_HOME = path.join(dir, "cache");
 
+// A tool result its advertised output schema refuses (a field the schema does not list) fails the
+// test that produced it, instead of being repaired the way a user's machine repairs it.
+process.env.CROSSPAD_MCP_STRICT_OUTPUT = "1";
+
 process.env.CROSSPAD_REMOTE_PORT = "1";
 delete process.env.CROSSPAD_REMOTE_HOST;
 
