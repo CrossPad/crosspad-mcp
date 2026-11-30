@@ -17,6 +17,7 @@ import type { AnySchema, ZodRawShapeCompat } from "@modelcontextprotocol/sdk/ser
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { decide, loadPolicy } from "./policy/policy.js";
 import { CONFIRMATION_OUTPUT, requireConfirmation } from "./policy/confirm.js";
+import type { LegacyRegistrar } from "./registry.js";
 import { ToolsetManager, parseToolsets, hasReadOnlyFlag } from "./toolsets.js";
 import { registerAll, loadV10Modules, type V10Modules } from "./registry.js";
 import { isSimulatorRunning as _isSimRunning } from "./utils/remote-client.js";
@@ -131,6 +132,16 @@ export async function loadShared(
   return { ctx, modules: await loadV10Modules(), enabledToolsets: parseToolsets(argv, env), readOnly };
 }
 
+/**
+ * McpServer declares tools.listChanged: true when its first tool is registered.
+ * The list is fixed for the connection, so declare it false: capabilities merge
+ * (public registerCapabilities), and a later value wins. Call after registerAll()
+ * and before connect().
+ */
+function declareStaticToolList(server: McpServer): void {
+  server.server.registerCapabilities({ tools: { listChanged: false } });
+}
+
 /** A fresh McpServer with every tool, resource and prompt registered on it. */
 export function createServer(shared: SharedState): McpServer {
 const toolContext = shared.ctx;
@@ -151,11 +162,10 @@ server.server.oninitialized = () => {
   } catch { /* diagnosis only */ }
 };
 
-// v9 tools are still registered inline below. Capturing them here lets
+// v9 tools are still declared inline below. Capturing them here lets
 // registerAll() file each one into its toolset (spec §3.1) without moving
-// 1 200 lines; the SDK's tools/list order is this file's order — stable,
-// which is what prompt caching needs.
-const legacyTools = new Map<string, RegisteredTool>();
+// 1 200 lines, and register them in TOOLSETS order.
+const legacyTools = new Map<string, LegacyRegistrar>();
 function registerLegacy<
   OutputArgs extends ZodRawShapeCompat | AnySchema,
   InputArgs extends undefined | ZodRawShapeCompat | AnySchema = undefined,
@@ -170,10 +180,12 @@ function registerLegacy<
     _meta?: Record<string, unknown>;
   },
   cb: ToolCallback<InputArgs>,
-): RegisteredTool {
-  const tool = server.registerTool<OutputArgs, InputArgs>(name, config, cb);
-  legacyTools.set(name, tool);
-  return tool;
+): { update: RegisteredTool["update"] } {
+  // Deferred: registerAll() registers every tool in one pass, in TOOLSETS order.
+  let tool: RegisteredTool | undefined;
+  legacyTools.set(name, (srv) => (tool = srv.registerTool<OutputArgs, InputArgs>(name, config, cb)));
+  // update() only means something once the tool exists (handlers run after that).
+  return { update: (u) => tool?.update(u) };
 }
 
 function makeStreamLogger(logger: string): OnLine {
@@ -1742,9 +1754,7 @@ server.registerResource(
 
 const toolsetManager = new ToolsetManager(policy, shared.enabledToolsets);
 registerAll(server, toolContext, toolsetManager, legacyTools, shared.modules);
-// The SDK declares tools.listChanged on the first registerTool(); the list is
-// fixed for the connection, so say so.
-server.server.registerCapabilities({ tools: { listChanged: false } });
+declareStaticToolList(server);
 console.error(
   `crosspad-mcp v${version}: policy=${policy.mode} toolsets=${toolsetManager.enabled().join(",")}` +
     (toolsetManager.hiddenTools().length ? ` hidden=${toolsetManager.hiddenTools().length}` : ""),

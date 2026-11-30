@@ -13,12 +13,11 @@ const READONLY: Policy = { mode: "readonly", rules: [] };
 function stubAll(server: McpServer, manager: ToolsetManager): void {
   for (const [toolset, names] of Object.entries(TOOLSETS)) {
     for (const name of names) {
-      const tool = server.registerTool(
+      manager.register(name, toolset, () => server.registerTool(
         name,
         { description: `stub ${name}`, inputSchema: { action: z.string().optional() } },
         async () => ({ content: [{ type: "text", text: name }] }),
-      );
-      manager.register(name, tool, toolset);
+      ));
     }
   }
 }

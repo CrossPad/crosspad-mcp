@@ -139,63 +139,45 @@ function byToolsetOrder(a: ToolRegistrar, b: ToolRegistrar): number {
   return toolsetOrder(a.toolset) - toolsetOrder(b.toolset) || toolOrder(a.name) - toolOrder(b.name);
 }
 
-/**
- * tools/list serves the SDK's registration order, and the v9 tools were
- * registered before the v10 ones. Re-key the SDK's table into TOOLSETS order so
- * the list is the same whatever the registration history — a stable list is
- * what prompt caching needs. (_registeredTools is the SDK's own plain object;
- * if a future SDK moves it, the list stays in registration order.)
- */
-function sortToolsByToolset(server: McpServer): void {
-  const table = (server as unknown as { _registeredTools?: Record<string, RegisteredTool> })._registeredTools;
-  if (!table) return;
-  const rank = (n: string) => toolsetOrder(toolsetOf(n) ?? "") * 1e6 + Math.min(toolOrder(n), 999_999);
-  const sorted = Object.entries(table).sort(([a], [b]) => rank(a) - rank(b));
-  for (const [name] of sorted) delete table[name];
-  for (const [name, tool] of sorted) table[name] = tool;
-}
+/** A v9 tool whose registration was deferred: creates it on the server when called. */
+export type LegacyRegistrar = (server: McpServer) => RegisteredTool;
 
 export function registerAll(
   server: McpServer,
   ctx: ToolContext,
   manager: ToolsetManager,
-  legacy?: Map<string, RegisteredTool>,
+  legacy?: Map<string, LegacyRegistrar>,
   extra: Partial<V10Modules> = {},
 ): void {
   const extras = extra.tools ?? [];
-  const registered = new Set<string>();
 
-  // ── new-style tools, in TOOLSETS order ──
+  // ── new-style tools ──
   const builtIn: ToolRegistrar[] = [
     { name: "crosspad_task", toolset: "core", register: registerTaskTool },
     { name: "crosspad_confirm", toolset: "core",
       register: (s, c) => registerConfirmTool(s, c, (n) => manager.toolFor(n)) },
   ];
-  const newStyle = [...builtIn, ...extras].sort(byToolsetOrder);
+  const newStyle = [...builtIn, ...extras];
+  const provided = new Set(newStyle.map((r) => r.name));
 
-  for (const r of newStyle) {
-    if (registered.has(r.name)) continue;
-    // A v9 tool of the same name still holds the slot; the SDK refuses a
-    // duplicate registration, so retire the old one before the new one lands.
-    legacy?.get(r.name)?.remove();
-    manager.register(r.name, r.register(server, ctx), r.toolset);
-    registered.add(r.name);
-  }
-
-  // ── legacy v9 tools registered inline by index.ts ──
-  for (const [name, tool] of legacy ?? []) {
-    // Already retired above, before its v10 replacement took the slot.
-    // Calling remove() again would delete the *new* tool: the SDK's remove()
-    // is `update({name: null})`, which deletes whatever currently holds the
-    // name, not the object it was called on.
-    if (registered.has(name)) continue;
+  // ── legacy v9 tools: one that a new-style tool also provides is never
+  // registered, and one with no toolset goes nowhere ──
+  const all: ToolRegistrar[] = [...newStyle];
+  for (const [name, create] of legacy ?? []) {
     const toolset = toolsetOf(name);
-    if (!toolset) { tool.remove(); continue; }
-    manager.register(name, tool, toolset);
-    registered.add(name);
+    if (provided.has(name) || !toolset) continue;
+    all.push({ name, toolset, register: (s) => create(s) });
   }
 
-  sortToolsByToolset(server);
+  // One pass in TOOLSETS order (stable: a tool with no slot in its toolset's
+  // array, like crosspad_log, follows the ones that have one). tools/list serves
+  // registration order, and a stable list is what prompt caching needs.
+  const seen = new Set<string>();
+  for (const r of all.sort(byToolsetOrder)) {
+    if (seen.has(r.name)) continue;
+    seen.add(r.name);
+    manager.register(r.name, r.toolset, () => r.register(server, ctx));
+  }
 
   // ── resources (not toolset-gated: a resource costs no tool-schema context) ──
   for (const register of extra.resources ?? []) register(server, ctx);

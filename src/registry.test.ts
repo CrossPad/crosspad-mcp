@@ -3,7 +3,7 @@ import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
-import { registerAll, loadV10Registrars, loadV10Modules, V10_MODULES, type ToolRegistrar } from "./registry.js";
+import { registerAll, loadV10Registrars, loadV10Modules, V10_MODULES, type ToolRegistrar, type LegacyRegistrar } from "./registry.js";
 import { ToolsetManager, TOOLSETS } from "./toolsets.js";
 import type { ToolContext } from "./tool-context.js";
 
@@ -22,9 +22,9 @@ describe("registerAll", () => {
   it("registers the built-in v10 tools and files legacy tools into their toolsets; unknown legacy names go nowhere", async () => {
     const server = new McpServer({ name: "t", version: "0" });
     const manager = new ToolsetManager(policy);
-    const legacy = new Map<string, RegisteredTool>();
+    const legacy = new Map<string, LegacyRegistrar>();
     for (const name of ["crosspad_build", "crosspad_commit", "crosspad_log", "crosspad_obsolete"]) {
-      legacy.set(name, stub(server, name));
+      legacy.set(name, (s) => stub(s, name));
     }
     registerAll(server, ctx, manager, legacy);
     const [ct, st] = InMemoryTransport.createLinkedPair();
@@ -41,7 +41,7 @@ describe("registerAll", () => {
   it("a v10 tool replaces the v9 tool of the same name instead of colliding with it", async () => {
     const server = new McpServer({ name: "t", version: "0" });
     const manager = new ToolsetManager(policy);
-    const legacy = new Map<string, RegisteredTool>([["crosspad_devices", stub(server, "crosspad_devices")]]);
+    const legacy = new Map<string, LegacyRegistrar>([["crosspad_devices", (s) => stub(s, "crosspad_devices")]]);
     const extras: ToolRegistrar[] = [
       {
         name: "crosspad_devices",

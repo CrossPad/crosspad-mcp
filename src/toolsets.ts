@@ -66,7 +66,8 @@ export function toolsetOrder(toolset: string): number {
 }
 
 export class ToolsetManager {
-  private readonly entries = new Map<string, { tool: RegisteredTool; toolset: string; hidden: boolean }>();
+  private readonly tools = new Map<string, RegisteredTool>();
+  private readonly left = new Set<string>();
   private readonly enabledSets: Set<string>;
 
   /** `enabledToolsets` is the startup choice (default: every toolset); `core` is always on. */
@@ -75,14 +76,19 @@ export class ToolsetManager {
   }
 
   /**
-   * A tool outside the startup toolsets, or hidden by policy (readonly), is
-   * removed outright: the list a client sees is fixed for the connection.
+   * Registers a tool through `create` only if the startup filter admits it: a
+   * tool outside the startup toolsets, or hidden by policy (readonly), is never
+   * created, so the list a client sees is fixed for the connection.
    */
-  register(name: string, tool: RegisteredTool, toolset: string): void {
+  register(name: string, toolset: string, create: () => RegisteredTool): RegisteredTool | undefined {
     if (!(toolset in TOOLSETS)) throw new Error(`unknown toolset "${toolset}" for tool ${name}`);
-    const hidden = !this.visible(name) || !this.enabledSets.has(toolset);
-    if (hidden) tool.remove();
-    this.entries.set(name, { tool, toolset, hidden });
+    if (!this.visible(name) || !this.enabledSets.has(toolset)) {
+      this.left.add(name);
+      return undefined;
+    }
+    const tool = create();
+    this.tools.set(name, tool);
+    return tool;
   }
 
   /** Policy visibility with no arguments: readonly hides every non-read tool. */
@@ -92,12 +98,11 @@ export class ToolsetManager {
 
   /** The registered tool behind a name (one the startup filter left out: undefined). */
   toolFor(name: string): RegisteredTool | undefined {
-    const e = this.entries.get(name);
-    return e && !e.hidden ? e.tool : undefined;
+    return this.tools.get(name);
   }
 
   hiddenTools(): string[] {
-    return [...this.entries.entries()].filter(([, e]) => e.hidden).map(([n]) => n).sort();
+    return [...this.left].sort();
   }
 
   /** Enabled toolsets, in TOOLSETS key order. */
