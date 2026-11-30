@@ -95,6 +95,12 @@ function shipped(rel: string): boolean {
   return inside;
 }
 
+/** Images package.json `files` leaves out by name: the GitHub README shows them, the package does not need them. */
+function githubOnly(rel: string): boolean {
+  const pkg = JSON.parse(read("package.json")) as { files: string[] };
+  return pkg.files.some((f) => f.startsWith("!docs/img/") && f.slice(1) === rel);
+}
+
 describe("docs/USAGE.md tool reference", () => {
   it("reads the tag, the first sentence and the tier of a tool", () => {
     expect(needsOf("[PC | ESP HW] Do a thing. More.")).toBe("PC | ESP HW");
@@ -207,10 +213,22 @@ describe("links", () => {
       const dir = path.posix.dirname(file);
       const absent = relativeLinks(read(file))
         .map((t) => path.posix.normalize(path.posix.join(dir, t)))
-        .filter((t) => !t.startsWith("..") && !shipped(t) && !(fs.existsSync(path.join(ROOT, t)) && fs.statSync(path.join(ROOT, t)).isDirectory() && shipped(`${t}/`)));
+        .filter((t) => !t.startsWith("..") && !shipped(t) && !(fs.existsSync(path.join(ROOT, t)) && fs.statSync(path.join(ROOT, t)).isDirectory() && shipped(`${t}/`)))
+        // npmjs.com shows README images from the repository, so the README alone may name a GitHub-only image.
+        .filter((t) => !(file === "README.md" && githubOnly(t)));
       expect(absent, `${file} is in the npm package but links to files that are not`).toEqual([]);
     });
   }
+});
+
+describe("package", () => {
+  it("keeps the README's demo images out of the npm package and ships the ones the docs need", () => {
+    for (const img of ["docs/img/demo.gif", "docs/img/demo-sim.png"]) {
+      expect(fs.existsSync(path.join(ROOT, img)), img).toBe(true);
+      expect(shipped(img), img).toBe(false);
+    }
+    for (const img of ["docs/img/crosspad-logo.png", "docs/img/crosspad-device.png", "docs/img/hero.svg"]) expect(shipped(img), img).toBe(true);
+  });
 });
 
 describe("size", () => {

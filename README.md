@@ -24,28 +24,32 @@ writing to the microcontroller's memory) the server asks you, through your clien
 [FAQ](skills/crosspad/reference/faq.md) · [Changelog](CHANGELOG.md) ·
 [New to CrossPad? Start here](https://crosspad.app/docs/start-here/)
 
+<p align="center"><img src="docs/img/demo.gif" alt="A terminal: claude mcp add registers the crosspad server, then one prompt. The agent reads the board's firmware, renames the Setup tile to Settings in the firmware and the simulator, builds and screenshots the simulator, builds the firmware, asks twice before an OTA flash (Claude Code's prompt, then the server's form), flashes, and confirms on the board from its widget tree and the running image's checksum." width="800"></p>
+
+<sub>One take with Claude Code 2.1.332 and a real CrossPad, 2026-11-30. Every approval on screen, Claude Code's prompts and then the server's flash form, was answered by the recording script's key presses at human pace; nothing was pre-approved for the flash. Waits are cut: the run took 3 min 20 s.</sub>
+
+<details><summary>How it was recorded</summary>
+
+- The `claude` command was wrapped so that the recording machine's own MCP configuration stayed out; Claude Code's one-time approval of a new project server is not shown. Read, build and run tools were pre-allowed; the console and USB-mode tools were denied.
+- The server was a pre-release build of 11.0.0 registered with `claude mcp add … -- node …/dist/index.js`, not the plugin. Paths are neutral ones made for the recording, and the renderer masks the home directory in tool output.
+- The form's first line (what is flashed where) shows in full; the detail line under it is cut at the terminal width. Afterwards the board was switched back to its previous firmware.
+- The simulator ran without a window, with audio and MIDI off. Its screen after the edit, captured after the take from the same binary:<br><img src="docs/img/demo-sim.png" alt="The simulator's home screen with the pad-16 tile reading Settings" width="245">
+
+</details>
+
 ## Try it
 
-Not installed yet? [Install](#install) first. Each prompt says what it needs.
+Not installed yet? [Install](#install) first. The prompt in the recording:
 
-> *Run crosspad_doctor: is my toolchain set up, and can you reach my CrossPad?*
+> *Check which firmware my CrossPad is running. Then rename the "Setup" tile on its home screen to "Settings", in the firmware and in the simulator: build and run the simulator first, and if it looks right build the firmware, flash it, and confirm on the board itself that the tile now says "Settings".*
 
-Needs only the server. It checks your computer and the way to the board
-(crosspad-hil, ESP-IDF, the simulator build, serial-port access, who holds a
-port) and gives each failed check the command that fixes it.
+Needs the [platform-idf](https://github.com/CrossPad/platform-idf) and
+[crosspad-pc](https://github.com/CrossPad/crosspad-pc) checkouts, ESP-IDF, a host
+C++ compiler and a board on USB. It asks before it flashes (the answer defaults to no).
 
-> *Start the simulator, press pad 5 and show me the screen.*
-
-Needs the [crosspad-pc](https://github.com/CrossPad/crosspad-pc) checkout and a
-host C++ compiler, no board. It builds and launches the PC simulator, presses
-the pad and looks at the 320×240 display.
-
-> *Build the firmware, flash it and check that it boots.*
-
-Needs the [platform-idf](https://github.com/CrossPad/platform-idf) checkout,
-ESP-IDF and a board on USB. It builds, shows you what it is about to flash to
-which board and asks (the answer defaults to no), flashes, runs the smoke test
-on the board and tells you what it saw.
+Smaller steps: *Run crosspad_doctor: is my toolchain set up, and can you reach my CrossPad?*
+needs only the server and names the fix for each failed check; *Start the simulator,
+press pad 5 and show me the screen.* needs crosspad-pc and a compiler, no board.
 
 ## Install
 
@@ -55,7 +59,7 @@ differently): the [install guide](skills/crosspad/reference/install.md).
 
 | Client | Install | What the client did (observed 2026-11-30: a pre-release 11.0.0 configured by hand, a real CrossPad) |
 |---|---|---|
-| **Claude Code** 2.1.332 | `claude plugin marketplace add CrossPad/crosspad-mcp`<br>`claude plugin install crosspad@crosspad` | stdio and HTTP, protocol 2026-07-28: found and called the tools, saw the screenshots; over stdio also read the board and listed the skills. Flash confirmation: a form; its UI cut long text off, so the form now leads with a one-line headline. |
+| **Claude Code** 2.1.332 | `claude plugin marketplace add CrossPad/crosspad-mcp`<br>`claude plugin install crosspad@crosspad` | stdio and HTTP, protocol 2026-07-28: found and called the tools, saw the screenshots; over stdio also read the board and listed the skills. Flash confirmation: a form; its UI cut long text off, so the form now leads with a one-line headline. Recorded end to end (the demo above): `claude mcp add`, simulator, firmware build, OTA flash through the form, check on the board. |
 | **Codex CLI** 0.156.1 | `bash crosspad-mcp/skills/crosspad/scripts/setup.sh --client codex` ¹ | stdio, protocol 2025-06-18: tools, screenshots, a board read, skills. Confirmation: a form; it pre-selected the approving answer, and the form now declares "no" as its default (not re-run since). |
 | **Antigravity CLI** 1.5.20 | `bash crosspad-mcp/skills/crosspad/scripts/setup.sh --client antigravity` ¹ | stdio, protocol 2026-07-28: tools, screenshots, a board read, skills. It cancels forms at once, so a flash comes back with a one-time token for `crosspad_confirm`. Over HTTP: tools and screenshots; the confirmation, a board read and skills not verified. |
 | **T3 Code** 0.1.13 | Set up the agent it runs (a row above) | Not verified: on start it rewrote its settings and dropped `mcpServers` ([install guide](skills/crosspad/reference/install.md#t3-code)). |
@@ -64,12 +68,11 @@ differently): the [install guide](skills/crosspad/reference/install.md).
 the server entry and links the skills; it never overwrites an existing `crosspad` entry.
 
 The Install column holds the documented commands; the client run did not use
-them. This repository's tests run `setup.sh --client …` against a temporary home
-directory and check the config it writes and the skills it links; the plugin
-commands were not exercised. The hardware part of the run was a board read and a
-declined flash; no SWD probe was attached, so SWD tracing and STM32 flashing
-were not exercised on hardware. Repos not side by side under `~/GIT/`?
-[Set their paths](docs/USAGE.md#configuration).
+them (the tests run `setup.sh --client …` against a temporary home and check what
+it writes; the plugin commands were not exercised). On hardware that run made a
+board read and a declined flash, the recording an approved OTA flash; with no SWD
+probe attached, SWD tracing and STM32 flashing were not exercised. Repos not side
+by side under `~/GIT/`? [Set their paths](docs/USAGE.md#configuration).
 
 <p align="center"><img src="docs/img/hero.svg" alt="You prompt your coding agent, the agent talks MCP to crosspad-mcp, crosspad-mcp drives the PC simulator over TCP, the CrossPad board over USB and the STM32 co-processor over ST-Link" width="900"></p>
 
@@ -122,12 +125,10 @@ start. Remote testing is not built yet: [Transport](docs/USAGE.md#transport).
 
 ## Where to go next
 
-- **You build and drive CrossPad firmware**, mostly in the simulator: the
-  [user guide](skills/crosspad/reference/role-user.md).
+- **You build and drive CrossPad firmware**, mostly in the simulator: the [user guide](skills/crosspad/reference/role-user.md).
 - **You work on the firmware** (flash, console, HIL, crash diagnosis, SWD): the
   [firmware developer guide](skills/crosspad/reference/role-fw-dev.md) and [HIL testing](skills/crosspad/reference/hil-testing.md).
-- **You extend this server**: the [contributor guide](skills/crosspad/reference/role-contributor.md)
-  and [Development](docs/USAGE.md#development).
+- **You extend this server**: the [contributor guide](skills/crosspad/reference/role-contributor.md) and [Development](docs/USAGE.md#development).
 - Something broke: the [FAQ](skills/crosspad/reference/faq.md). CrossPad itself: [crosspad.app](https://crosspad.app).
 
 ## License

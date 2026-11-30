@@ -17,6 +17,8 @@
     "tracer/",
     "skills/",
     "docs/",
+    "!docs/img/demo.gif",
+    "!docs/img/demo-sim.png",
     "CHANGELOG.md",
     "vscode-extension/",
     ".claude-plugin/",
