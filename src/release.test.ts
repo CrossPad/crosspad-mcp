@@ -15,8 +15,8 @@ const changelog = read("CHANGELOG.md");
 const ALL_TOOLS = [...new Set([...Object.values(TOOLSETS).flat(), ...Object.keys(LEGACY_TOOLSET_OF)])];
 
 describe("release metadata", () => {
-  it("package.json is 10.3.0", () => {
-    expect(pkg.version).toBe("10.3.0");
+  it("package.json is 11.0.0", () => {
+    expect(pkg.version).toBe("11.0.0");
   });
 
   it("declares the crosspad-hil version it requires", () => {
@@ -40,11 +40,11 @@ describe("release metadata", () => {
     expect(read("src/trace-cli.ts").startsWith("#!/usr/bin/env node\n")).toBe(true);
   });
 
-  it("CHANGELOG's newest released entry is 10.3.0", () => {
+  it("CHANGELOG's newest released entry is 11.0.0", () => {
     const firstHeading = changelog
       .split("\n")
       .find((l) => l.startsWith("## [") && !l.startsWith("## [Unreleased]"));
-    expect(firstHeading).toBe("## [10.3.0] — 2026-09-23");
+    expect(firstHeading).toBe("## [11.0.0] — 2026-11-30");
     expect(changelog).toContain("crosspad-hil");
   });
 });

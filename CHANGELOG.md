@@ -6,21 +6,49 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
-### Fixed
-- **The Claude Code plugin starts its server.** Its `.mcp.json` ran
-  `dist/index.js` from the plugin's checkout, which has no `dist/` (built
-  files are not in git), so the plugin brought skills and no tools.
-  `plugin/launch.mjs` now installs the plugin's version of
-  `crosspad-mcp-server` from npm into `~/.local/crosspad-mcp` on first start
-  (npm's output on stderr, stdout stays the MCP channel) and starts it. It
-  fills in `CROSSPAD_IDF_ROOT` from the project Claude was opened in when that
-  is a platform-idf checkout (or `idf_root` in the user config), `IDF_PATH`
-  from `idf_path`, and crosspad-hil's python from `<idf_root>/.venv` (the
-  configured checkout only: an opened project's `.venv` is never run). npm
-  runs from its own `npm-cli.js` without a shell, so an `npm.cmd` in the
-  project cannot stand in for it on Windows.
+## [11.0.0] — 2026-11-30
+
+### Breaking
+- **`crosspad_toolsets` is gone and every tool is listed from the start (52).**
+  There is nothing to enable. `--toolsets a,b` / `CROSSPAD_TOOLSETS` still
+  narrow the list, at startup only, and `--read-only` still hides every
+  non-read tool. Clients that defer tool schemas (Claude Code, Antigravity)
+  search the whole list. Drop any `crosspad_toolsets` call from your prompts
+  and scripts.
+- **The confirmation field in results is `outcome: "confirmation_required"`**
+  (was `resultType`, a name the MCP protocol now uses itself). Anything that
+  reads `resultType` must read `outcome`.
+- **Node >= 20** (was 18).
+- **An unknown tool name is answered with a protocol error** instead of an
+  `isError` result (behaviour of MCP SDK v2).
+- **The HTTP transport has no sessions any more** (no `Mcp-Session-Id`); every
+  request stands alone.
+- **`setup.sh` exits 1 when a `crosspad` server is already registered**, for
+  Claude Code too (it used to exit 0). It still changes nothing; remove the
+  entry yourself and re-run.
 
 ### Changed
+- **MCP TypeScript SDK v2** (`@modelcontextprotocol/server`), MCP spec
+  2026-07-28. Clients that open with the 2025 handshake (Codex CLI today) are
+  still served, over stdio and over HTTP.
+- **Danger-tier confirmation** (flash, bootloader/DFU, trace write/call): on a
+  2026-07-28 connection the person gets a form through the protocol's
+  multi-round-trip mechanism where the client shows one (Claude Code does),
+  over HTTP too. An approval is bound to the exact arguments, single-use, and
+  expires after 120 s. A decline or cancel that arrives faster than a person
+  can read (Antigravity, headless runs) is not taken as a person's answer; the
+  one-time token for `crosspad_confirm` is offered instead. On the 2025
+  handshake the behaviour is as before. `CROSSPAD_MCP_CONFIRM=form|token` is
+  documented.
+- **Server instructions shortened to fit clients' limits** (Claude Code cut
+  them off and lost the safety paragraph). Every tool description now leads
+  with what the tool does; `crosspad_devices` and `crosspad_doctor` ask Claude
+  Code to load them upfront.
+- **Log lines of long-running tools are no longer sent as logging
+  notifications** (deprecated in the protocol): the tools send progress
+  notifications when the caller asked for progress, and the apps tools return
+  the last 40 lines in the result (`log_tail`).
+- List results carry cache hints.
 - **License: GPL-3.0-or-later** (was MIT), like the rest of CrossPad.
   Releases up to 10.3.0 stay MIT.
 - **Simulator tools address one instance by its control port.** `crosspad_run`,
@@ -34,6 +62,15 @@ All notable changes to crosspad-mcp-server. Format follows
   bind exits instead of running un-drivable.
 
 ### Added
+- **`--http-allowed-host <name>` / `CROSSPAD_MCP_ALLOWED_HOSTS`** let the HTTP
+  transport sit behind a TLS-terminating proxy or tunnel. Requests with a
+  foreign `Origin` are refused. README has a "Transport" section.
+- **Install paths for Codex CLI, Antigravity and T3 Code:**
+  `setup.sh --client claude|codex|antigravity|t3 [--skills-only]`, skills
+  linked into `~/.agents/skills`, and `doctor.sh` reports a server configured
+  twice. `skills/crosspad/reference/install.md` has a section per client.
+- `eval/run.mjs`, a headless runner for the tool-choice eval (every tool call
+  is denied by construction).
 - **`crosspad-trace`** — the SWD tracer without an MCP client. Runs the trace
   doctor, starts the trace and its dashboard on :7373 and opens the browser;
   Ctrl+C stops the daemon and frees the probe. When a tracer dashboard already
@@ -58,6 +95,18 @@ All notable changes to crosspad-mcp-server. Format follows
   `crosspad_stats view=top_bar` expose the simulator's `drag` and `top_bar` verbs.
 
 ### Fixed
+- **The Claude Code plugin starts its server.** Its `.mcp.json` ran
+  `dist/index.js` from the plugin's checkout, which has no `dist/` (built
+  files are not in git), so the plugin brought skills and no tools.
+  `plugin/launch.mjs` now installs the plugin's version of
+  `crosspad-mcp-server` from npm into `~/.local/crosspad-mcp` on first start
+  (npm's output on stderr, stdout stays the MCP channel) and starts it. It
+  fills in `CROSSPAD_IDF_ROOT` from the project Claude was opened in when that
+  is a platform-idf checkout (or `idf_root` in the user config), `IDF_PATH`
+  from `idf_path`, and crosspad-hil's python from `<idf_root>/.venv` (the
+  configured checkout only: an opened project's `.venv` is never run). npm
+  runs from its own `npm-cli.js` without a shell, so an `npm.cmd` in the
+  project cannot stand in for it on Windows.
 - **Danger-tier confirmations work in Claude Code.** Claude Code declares MCP
   elicitation and answers every form with `decline` at once, without showing
   it: `crosspad_flash` and `crosspad_trace write` came back "declined by the
@@ -84,6 +133,17 @@ All notable changes to crosspad-mcp-server. Format follows
   them on a verb the catalog does not mark `continuation`; it is sent only when
   given, because a daemon older than crosspad-hil#20 does not know it. Against
   such a daemon the reply simply has no `more_lines`.
+- The HTTP transport validates the `Host` header itself (the SDK option it
+  relied on is deprecated), and its responses carry no CORS headers (pinned by
+  a test).
+
+### Not in this release
+- Remote testing itself: file results (captures, CSV, logs) are still paths on
+  the server's machine, there is no per-caller identity and no OAuth, and who
+  confirms a danger-tier call made from another machine is undecided.
+- The MCP tasks extension; the server's own `crosspad_task` is unchanged.
+- T3 Code's own `mcpServers` forwarding was not observed working on 0.1.13;
+  configure the agent it runs.
 
 ## [10.3.0] — 2026-09-23
 
