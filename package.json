@@ -12,6 +12,8 @@
   "files": [
     "dist/",
     "!dist/tool-table.*",
+    "!dist/tool-reference.*",
+    "!dist/tool-examples.*",
     "tracer/",
     "skills/",
     "docs/",
@@ -45,7 +47,7 @@
     "dev": "tsc --watch",
     "test": "vitest run",
     "test:watch": "vitest",
-    "docs:tools": "tsc && node scripts/gen-tool-table.mjs",
+    "docs:tools": "tsc && node scripts/gen-tool-table.mjs && node scripts/gen-tool-reference.mjs",
     "eval:grade": "node eval/grade.ts",
     "typecheck:eval": "tsc -p tsconfig.eval.json --noEmit"
   },

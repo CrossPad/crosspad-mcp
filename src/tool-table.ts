@@ -57,15 +57,16 @@ export function renderToolTables(tools: ListedTool[]): string {
     out.push(`### \`${set}\``, "| Tool | Needs | Tier | What it does |", "|---|---|---|---|");
     for (const n of names) {
       const d = byName.get(n)?.description ?? "";
-      out.push(`| \`${n}\` | ${cell(needsOf(d))} | ${tierLabel(n)} | ${cell(firstSentence(d))} |`);
+      out.push(`| [\`${n}\`](TOOLS.md#${n}) | ${cell(needsOf(d))} | ${tierLabel(n)} | ${cell(firstSentence(d))} |`);
     }
     out.push("");
   }
   return out.join("\n").trimEnd();
 }
 
-/** Every tool the server lists with default flags and no user policy file. */
-export async function listServerTools(): Promise<ListedTool[]> {
+/** Every tool as `tools/list` answers a client of the default (modern) protocol era,
+ *  with default flags and no user policy file: schemas and annotations included. */
+export async function listServerToolsRaw() {
   const { loadShared, createServer } = await import("./index.js");
   // An env of its own: no toolset filter, no read-only, no policy file of this machine.
   const shared = await loadShared([], { CROSSPAD_MCP_POLICY_FILE: "/nonexistent/crosspad-mcp/policy.json" });
@@ -75,11 +76,16 @@ export async function listServerTools(): Promise<ListedTool[]> {
   const client = new Client({ name: "crosspad-docs", version: "0.0.0" });
   await client.connect(ct);
   try {
-    return (await client.listTools()).tools.map((t) => ({ name: t.name, description: t.description }));
+    return (await client.listTools()).tools;
   } finally {
     await client.close();
     await server.close();
   }
+}
+
+/** Name and description of every tool the server lists. */
+export async function listServerTools(): Promise<ListedTool[]> {
+  return (await listServerToolsRaw()).map((t) => ({ name: t.name, description: t.description }));
 }
 
 /** `doc` with the block between the markers replaced by `tables`. */

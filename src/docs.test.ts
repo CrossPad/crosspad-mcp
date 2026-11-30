@@ -5,6 +5,7 @@ import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { renderToolReference, listReferenceTools } from "./tool-reference.js";
 import { extractBlock, firstSentence, listServerTools, needsOf, renderToolTables, replaceBlock, tierLabel } from "./tool-table.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -105,7 +106,7 @@ describe("docs/USAGE.md tool reference", () => {
 
   it("escapes what would break a table cell", () => {
     const md = renderToolTables([{ name: "crosspad_build", description: "[PC] Builds build_<rev> a|b." }]);
-    expect(md).toContain("| `crosspad_build` | PC | by action | Builds build_&lt;rev&gt; a\\|b. |");
+    expect(md).toContain("| [`crosspad_build`](TOOLS.md#crosspad_build) | PC | by action | Builds build_&lt;rev&gt; a\\|b. |");
   });
 
   it("replaces only the block between the markers", () => {
@@ -117,6 +118,18 @@ describe("docs/USAGE.md tool reference", () => {
   it("is what the server lists (run `npm run docs:tools` after changing a tool)", async () => {
     const generated = renderToolTables(await listServerTools());
     expect(extractBlock(read("docs/USAGE.md"))).toBe(generated);
+  });
+
+  it("docs/TOOLS.md is the generated reference (run `npm run docs:tools` after changing a tool or an example)", async () => {
+    expect(read("docs/TOOLS.md")).toBe(renderToolReference(await listReferenceTools()));
+  });
+
+  it("every catalog row links to an existing anchor in docs/TOOLS.md", () => {
+    const rows = [...extractBlock(read("docs/USAGE.md")).matchAll(/^\| \[`(crosspad_\w+)`\]\(TOOLS\.md#([^)]+)\)/gm)];
+    expect(rows).toHaveLength(52);
+    const have = anchors(read("docs/TOOLS.md"));
+    expect(rows.filter((m) => m[1] !== m[2] || !have.has(m[2])).map((m) => m[1])).toEqual([]);
+    expect(have.has("crosspad_flash")).toBe(true);
   });
 
   it("the first sentence of every tool description says what it does in 60-180 characters", async () => {
@@ -143,6 +156,7 @@ describe("docs/USAGE.md tool reference", () => {
 describe("links", () => {
   it("finds the markdown files it checks", () => {
     expect(DOCS).toContain("docs/USAGE.md");
+    expect(DOCS).toContain("docs/TOOLS.md");
     expect(DOCS).toContain("skills/crosspad/reference/install.md");
   });
 
