@@ -54,10 +54,16 @@ export function installKind(entryFile: string, env: NodeJS.ProcessEnv): InstallK
   return "npm";
 }
 
-/** A path as one shell word: single quotes for a POSIX path, double quotes for a Windows one (drive letter or backslashes). */
+/** Characters a path may hold to go into a command: nothing here needs escaping in either quote form. */
+const SAFE_PATH = /^[A-Za-z0-9_.\-/\\:@+,=~ ]+$/;
+
+export function isSafePath(p: string): boolean {
+  return SAFE_PATH.test(p);
+}
+
+/** A safe path as one shell word: double quotes on Windows, single quotes elsewhere. Callers check isSafePath first. */
 export function quote(p: string): string {
-  if (/^[A-Za-z]:|\\/.test(p)) return `"${p.replace(/"/g, "")}"`;
-  return `'${p.replace(/'/g, `'\\''`)}'`;
+  return process.platform === "win32" ? `"${p}"` : `'${p}'`;
 }
 
 function real(p: string): string {
@@ -74,15 +80,18 @@ function isGlobalNodeModules(nodeModules: string, execPath: string): boolean {
   return candidates.some((c) => real(c) === here);
 }
 
+function pathFreeText(kind: InstallKind): string {
+  return kind === "checkout"
+    ? "in the directory this server was checked out in run git pull && npm ci && npm run build, then restart the MCP connection"
+    : "npm install crosspad-mcp-server@latest in the directory that holds this server's node_modules, then restart the MCP connection";
+}
+
 const HOW_MAX = 600; // the doctor's output schema
 
 export function updateInstructions(kind: InstallKind, entryFile: string, execPath: string = process.execPath): string {
   const how = instructionsFor(kind, entryFile, execPath);
   // A path so long that the text would fail the schema: say what to do without it.
-  if (how.length <= HOW_MAX) return how;
-  return kind === "checkout"
-    ? "in the directory this server was checked out in run git pull && npm ci && npm run build, then restart the MCP connection"
-    : "npm install crosspad-mcp-server@latest in the directory that holds this server's node_modules, then restart the MCP connection";
+  return how.length <= HOW_MAX ? how : pathFreeText(kind);
 }
 
 function instructionsFor(kind: InstallKind, entryFile: string, execPath: string): string {
@@ -93,7 +102,9 @@ function instructionsFor(kind: InstallKind, entryFile: string, execPath: string)
     return "restart the MCP connection with `npx -y crosspad-mcp-server@latest` as the server command (a fixed install started by `node` starts quicker: skills/crosspad/reference/install.md)";
   }
   const dir = packageDir(entryFile);
+  const pathFree = pathFreeText(kind);
   if (kind === "checkout") {
+    if (!isSafePath(dir)) return pathFree;
     return `in ${quote(dir)} run git pull && npm ci && npm run build, then restart the MCP connection`;
   }
   const nodeModules = path.dirname(dir);
@@ -101,6 +112,7 @@ function instructionsFor(kind: InstallKind, entryFile: string, execPath: string)
     return `npm install -g ${PACKAGE}@latest, then restart the MCP connection`;
   }
   const prefix = path.basename(nodeModules) === "node_modules" ? path.dirname(nodeModules) : dir;
+  if (!isSafePath(prefix)) return pathFree;
   return `npm install --prefix ${quote(prefix)} ${PACKAGE}@latest, then restart the MCP connection`;
 }
 
@@ -124,14 +136,16 @@ export function isNewer(latest: unknown, current: unknown): boolean {
 
 // ── the cache ──
 
-interface Cache { checked_at: string; latest: string | null; ok: boolean }
+/** checked_at: the last attempt (the retry gate); confirmed_at: when `latest` was last confirmed (absent in older files: checked_at). */
+interface Cache { checked_at: string; latest: string | null; ok: boolean; confirmed_at?: string }
 
 function readCache(file: string): Cache | null {
   try {
     const o = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Cache>;
     if (!o || typeof o.checked_at !== "string" || Number.isNaN(Date.parse(o.checked_at)) || typeof o.ok !== "boolean") return null;
     if (o.latest !== null && typeof o.latest !== "string") return null;
-    return { checked_at: o.checked_at, latest: o.latest, ok: o.ok };
+    const confirmed = typeof o.confirmed_at === "string" && !Number.isNaN(Date.parse(o.confirmed_at)) ? o.confirmed_at : undefined;
+    return { checked_at: o.checked_at, latest: o.latest, ok: o.ok, ...(confirmed ? { confirmed_at: confirmed } : {}) };
   } catch {
     return null;
   }
@@ -172,31 +186,32 @@ export async function checkForUpdate(o: CheckOptions): Promise<UpdateInfo | null
   const now = o.now();
   const interval = o.intervalMs ?? DAY_MS;
   let latest: string | null = null;
-  let checkedAt = new Date(now).toISOString();
+  const attemptAt = new Date(now).toISOString();
 
   const cached = readCache(o.cacheFile);
   const age = cached ? now - Date.parse(cached.checked_at) : NaN;
   // What an earlier successful check found survives a failed one: an offline machine still knows.
   const known = cached?.latest ?? null;
+  const knownAt = cached?.confirmed_at ?? cached?.checked_at ?? attemptAt;
+  let confirmedAt = knownAt;
   // A cache from the future (the clock moved back) is stale, not fresh forever.
   if (cached && age >= 0 && age < (cached.ok ? interval : Math.min(RETRY_MS, interval))) {
     latest = known;
-    checkedAt = cached.checked_at;
   } else {
     let ok = false;
     try {
       const v = await o.fetchLatest();
-      if (typeof v === "string" && ANY.test(v.trim())) { latest = v.trim(); ok = true; }
+      if (typeof v === "string" && ANY.test(v.trim())) { latest = v.trim(); ok = true; confirmedAt = attemptAt; }
       else o.onFail?.(new Error("not a version"));
     } catch (e) { /* offline, timeout, bad body: remembered below */ o.onFail?.(e); }
     if (!ok) latest = known;
-    writeCache(o.cacheFile, { checked_at: checkedAt, latest, ok });
+    writeCache(o.cacheFile, { checked_at: attemptAt, latest, ok, ...(latest ? { confirmed_at: confirmedAt } : {}) });
   }
 
   if (!latest || !isNewer(latest, o.current)) return null;
   const entry = o.entryFile ?? fileURLToPath(import.meta.url);
   const kind = installKind(entry, o.env ?? process.env);
-  return { current: o.current, latest, checked_at: checkedAt, how: updateInstructions(kind, entry) };
+  return { current: o.current, latest, checked_at: confirmedAt, how: updateInstructions(kind, entry) };
 }
 
 const BODY_MAX = 64 * 1024;
@@ -273,7 +288,7 @@ export interface StartDeps {
 }
 
 /** CI counts as set unless it is empty, "0" or "false" (any case). */
-function ciSet(env: NodeJS.ProcessEnv): boolean {
+export function ciSet(env: NodeJS.ProcessEnv): boolean {
   const v = (env.CI ?? "").trim().toLowerCase();
   return v !== "" && v !== "0" && v !== "false";
 }

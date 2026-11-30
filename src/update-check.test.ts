@@ -3,7 +3,7 @@ import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  _setUpdateForTest, checkForUpdate, fetchLatestFromRegistry, inNpxCache, installKind, isNewer, quote, markNoticeSent,
+  _setUpdateForTest, checkForUpdate, fetchLatestFromRegistry, ciSet, inNpxCache, installKind, isNewer, isSafePath, quote, markNoticeSent,
   pendingUpdateNotice, startUpdateCheck, updateInstructions,
 } from "./update-check.js";
 
@@ -66,7 +66,7 @@ describe("checkForUpdate", () => {
     const r = await checkForUpdate(opts(f));
     expect(f).toHaveBeenCalledTimes(1);
     expect(r).toMatchObject({ current: "11.0.0", latest: "11.2.0", checked_at: new Date(NOW).toISOString() });
-    expect(JSON.parse(fs.readFileSync(cacheFile, "utf8"))).toEqual({ checked_at: new Date(NOW).toISOString(), latest: "11.2.0", ok: true });
+    expect(JSON.parse(fs.readFileSync(cacheFile, "utf8"))).toEqual({ checked_at: new Date(NOW).toISOString(), latest: "11.2.0", ok: true, confirmed_at: new Date(NOW).toISOString() });
     expect(fs.readdirSync(path.dirname(cacheFile))).toEqual(["update-check.json"]);
   });
 
@@ -303,16 +303,53 @@ describe("npx installs", () => {
 
 describe("quoting and length of the instruction", () => {
   const how = (rel: string) => updateInstructions("npm", layout(rel), "/usr/bin/node");
-  it("single-quotes a POSIX path and escapes an apostrophe", () => {
-    expect(how("it's here/node_modules/crosspad-mcp-server")).toContain(`--prefix '${path.join(tmp, "it").replace(/'/g, "'\\''")}'\\''s here' `);
+  const PATH_FREE_NPM = "npm install crosspad-mcp-server@latest in the directory that holds this server's node_modules, then restart the MCP connection";
+  const PATH_FREE_GIT = "in the directory this server was checked out in run git pull && npm ci && npm run build, then restart the MCP connection";
+  const withPlatform = <T,>(platform: string, fn: () => T): T => {
+    const was = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { value: platform });
+    try { return fn(); } finally { Object.defineProperty(process, "platform", was); }
+  };
+  const rooted = (dir: string) => (dir.startsWith("/") ? dir : "/" + dir); // a relative path would resolve against the cwd
+  const entryIn = (dir: string) => `${rooted(dir)}/node_modules/crosspad-mcp-server/dist/index.js`;
+  const checkoutEntry = (dir: string) => `${rooted(dir)}/dist/index.js`;
+
+  it.each([
+    "/tmp/x\\y$(reboot)", '/a"b', "/it's", "/a`id`b", "/a b;rm -rf x", "C:\\a$(calc)\\b", "C:\\a%PATH%\\b", "/a\nb", "/home/zażółć/x", "/a&b", "/a|b", "/a!b", "/a*b", "/a#b",
+  ])("an unsafe path %j never reaches a command", (dir) => {
+    expect(isSafePath(dir)).toBe(false);
+    const npm = updateInstructions("npm", entryIn(dir), "/usr/bin/node");
+    expect(npm).toBe(PATH_FREE_NPM);
+    // a checkout directory is the package dir itself; the entry is dist/index.js under it
+    const git = updateInstructions("checkout", checkoutEntry(dir));
+    expect(git).toBe(PATH_FREE_GIT);
+    for (const out of [npm, git]) {
+      expect(out).not.toContain(dir);
+      // beyond the separator we write ourselves, nothing shell-active
+      expect(out.replace("git pull && npm ci && npm run build", "").replace("server's", "")).not.toMatch(/[$`%;|&"']/);
+    }
   });
-  it("keeps $(...), a double quote and a backtick inside single quotes", () => {
-    const h = how('a $(touch x) "q" `b`/node_modules/crosspad-mcp-server');
-    expect(h).toContain("'" + path.join(tmp, 'a $(touch x) "q" `b`') + "'");
+
+  it("a safe POSIX path is single-quoted, a Windows one double-quoted, and needs no escaping", () => {
+    const dir = "/home/dev/My Projects/crosspad-mcp";
+    expect(isSafePath(dir)).toBe(true);
+    withPlatform("linux", () => {
+      expect(updateInstructions("checkout", checkoutEntry(dir))).toBe(`in '${dir}' run git pull && npm ci && npm run build, then restart the MCP connection`);
+      expect(quote(dir)).toBe(`'${dir}'`);
+    });
+    withPlatform("win32", () => {
+      const win = "C:\\Users\\dev\\crosspad mcp";
+      expect(isSafePath(win)).toBe(true);
+      expect(quote(win)).toBe(`"${win}"`);
+    });
+    // the quoted form is the path itself: no character of the safe set needs an escape in either form
+    for (const ch of "abcXYZ019_.-/\\:@+,=~ ") expect(isSafePath(`/p${ch}q`)).toBe(true);
   });
-  it("double-quotes a Windows-style path", () => {
-    expect(quote("C:\\Users\\me\\my prefix")).toBe('"C:\\Users\\me\\my prefix"');
+
+  it("a backslash alone does not decide the flavour", () => {
+    withPlatform("linux", () => expect(quote("/tmp/x\\y")).toBe("'/tmp/x\\y'"));
   });
+
   it("matches the _npx segment on both separators only", () => {
     expect(inNpxCache("C:\\Users\\me\\AppData\\npm-cache\\_npx\\ab12\\node_modules\\crosspad-mcp-server")).toBe(true);
     expect(inNpxCache("/home/me/.npm/_npx/ab12/node_modules/crosspad-mcp-server")).toBe(true);
@@ -326,12 +363,8 @@ describe("quoting and length of the instruction", () => {
 
 describe("CI and the response cap", () => {
   afterEach(() => vi.unstubAllGlobals());
-  it.each(["", "0", "false", "FALSE"])("CI=%j counts as unset", async (ci) => {
-    // an unset CI under the test runner is still stopped by the runner check: only the fetch spy is asserted
-    const spy = vi.spyOn(globalThis, "fetch");
-    startUpdateCheck({ CI: ci });
-    await new Promise((r) => setTimeout(r, 10));
-    expect(spy).not.toHaveBeenCalled();
+  it.each([[undefined, false], ["", false], ["0", false], ["false", false], ["FALSE", false], ["1", true], ["true", true]])("CI=%j is set: %s", (ci, set) => {
+    expect(ciSet(ci === undefined ? {} : { CI: ci })).toBe(set);
   });
   it("refuses a body over 64 kB, announced or streamed", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200, headers: { "content-length": "70000" } })));
@@ -345,5 +378,26 @@ describe("the plugin launcher", () => {
   it("marks the server it spawns", () => {
     const src = fs.readFileSync(path.join(__dirname, "..", "plugin", "launch.mjs"), "utf8");
     expect(src).toMatch(/spawn\(process\.execPath[\s\S]*env: \{ \.\.\.env, CROSSPAD_MCP_INSTALL: "plugin" \}/);
+  });
+});
+
+describe("checked_at is when latest was confirmed", () => {
+  const week = 7 * 24 * HOUR;
+  const fail = async (): Promise<string> => { throw new Error("offline"); };
+  it("an offline week keeps the old confirmation time while the attempt time moves", async () => {
+    const t0 = new Date(NOW - week).toISOString();
+    writeCache({ checked_at: t0, latest: "11.1.0", ok: true });
+    const r = await checkForUpdate(opts(fail));
+    expect(r?.checked_at).toBe(t0);
+    const c = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    expect(c).toMatchObject({ checked_at: new Date(NOW).toISOString(), confirmed_at: t0, ok: false, latest: "11.1.0" });
+    expect((await checkForUpdate(opts(fail, { now: () => NOW + 10 * 60_000 })))?.checked_at).toBe(t0);
+  });
+  it("a success sets it; an old file without it falls back to checked_at", async () => {
+    writeCache({ checked_at: new Date(NOW - 25 * HOUR).toISOString(), latest: "11.0.0", ok: true });
+    expect((await checkForUpdate(opts(async () => "11.2.0")))?.checked_at).toBe(new Date(NOW).toISOString());
+    const old = new Date(NOW - HOUR).toISOString();
+    writeCache({ checked_at: old, latest: "11.2.0", ok: true });
+    expect((await checkForUpdate(opts(fail)))?.checked_at).toBe(old);
   });
 });
