@@ -8,21 +8,35 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [11.0.0] — 2026-11-30
 
+**Upgrading.** Plugin users get 11.0.0 when they update the plugin once it is
+released: the plugin installs the server package of its own version from npm on
+first start. Nothing to configure, but Node >= 20 is needed. Manual installs
+(Claude Code `claude mcp add`, Codex, Antigravity, T3 Code): update the package
+or checkout and rebuild; the config entry stays the same. Anyone who started the
+server with `--toolsets` or told an agent to call `crosspad_toolsets`: see the
+first item below.
+
 ### Breaking
 - **`crosspad_toolsets` is gone and every tool is listed from the start (52).**
   There is nothing to enable. `--toolsets a,b` / `CROSSPAD_TOOLSETS` still
   narrow the list, at startup only, and `--read-only` still hides every
-  non-read tool. Clients that defer tool schemas (Claude Code, Antigravity)
-  search the whole list. Drop any `crosspad_toolsets` call from your prompts
+  non-read tool. Clients that load tool schemas on demand find every tool.
+  Drop any `crosspad_toolsets` call from your prompts
   and scripts.
 - **The confirmation field in results is `outcome: "confirmation_required"`**
   (was `resultType`, a name the MCP protocol now uses itself). Anything that
   reads `resultType` must read `outcome`.
-- **Node >= 20** (was 18).
+- **Node >= 20** (was 18). Install Node 20 or newer; 18 is no longer supported
+  by the MCP SDK the server uses.
 - **An unknown tool name is answered with a protocol error** instead of an
-  `isError` result (behaviour of MCP SDK v2).
+  `isError` result (behaviour of MCP SDK v2). A client or script that looked
+  for `isError` on a misspelled or filtered-out tool name must now handle a
+  protocol error (JSON-RPC error, "Tool ... not found"); a tool the startup
+  filter left out is reported the same way.
 - **The HTTP transport has no sessions any more** (no `Mcp-Session-Id`); every
-  request stands alone.
+  request stands alone. A client must not expect or send `Mcp-Session-Id`; a
+  2025-era HTTP client that relied on server-initiated messages (a confirmation
+  form) gets the one-time token instead.
 - **`setup.sh` exits 1 when a `crosspad` server is already registered**, for
   Claude Code too (it used to exit 0). It still changes nothing; remove the
   entry yourself and re-run.
@@ -33,22 +47,25 @@ All notable changes to crosspad-mcp-server. Format follows
   still served, over stdio and over HTTP.
 - **Danger-tier confirmation** (flash, bootloader/DFU, trace write/call): on a
   2026-07-28 connection the person gets a form through the protocol's
-  multi-round-trip mechanism where the client shows one (Claude Code does),
-  over HTTP too. An approval is bound to the exact arguments, single-use, and
-  expires after 120 s. A decline or cancel that arrives faster than a person
-  can read (Antigravity, headless runs) is not taken as a person's answer; the
-  one-time token for `crosspad_confirm` is offered instead. On the 2025
-  handshake the behaviour is as before. `CROSSPAD_MCP_CONFIRM=form|token` is
+  multi-round-trip mechanism where the client shows one, over HTTP too. Observed
+  on 2026-11-30: Claude Code (2.1.332) shows the form; Antigravity CLI (1.5.20)
+  and headless runs cancel it instantly and get the token. An approval is
+  bound to the exact arguments, single-use, and expires after 120 s. A decline
+  or cancel that arrives faster than a person can read is not taken as a
+  person's answer; the one-time token for `crosspad_confirm` is offered
+  instead. On the 2025 handshake the behaviour is as before. `CROSSPAD_MCP_CONFIRM=form|token` is
   documented.
-- **Server instructions shortened to fit clients' limits** (Claude Code cut
-  them off and lost the safety paragraph). Every tool description now leads
+- **Server instructions shortened to fit clients' limits.** Claude Code cuts a
+  server's instructions at 4,096 characters (its MCP documentation); 10.3.0's
+  were 4,553, so their end, the confirmation/safety paragraph, did not reach
+  the model. They are now under 1,500. Every tool description now leads
   with what the tool does; `crosspad_devices` and `crosspad_doctor` ask Claude
   Code to load them upfront.
 - **Log lines of long-running tools are no longer sent as logging
   notifications** (deprecated in the protocol): the tools send progress
   notifications when the caller asked for progress, and the apps tools return
-  the last 40 lines in the result (`log_tail`).
-- List results carry cache hints.
+  the last 40 lines of their log in the result (`log_tail`).
+- **List results carry cache hints.**
 - **License: GPL-3.0-or-later** (was MIT), like the rest of CrossPad.
   Releases up to 10.3.0 stay MIT.
 - **Simulator tools address one instance by its control port.** `crosspad_run`,
@@ -69,8 +86,8 @@ All notable changes to crosspad-mcp-server. Format follows
   `setup.sh --client claude|codex|antigravity|t3 [--skills-only]`, skills
   linked into `~/.agents/skills`, and `doctor.sh` reports a server configured
   twice. `skills/crosspad/reference/install.md` has a section per client.
-- `eval/run.mjs`, a headless runner for the tool-choice eval (every tool call
-  is denied by construction).
+- **`eval/run.mjs`**, a headless runner for the tool-choice eval (every tool
+  call is denied by construction).
 - **`crosspad-trace`** — the SWD tracer without an MCP client. Runs the trace
   doctor, starts the trace and its dashboard on :7373 and opens the browser;
   Ctrl+C stops the daemon and frees the probe. When a tracer dashboard already
