@@ -149,7 +149,7 @@ first item below.
   what the code returns; a trace call no longer returns the tracer's protocol fields `type` and `id`. A result with a field its schema lacks now loses that field from
   `structuredContent` (the JSON text keeps it, stderr names it once) instead of being refused; the test
   suite sets `CROSSPAD_MCP_STRICT_OUTPUT=1`, where such a result fails the test that produced it.
-- **`crosspad_console action=open` with `reset` is a stimulus**, so `--read-only` no longer allows a board reboot; `open` without `reset` stays a read.
+- **`crosspad_console action=open` with `reset` is a stimulus**, so `--read-only` no longer allows a board reboot; `open` without `reset` stays a read. The same holds for `crosspad_log` with `reset_to_boot` (a stimulus; the passive capture stays a read) and `crosspad_doctor action=restart_daemon` (mutate-host: refused, with or without a confirmation token).
 - **The Claude Code plugin starts its server.** Its `.mcp.json` ran
   `dist/index.js` from the plugin's checkout, which has no `dist/` (built
   files are not in git), so the plugin brought skills and no tools.

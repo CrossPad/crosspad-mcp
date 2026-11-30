@@ -164,6 +164,29 @@ describe("hil_daemon check", () => {
   });
 });
 
+describe("crosspad_doctor action=restart_daemon under --read-only", () => {
+  const ro: ToolContext["policy"] = { mode: "readonly", rules: [] };
+  const ctxRo = (daemon: ReturnType<typeof fakeDaemon>): ToolContext => ({ ...ctxWith(daemon), policy: ro });
+  it("is refused, with or without a confirm_token, and the daemon is left alone", async () => {
+    const daemon = fakeDaemon({ "serve.stats": () => DSTATS });
+    const fs = fakeServer();
+    registerDoctorTool(fs.server, ctxRo(daemon), probe());
+    for (const args of [{ action: "restart_daemon" }, { action: "restart_daemon", confirm_token: "cfm_1_0000000000000000_" + "0".repeat(64) }]) {
+      const res = await fs.tools.get("crosspad_doctor")!.cb(args, fakeExtra());
+      expect(res.structuredContent.success).toBe(false);
+      expect(res.structuredContent.error.code).toBe("HIDDEN");
+    }
+    expect(daemon.calls).toEqual([]);
+  });
+  it("the default check still runs", async () => {
+    const daemon = fakeDaemon({ "devices.doctor": () => ({ checks: [] }), "serve.stats": () => DSTATS });
+    const fs = fakeServer();
+    registerDoctorTool(fs.server, ctxRo(daemon), probe());
+    const res = await fs.tools.get("crosspad_doctor")!.cb({}, fakeExtra());
+    expect(res.structuredContent.success).toBe(true);
+  });
+});
+
 describe("crosspad_doctor action=restart_daemon", () => {
   it("restarts and reports the daemon it came back as", async () => {
     const daemon = fakeDaemon({ "serve.stats": () => DSTATS });

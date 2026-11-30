@@ -236,7 +236,7 @@ for each of the four.
   If you run many servers, narrow ours: start the server with `--toolsets core,sim` (add
   `"--toolsets", "core,sim"` to `args`; `core` is always kept), or list the tools
   you want with `enabledTools` on the server entry (per its documentation; check
-  the key against your version). `--read-only` removes every tool that writes.
+  the key against your version). `--read-only` hides every tool that can write (the few that mostly read stay and refuse their writing actions).
 - Observed on 1.5.20: a headless `agy -p` run needed
   `--settings '{"permissions":{"allow":["mcp(crosspad)"]}}'` to run a tool.
 - Older versions failed to load a skill whose frontmatter had an unquoted `: `

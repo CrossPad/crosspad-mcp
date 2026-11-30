@@ -35,7 +35,7 @@ Lists the attached boards and which one is picked implicitly; the first call of 
 
 ### `crosspad_doctor`
 
-**Needs:** — · **Tier:** read · **Toolset:** core
+**Needs:** — · **Tier:** by action · **Toolset:** core
 
 Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. Host checks cover the hil_python interpreter, the crosspad-hil version against what this server needs, the platform-idf and crosspad-pc roots, the ESP-IDF env, per-revision build dirs and firmware age, and simulator binary staleness. Daemon checks cover udev/dialout, port locks with holder PID and purpose, and rtmidi/ALSA/sounddevice; the daemon itself reports uptime, ops served, open handles, ALSA clients and fds. `ok` is false when any fails. Run it first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon, which is how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.
 
@@ -905,9 +905,11 @@ Builds and runs the Catch2 cases tagged [core] of crosspad-pc.
 
 ### `crosspad_log`
 
-**Needs:** PC | ESP HW · **Tier:** read · **Toolset:** sim
+**Needs:** PC | ESP HW · **Tier:** by action · **Toolset:** sim
 
 Capture a log from the PC simulator (target='pc') or from a connected ESP32-S3's serial output (target='idf'), and return the captured lines. target='pc' spawns the built simulator, captures its stdout/stderr and kills it (uses timeout_seconds, max_lines; `port` and `filter` must be omitted); target='idf' reads the serial output of a connected ESP32-S3 via pyserial, no TTY needed (uses port, auto-detected when omitted, timeout_seconds, max_lines, filter as a case-insensitive substring, reset_to_boot). Defaults are on the parameters.
+
+**Asks first:** depends on the arguments of the call.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|

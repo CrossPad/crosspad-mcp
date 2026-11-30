@@ -25,7 +25,7 @@ confirmation, and the client's permission prompt for it is where a person approv
 
 Every tool is listed from the first request. Fewer, for a client with a tool
 cap: `--toolsets device,code` or `CROSSPAD_TOOLSETS` (`all` is every set;
-`core` is always kept); `--read-only` keeps only `read` tools. A call to a tool
+`core` is always kept); `--read-only` hides every tool whose default call is not a read. A call to a tool
 left out is a protocol error.
 
 <!-- tools:begin -->
@@ -33,7 +33,7 @@ left out is a protocol error.
 | Tool | Needs | Tier | What it does |
 |---|---|---|---|
 | [`crosspad_devices`](TOOLS.md#crosspad_devices) | ESP HW | read | List the CrossPad boards connected over USB, via the crosspad-hil daemon, with each board's id, USB mode, port roles and kind. |
-| [`crosspad_doctor`](TOOLS.md#crosspad_doctor) | — | read | Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. |
+| [`crosspad_doctor`](TOOLS.md#crosspad_doctor) | — | by action | Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. |
 | [`crosspad_snapshot`](TOOLS.md#crosspad_snapshot) | ESP HW \| PC sim | read | One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory (mem), BLE (ble) and console counters. |
 | [`crosspad_build`](TOOLS.md#crosspad_build) | PC \| ESP \| STM HW | by action | Build CrossPad firmware or the simulator for one platform ('pc', 'idf' or 'stm'), streaming progress and returning parsed errors and warnings. |
 | [`crosspad_flash`](TOOLS.md#crosspad_flash) | ESP HW \| STM HW | danger | Flash firmware to a CrossPad board (ESP over OTA or UART, STM32 over SWD or DFU) after a preflight and a confirmation. |
@@ -77,7 +77,7 @@ left out is a protocol error.
 | [`crosspad_settings_get`](TOOLS.md#crosspad_settings_get) | PC sim | read | Read settings from the running PC simulator (all, or one category). |
 | [`crosspad_settings_set`](TOOLS.md#crosspad_settings_set) | PC sim | mutate-host | Write one setting on the running PC simulator by key and return the key and the value it now holds. |
 | [`crosspad_test_run`](TOOLS.md#crosspad_test_run) | PC | stimulus | Build and run the Catch2 test suite of crosspad-pc: configures cmake with BUILD_TESTING=ON, parses the output into passed/failed counts and errors, supports filter and list_only. |
-| [`crosspad_log`](TOOLS.md#crosspad_log) | PC \| ESP HW | read | Capture a log from the PC simulator (target='pc') or from a connected ESP32-S3's serial output (target='idf'), and return the captured lines. |
+| [`crosspad_log`](TOOLS.md#crosspad_log) | PC \| ESP HW | by action | Capture a log from the PC simulator (target='pc') or from a connected ESP32-S3's serial output (target='idf'), and return the captured lines. |
 
 ### `code`
 | Tool | Needs | Tier | What it does |
@@ -206,7 +206,7 @@ on disk has none.
 | Flag | Effect |
 |---|---|
 | `--toolsets a,b` | List only these toolsets (plus `core`); `all` is every set |
-| `--read-only` | List only `read` tools |
+| `--read-only` | Hide every tool whose default call is not a `read`; four that are (`crosspad_console`, `crosspad_task`, `crosspad_doctor`, `crosspad_log`) stay and refuse their non-read actions |
 | `--http <port>` | Serve HTTP on `127.0.0.1:<port>/mcp` instead of stdio ([Transport](#transport)) |
 | `--http-allowed-host <name>` | Accept this `Host` name too (repeatable), for a proxy in front |
 

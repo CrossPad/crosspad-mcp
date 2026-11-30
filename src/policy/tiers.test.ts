@@ -93,6 +93,20 @@ describe("crosspad_hil_run tiers", () => {
   });
 });
 
+describe("tiers that keep a board or the daemon untouched under --read-only", () => {
+  it("crosspad_log: reset_to_boot pulses the reset line (stimulus), a passive read is read", () => {
+    expect(tierOf("crosspad_log", { target: "idf", reset_to_boot: true })).toBe("stimulus");
+    expect(tierOf("crosspad_log", { target: "idf", reset_to_boot: false })).toBe("read");
+    expect(tierOf("crosspad_log", { target: "pc" })).toBe("read");
+    expect(tierOf("crosspad_log", {})).toBe("read");
+  });
+  it("crosspad_doctor: restart_daemon changes the host (mutate-host), check is read", () => {
+    expect(tierOf("crosspad_doctor", { action: "restart_daemon" })).toBe("mutate-host");
+    expect(tierOf("crosspad_doctor", { action: "check" })).toBe("read");
+    expect(tierOf("crosspad_doctor", {})).toBe("read");
+  });
+});
+
 describe("annotationsFor", () => {
   it("mirrors the tier table", () => {
     expect(annotationsFor("read")).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });

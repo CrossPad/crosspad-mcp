@@ -110,9 +110,9 @@ jobs run as tasks to wait on or cancel. The skills teach the agent the project:
 - Raw CDC lines and HIL scenarios run as sent, the firmware's own update verbs
   (`STM_FW_UPDATE`, `FW_SWITCH`) and firmware-switching scenarios included; a
   `confirm: true` [policy rule](docs/USAGE.md#confirmation) on those tools adds a question.
-- It **never pushes**. A commit stops on merge conflicts; installing, updating
-  or removing an app stops when that app has uncommitted or unpushed work.
-- `--read-only` removes every tool that changes anything.
+- It **never pushes**. A commit stops on merge conflicts; installing, updating or removing an app stops when that app has uncommitted or unpushed work.
+- `--read-only` hides every tool that can change anything; `crosspad_console`,
+  `crosspad_task`, `crosspad_doctor` and `crosspad_log` stay and refuse a board reset, a task cancel or a daemon restart.
 - **One session per board**: agents can share a test bench; the session that
   claims the board holds it, and the others' board calls are refused meanwhile.
 - **Once a day** it asks npm whether a newer version exists (one request for a

@@ -65,7 +65,8 @@ const appsTier: TierFn = (args) => (str(args, "action") === "list" ? "read" : "m
 export const TOOL_TIERS: Record<string, Tier | TierFn> = {
   // core
   crosspad_devices: "read",
-  crosspad_doctor: "read",
+  // restart_daemon bounces the crosspad-hil daemon (and drops its open handles); the default check only reads.
+  crosspad_doctor: (args) => (str(args, "action") === "restart_daemon" ? "mutate-host" : "read"),
   crosspad_snapshot: "read",
   crosspad_build: buildTier,
   crosspad_flash: "danger",
@@ -110,7 +111,8 @@ export const TOOL_TIERS: Record<string, Tier | TierFn> = {
   crosspad_settings_get: "read",
   crosspad_settings_set: "mutate-host",
   crosspad_test_run: "stimulus",
-  crosspad_log: "read",
+  // target=idf with reset_to_boot pulses the board's reset line; every other capture is passive.
+  crosspad_log: (args) => (args.reset_to_boot === true ? "stimulus" : "read"),
   // code
   crosspad_search_symbols: "read",
   crosspad_architecture: "read",

@@ -680,6 +680,9 @@ registerLegacy(
       });
     }
     // target === "idf"
+    if (decide(toolContext.policy, "crosspad_log", { target, reset_to_boot }) === "hidden") {
+      return jsonResponse({ success: false, error: { code: "HIDDEN", message: "crosspad_log reset_to_boot is hidden by policy" } });
+    }
     const onLine = makeProgressLogger("log-idf", extra);
     return jsonResponse({
       ...(await crosspadIdfMonitor(port, timeout_seconds ?? 10, max_lines ?? 500, filter, onLine, extra.mcpReq.signal, reset_to_boot ?? false)),

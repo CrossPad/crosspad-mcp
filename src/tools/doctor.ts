@@ -327,8 +327,8 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
     },
     async (args, extra): Promise<ToolResult> => {
       const action = args?.action ?? "check";
-      if (decide(ctx.policy, TOOL_NAME, {}) === "hidden") {
-        return jsonResponse({ success: false, error: { code: "HIDDEN", message: `${TOOL_NAME} is hidden by policy` } });
+      if (decide(ctx.policy, TOOL_NAME, { action }) === "hidden") {
+        return jsonResponse({ success: false, error: { code: "HIDDEN", message: `${TOOL_NAME} action=${action} is hidden by policy` } });
       }
       try {
         if (action === "restart_daemon") {
