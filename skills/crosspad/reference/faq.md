@@ -61,7 +61,7 @@ on Windows also `VCVARSALL` for the MSVC environment.
 A: Set `IDF_PATH` (auto-detect tries `~/esp/esp-idf`). The build sources the IDF export env.
 
 **Q: `npm test` / tooling fails with "styleText is not exported from node:util" (or similar).**
-A: System Node is too old. Use Node 22 (e.g. `nvm use 22`). Server runtime needs Node ≥ 18.
+A: System Node is too old. Use Node 22 (e.g. `nvm use 22`). Server runtime needs Node ≥ 20.
 
 **Q: `idf.py` / a build fails with a git "bare repository" error
 (`git config --get remote.origin.url failed with exit code 1`).**

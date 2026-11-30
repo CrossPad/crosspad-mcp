@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { TOOLSETS } from "./toolsets.js";
+import { TOOLSETS, LEGACY_TOOLSET_OF } from "./toolsets.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf-8");
@@ -11,7 +11,8 @@ const plugin = JSON.parse(read(".claude-plugin/plugin.json")) as Record<string, 
 const reference = read("docs/USAGE.md");
 const changelog = read("CHANGELOG.md");
 
-const ALL_TOOLS = [...new Set(Object.values(TOOLSETS).flat())];
+// Every tool the server lists: the toolset map plus the v9 tool index.ts still registers.
+const ALL_TOOLS = [...new Set([...Object.values(TOOLSETS).flat(), ...Object.keys(LEGACY_TOOLSET_OF)])];
 
 describe("release metadata", () => {
   it("package.json is 10.3.0", () => {

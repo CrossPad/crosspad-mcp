@@ -1,8 +1,15 @@
 # Tool cheat-sheet — grouped by task
 
-28 tools. All return `{ success, ...data, error? }`; failures also set `isError: true`.
+52 tools, all listed from the start (nothing to enable). All return `{ success, ...data, error? }`; failures also set `isError: true`.
 Read-only tools (status/search/list) skip client confirmation prompts; destructive
 ones (commit, flash, clean build, apps_install) trigger one.
+
+Danger-tier calls (flash, bootloader/DFU requests, trace write/call) are confirmed
+by a form where the client shows one; otherwise the call answers
+`outcome: "confirmation_required"` with a one-time token that goes to
+`crosspad_confirm`. `CANCELLED_BY_USER` is a person's no: do not retry it. An
+unknown tool name is a protocol error, not an `isError` result. This sheet lists
+the everyday tools; `docs/USAGE.md` has all 52.
 
 ## Shared bench — claim before touching the board
 | Tool | Use |

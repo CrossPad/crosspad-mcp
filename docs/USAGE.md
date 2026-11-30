@@ -3,9 +3,9 @@
 The complete reference for `crosspad-mcp-server`: every install path, every
 toolset and tool, resources, prompts, configuration, transports and the v10
 migration table. If you are new here, start with the [README](../README.md) —
-it explains what this thing is for before you meet 51 tools.
+it explains what this thing is for before you meet 52 tools.
 
-**51 tools in 8 toolsets (12 visible at start) · 15 resources · 6 prompts · 3 bundled Claude Code skills · stdio & HTTP transports**
+**52 tools in 8 toolsets (all listed from the start) · 15 resources · 6 prompts · 4 bundled skills · stdio & HTTP transports · four clients: Claude Code, Codex, Antigravity, T3 Code**
 
 **Contents:** [Install](#install) · [Skills](#skills-start-here) ·
 [Tools + resources](#tools--resources) · [Configuration](#configuration) ·
@@ -28,6 +28,12 @@ claude mcp add crosspad \
 ```
 
 That's it. Restart Claude Code and the tools are available.
+
+**Other clients.** Codex CLI, Antigravity and T3 Code each have their own config
+file; `bash skills/crosspad/scripts/setup.sh --client codex|antigravity|t3`
+writes the entry and links the skills, and
+[install.md](../skills/crosspad/reference/install.md) has the manual snippet for
+each. Node >= 20 is required.
 
 ### Alternative: `.mcp.json` in your project
 
@@ -69,7 +75,7 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) o
 
 ## Skills (start here)
 
-This package ships three Claude Code skills (bundled in the `crosspad` plugin):
+This package ships four skills (bundled in the `crosspad` Claude Code plugin; `setup.sh --client codex|antigravity|t3` links them into `~/.agents/skills` for the other clients):
 
 - **`crosspad`** — the entry point. An ecosystem map, install/config guide, per-role
   guides (user / firmware dev / server contributor), a tool cheat-sheet, and an FAQ.
@@ -102,26 +108,26 @@ Install them as a plugin:
 
 ## Tools + resources
 
-> v10 put the tools behind **toolsets** and a **policy**: `tools/list` starts with the `core` toolset only, so the startup context stays small, and everything that writes to a device or the host is tiered and confirmable. Migration table at the bottom of this file.
+> v10 grouped the tools into **toolsets** and put a **policy** over them: everything that writes to a device or the host is tiered and confirmable. Every tool is listed from the start (a server's tool list does not change while it runs); a toolset is only a way to narrow the list at startup. Migration table at the bottom of this file.
 
 Each tool is focused on a single action. Strict schema validation (ranges on MIDI/pad values, enums on platforms/repos) catches bad inputs before execution.
 
 ### Toolsets
 
-| Toolset | Contains | On at start |
+| Toolset | Contains | Listed |
 |---|---|---|
-| `core` | `crosspad_devices`, `crosspad_doctor`, `crosspad_snapshot`, `crosspad_build`, `crosspad_flash`, `crosspad_repo_status`, `crosspad_toolsets`, `crosspad_task`, `crosspad_confirm`, `crosspad_bench_claim`, `crosspad_bench_release`, `crosspad_bench_status` | yes |
-| `device` | `crosspad_cdc`, `crosspad_console`, `crosspad_ui`, `crosspad_midi`, `crosspad_usb_mode`, `crosspad_audio_route`, `crosspad_diagnose_crash` | no |
-| `hil` | `crosspad_hil_run`, `crosspad_hil_triage`, `crosspad_capture`, `crosspad_analyze`, `crosspad_stimulus`, `crosspad_ble` | no |
-| `sim` | `crosspad_run`, `crosspad_kill`, `crosspad_check`, `crosspad_screenshot`, `crosspad_input`, `crosspad_stats`, `crosspad_settings_get`, `crosspad_settings_set`, `crosspad_test_run`, `crosspad_log` | no |
-| `code` | `crosspad_docs_search`, `crosspad_architecture`, `crosspad_symbol`, `crosspad_search_symbols`, `crosspad_list_interfaces`, `crosspad_interface_implementations`, `crosspad_capabilities`, `crosspad_list_apps_source` | no |
-| `git` | `crosspad_repo_diff`, `crosspad_submodule_update`, `crosspad_commit` | no |
-| `apps` | `crosspad_apps`, `crosspad_apps_list`, `crosspad_apps_install`, `crosspad_apps_remove`, `crosspad_apps_update`, `crosspad_apps_sync` | no |
-| `trace` | `crosspad_trace` | no |
+| `core` | `crosspad_devices`, `crosspad_doctor`, `crosspad_snapshot`, `crosspad_build`, `crosspad_flash`, `crosspad_repo_status`, `crosspad_task`, `crosspad_confirm`, `crosspad_bench_claim`, `crosspad_bench_release`, `crosspad_bench_status` | always |
+| `device` | `crosspad_cdc`, `crosspad_console`, `crosspad_ui`, `crosspad_midi`, `crosspad_usb_mode`, `crosspad_audio_route`, `crosspad_diagnose_crash` | yes |
+| `hil` | `crosspad_hil_run`, `crosspad_hil_triage`, `crosspad_capture`, `crosspad_analyze`, `crosspad_stimulus`, `crosspad_ble` | yes |
+| `sim` | `crosspad_run`, `crosspad_kill`, `crosspad_check`, `crosspad_screenshot`, `crosspad_input`, `crosspad_stats`, `crosspad_settings_get`, `crosspad_settings_set`, `crosspad_test_run`, `crosspad_log` | yes |
+| `code` | `crosspad_docs_search`, `crosspad_architecture`, `crosspad_symbol`, `crosspad_search_symbols`, `crosspad_list_interfaces`, `crosspad_interface_implementations`, `crosspad_capabilities`, `crosspad_list_apps_source` | yes |
+| `git` | `crosspad_repo_diff`, `crosspad_submodule_update`, `crosspad_commit` | yes |
+| `apps` | `crosspad_apps`, `crosspad_apps_list`, `crosspad_apps_install`, `crosspad_apps_remove`, `crosspad_apps_update`, `crosspad_apps_sync` | yes |
+| `trace` | `crosspad_trace` | yes |
 
-Enable one at runtime with `crosspad_toolsets action=enable toolset=device` (the tool list changes and the client is notified). At startup: `--toolsets device,code` (or `CROSSPAD_TOOLSETS=device,code`, keyword `all`). `--read-only` (or `CROSSPAD_MCP_POLICY=readonly`) removes every non-`read` tool from the list regardless of toolset flags — read-only always wins.
+There is nothing to enable: all 52 tools are in `tools/list` from the first request. To start with fewer, narrow the list at startup: `--toolsets device,code` (or `CROSSPAD_TOOLSETS=device,code`, keyword `all`; `core` is always kept), which a client with a tool cap or many other servers wants (see [install](../skills/crosspad/reference/install.md#antigravity)). `--read-only` (or `CROSSPAD_MCP_POLICY=readonly`) removes every non-`read` tool from the list regardless of toolset flags — read-only always wins.
 
-Danger-tier tools (`crosspad_flash`, bootloader/DFU requests, `crosspad_trace` write/call) return `outcome="confirmation_required"` with a `confirm_token` valid for 120 s; re-issue the identical call carrying the token to proceed. A declined confirmation is `CANCELLED_BY_USER` and must not be retried automatically.
+Danger-tier tools (`crosspad_flash`, bootloader/DFU requests, `crosspad_trace` write/call) are confirmed before they run. A client that shows a form (Claude Code and Codex do) asks the person there. Otherwise the call returns `outcome="confirmation_required"` with a one-time `confirm_token` valid for 120 s, which the agent passes to `crosspad_confirm` to proceed (Antigravity cancels a form at once, so it always takes this path; `CROSSPAD_MCP_CONFIRM` in [Configuration](#configuration) forces either). A declined confirmation is `CANCELLED_BY_USER` and must not be retried automatically. An unknown tool name is a protocol error, not an `isError` result.
 
 ### Build & flash
 
@@ -366,16 +372,16 @@ in `~/.config/crosspad-mcp/config.json`, or `CROSSPAD_TRACE_PYTHON` /
 | `crosspad_devices` (serial-port list) | `crosspad_devices` (daemon `devices.list`: USB mode, paired STM32 bridge, MIDI, UAC2) | shipped — same name, richer result |
 | raw SysEx via `amidi` inside `crosspad_audio_route` | daemon `midi.sysex` / `midi.query_route`, tool schema unchanged | shipped |
 | `crosspad_flash` (fire and forget) | `crosspad_flash` with an always-returned preflight, a job handle and `wait_boot` | shipped |
-| — | `crosspad_cdc`, `crosspad_ui`, `crosspad_snapshot`, `crosspad_doctor`, `crosspad_usb_mode`, `crosspad_task`, `crosspad_toolsets` | new |
+| — | `crosspad_cdc`, `crosspad_ui`, `crosspad_snapshot`, `crosspad_doctor`, `crosspad_usb_mode`, `crosspad_task` | new |
 | `crosspad_list_interfaces`, `crosspad_interface_implementations`, `crosspad_capabilities` | `crosspad_architecture` with an `action` field | shipped — the three v9 names stay registered (toolset `code`) |
 | `crosspad_apps_list/install/remove/update/sync` | `crosspad_apps` with an `action` field | shipped — the five v9 names stay registered (toolset `apps`) |
 
-Startup surface: `tools/list` returns the `core` toolset only. Enable the rest with `crosspad_toolsets`, `--toolsets a,b` or `CROSSPAD_TOOLSETS`; hide every writing tool with `--read-only`. Requires `crosspad-hil` ≥ 1.1.0 (`package.json` → `hilVersion`); `crosspad_doctor` tells you when it is missing or too old.
+Startup surface: `tools/list` returns every tool; `--toolsets a,b` or `CROSSPAD_TOOLSETS` narrows it and `--read-only` hides every writing tool. (v10 itself listed only `core` and had a runtime tool to enable the rest; that tool is gone.) Requires `crosspad-hil` ≥ 1.1.0 (`package.json` → `hilVersion`); `crosspad_doctor` tells you when it is missing or too old.
 
 </details>
 
 <details>
-<summary><b>v7 → v8</b> — platform/transport became an arg, not part of the tool name (30 → 28 tools)</summary>
+<summary><b>v7 → v8</b> — platform/transport became an arg, not part of the tool name (30 → 28 in count)</summary>
 
 | Old (v7) | New (v8) |
 |---|---|
@@ -403,7 +409,7 @@ Tools consolidated:
 | `crosspad_midi_note_on`, `crosspad_midi_note_off`, `crosspad_midi_cc`, `crosspad_midi_program_change` | `crosspad_midi` with `type` field |
 | `crosspad_log_pc`, `crosspad_log_idf` | `crosspad_log` with `target` field |
 
-Net: 42 tools → 30 tools + 1 resource (v7). Subsequent unification in v8 → 28 tools; v9 added `crosspad_trace` and `crosspad_audio_route` → 30.
+Net: 42 tools → 30 tools + 1 resource (v7). Subsequent unification in v8 brought it to 28; v9 added `crosspad_trace` and `crosspad_audio_route` → 30.
 
 </details>
 
@@ -489,7 +495,7 @@ src/
     architecture.ts / symbols.ts             — interfaces, REGISTER_APP scan, symbol search
     test.ts               — Catch2 test runner
     *.test.ts             — unit tests alongside each module
-skills/                 — bundled Claude Code skills (crosspad, swd-tracer)
+skills/                 — bundled skills (crosspad, swd-tracer, before-after, crosspad-game-port)
 tracer/                 — SWD tracer runtime (pyOCD host script + protocol docs)
 vscode-extension/       — companion VS Code extension
 ```

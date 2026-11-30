@@ -51,7 +51,7 @@ claude plugin install crosspad@crosspad
 server through `plugin/launch.mjs`, which installs the matching
 `crosspad-mcp-server` from npm into `~/.local/crosspad-mcp` on first start and
 finds your platform-idf checkout itself: the folder you opened Claude in, so a
-fork anywhere on disk works. Node.js 18 or newer is all it needs.
+fork anywhere on disk works. Node.js 20 or newer is all it needs.
 
 Open Claude Code in your platform-idf folder, then ask:
 
@@ -64,15 +64,28 @@ That server assumes your repos live side by side under `~/GIT/` — if they
 don't, [set the paths](docs/USAGE.md#configuration) once. Use one of the two,
 never both: they would register the server twice.
 
+**Codex CLI, Antigravity or T3 Code instead of Claude Code?** One command writes
+the server entry and links the skills (run it from this checkout, or from the
+plugin's `skills/crosspad/scripts/`):
+
+```bash
+bash skills/crosspad/scripts/setup.sh --client codex   # or antigravity, or t3
+```
+
+[install.md](skills/crosspad/reference/install.md) has one section per client:
+the command, the config it writes, how to check it worked, and what that client
+does differently (Antigravity has no confirmation form, so the agent confirms
+with a one-time token; T3 Code runs another agent, so configure the server once).
+
 ## How it is organised
 
-Only the `core` toolset is visible when the server starts, so the tool list
-stays small. Claude enables the others as the conversation needs them — or you
-start the server with `--toolsets device,sim`.
+All 52 tools are listed from the first request; the toolsets below are only how
+they are grouped. A client with a tool cap, or a setup with many other servers,
+can start this one with fewer: `--toolsets device,sim`.
 
 ```mermaid
 flowchart LR
-    core["core · always on<br/>devices · doctor · snapshot<br/>build · flash · repo status · tasks<br/>bench lease"]
+    core["core<br/>devices · doctor · snapshot<br/>build · flash · repo status · tasks<br/>bench lease"]
     sim["sim<br/>PC simulator: run, screenshot,<br/>input, MIDI, settings, tests"]
     device["device<br/>the board over USB: console,<br/>CDC verbs, UI driving, USB mode"]
     hil["hil<br/>scenarios, pad stimulus,<br/>audio capture + analysis, BLE"]
