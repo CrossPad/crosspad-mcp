@@ -159,6 +159,9 @@ export class HilDaemon {
     return this.stderrLines.slice(-n).join("\n");
   }
 
+  /** True when start() would spawn a real process (no test spawnFn was injected). */
+  get spawnsRealProcess(): boolean { return this.opts.spawnFn === undefined; }
+
   /** Spawn `<python> -m crosspad_hil.serve` and wait for `serve.ping`.
    *  Idempotent: a second call while starting/alive shares the same promise. */
   start(): Promise<void> {

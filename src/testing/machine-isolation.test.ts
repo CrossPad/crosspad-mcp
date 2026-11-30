@@ -2,7 +2,7 @@
 // the crosspad-hil daemon (its state file, $CROSSPAD_HIL_BENCH or
 // $XDG_STATE_HOME/crosspad-hil/bench.json); the server reaches it through
 // getHilDaemon(), whose daemon a test used to spawn for real.
-import { vi, describe, it, expect } from "vitest";
+import { vi, describe, it, expect, afterAll } from "vitest";
 
 const env = vi.hoisted(() => {
   const fs = require("node:fs") as typeof import("node:fs");
@@ -20,7 +20,8 @@ const env = vi.hoisted(() => {
   // A stand-in for `python -m crosspad_hil.serve` that answers bench.check from that file.
   const fake = path.join(dir, "fake-hil.mjs");
   fs.writeFileSync(fake, `#!/usr/bin/env node
-import fs from "node:fs"; import path from "node:path"; import os from "node:os"; import readline from "node:readline";
+import fs from "node:fs"; import path from "node:path";
+import os from "node:os"; import readline from "node:readline";
 const bench = process.env.CROSSPAD_HIL_BENCH
   || path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "crosspad-hil", "bench.json");
 readline.createInterface({ input: process.stdin }).on("line", (l) => {
@@ -40,12 +41,14 @@ readline.createInterface({ input: process.stdin }).on("line", (l) => {
   return { suite, dir };
 });
 
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getHilDaemon, HilDaemon } from "../hil/daemon.js";
 import { benchGate } from "../tools/bench.js";
+import { isSimulatorRunning } from "../utils/remote-client.js";
 import { userConfigPath } from "../utils/userConfig.js";
-import { blockedSpawns } from "./isolate-machine.js";
+import { blockedConnects, blockedSpawns } from "./isolate-machine.js";
 
 describe("the suite does not read the machine's bench lease", () => {
   it("a bench check through the server's daemon is not refused by a lease held at the default location", async () => {
@@ -65,4 +68,15 @@ describe("the suite does not read the machine's bench lease", () => {
     await expect(real.start()).rejects.toThrow(/real crosspad-hil daemon/);
     expect(blockedSpawns.splice(0)).toHaveLength(1);
   });
+
+  it("a tool that would talk to the simulator finds none and attempts no connection to 19840", async () => {
+    expect(process.env.CROSSPAD_REMOTE_PORT).toBe("1");
+    await expect(isSimulatorRunning()).resolves.toBe(false);
+    delete process.env.CROSSPAD_REMOTE_PORT;   // the client's default, where a real simulator would be
+    await expect(isSimulatorRunning()).resolves.toBe(false);
+    process.env.CROSSPAD_REMOTE_PORT = "1";
+    expect(blockedConnects.splice(0)).toEqual(["127.0.0.1:1", "127.0.0.1:19840"]);
+  });
 });
+
+afterAll(() => { fs.rmSync(env.dir, { recursive: true, force: true }); });

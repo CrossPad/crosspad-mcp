@@ -12,15 +12,15 @@ vi.hoisted(() => {
   delete process.env.CROSSPAD_MCP_POLICY;
 });
 
-// The screenshot test stands a simulator in; every other caller keeps the real client.
+// The screenshot test stands a simulator in; every other caller finds none running, never a real one.
 const fakeSim = vi.hoisted(() => ({ png: null as string | null }));
 vi.mock("./utils/remote-client.js", async (orig) => {
   const real = await orig<typeof import("./utils/remote-client.js")>();
   return {
     ...real,
-    isSimulatorRunning: vi.fn(async (...a: Parameters<typeof real.isSimulatorRunning>) => fakeSim.png ? true : real.isSimulatorRunning(...a)),
-    sendRemoteCommand: vi.fn(async (...a: Parameters<typeof real.sendRemoteCommand>) =>
-      fakeSim.png ? { ok: true, width: 490, height: 714, data: fakeSim.png } : real.sendRemoteCommand(...a)),
+    isSimulatorRunning: vi.fn(async () => fakeSim.png !== null),
+    sendRemoteCommand: vi.fn(async () =>
+      fakeSim.png ? { ok: true, width: 490, height: 714, data: fakeSim.png } : { ok: false, error: "simulator not running (no simulator in tests)" }),
   };
 });
 
