@@ -18,7 +18,9 @@ nothing; `stimulus` drives a board, the simulator or a build; `mutate-host`
 changes files or repos on this machine; `danger` rewrites firmware or
 microcontroller memory and is [confirmed](#confirmation) first; `by action`
 depends on the arguments (a bootloader request through `crosspad_cdc` is
-`danger`, a status read `read`).
+`danger`, a status read `read`). `crosspad_confirm` is listed as `stimulus`, but
+it runs the `danger` action its token was issued for: the token is the
+confirmation, and the client's permission prompt for it is where a person approves.
 
 Every tool is listed from the first request. Fewer, for a client with a tool
 cap: `--toolsets device,code` or `CROSSPAD_TOOLSETS` (`all` is every set;
@@ -116,12 +118,10 @@ left out is a protocol error.
 Every tool answers `{ "success": boolean, ...data, "error"?: string }` (structured
 content and a JSON text block; a failure also sets `isError`); its annotations mirror the tier.
 
-- **`next`**: at most two suggested calls, for example `crosspad_flash
-  target=esp transport=ota` after a firmware build, `crosspad_hil_run
-  scenario=smoke` after an ESP flash, `crosspad_usb_mode action=set
-  mode=default` for a board in the audio USB profile, `crosspad_task
-  action=wait` for a flash still running. Never run by the server; an error or
-  a confirmation carries none.
+- **`next`**: at most two suggested calls (a flash after a firmware build, the
+  smoke scenario after an ESP flash, `crosspad_usb_mode` for a board in the
+  audio profile, `crosspad_task action=wait` for a flash still running). Never
+  run by the server; an error or a confirmation carries none.
 - **`notice`**: once per run, on the first successful result, when a newer
   version is out ([Updating](#updating)); the agent should tell you.
 - **Long operations** return a task for `crosspad_task` (wait, status, cancel,
@@ -161,9 +161,8 @@ only make the mode stricter (lab < strict < readonly).
 
 ## Shared bench
 
-Several sessions can share one board. crosspad-hil 1.6.0 or newer keeps a
-lease per board: one holder, a queue, the firmware left on it, expiry when it
-is not renewed.
+Several sessions can share one board: crosspad-hil 1.6.0+ keeps a lease per
+board (one holder, a queue, the firmware left on it, expiry unless renewed).
 
 | Tool | Purpose |
 |---|---|
@@ -221,7 +220,7 @@ on disk has none.
 | `CROSSPAD_MCP_POLICY`, `CROSSPAD_MCP_POLICY_FILE` | unset, `~/.config/crosspad-mcp/policy.json` | Policy mode (only stricter) and file ([Confirmation](#confirmation)) |
 | `CROSSPAD_MCP_CONFIRM`, `CROSSPAD_MCP_ELICIT_MIN_MS` | unset, `500` | `form` or `token`; the fastest decline taken as a person's ([Confirmation](#confirmation)) |
 | `CROSSPAD_MCP_ALLOWED_PATHS` | unset | More directories a path argument may point into (`:`-separated, `;` on Windows) |
-| `CROSSPAD_BENCH_MODE` | lease enforced | `warn` or `off` ([Shared bench](#shared-bench)) |
+| `CROSSPAD_BENCH_MODE` | lease enforced | Read by the crosspad-hil daemon, which inherits this server's environment: `warn` or `off` ([Shared bench](#shared-bench)) |
 | `CROSSPAD_MCP_TOKEN`, `CROSSPAD_MCP_ALLOWED_HOSTS` | generated and printed on stderr, unset | Bearer token for `--http`; as `--http-allowed-host`, comma-separated |
 | `CROSSPAD_MCP_UPDATE_CHECK` | on | `0` turns the daily update check off; it is also off when `CI` is set and under a test runner |
 | `CROSSPAD_MCP_DEBUG` | unset | Print a line on stderr when an update check fails |
@@ -235,18 +234,22 @@ per-machine values that win over the environment: `hil_python`,
 `pyocd_python`, `stm_elf_path`, `probe_serial`, `trace_dir`,
 `stm_programmer_cli`, `ui_open`; the plugin also reads `idf_root` and
 `idf_path`. `crosspad_trace action=config_set` writes it. Only repos that
-exist on disk appear in results.
+exist on disk appear in results. Set for you, not by you: `CROSSPAD_MCP_INSTALL`
+(the plugin launcher, so update instructions name the plugin), `CLAUDE_PROJECT_DIR`
+(set by Claude Code; the launcher takes it as `CROSSPAD_IDF_ROOT` when it is a
+platform-idf checkout), `CROSSPAD_REMOTE_REQUIRED` and `CROSSPAD_NO_MIDI` (what
+`crosspad_run` sets for the simulator it starts). `CROSSPAD_MCP_ENTRY` is read by
+`setup.sh` only: a server entry file to register instead of installing one.
 
 ## Updating
 
-Once a day, in the background after start-up, the server asks npm for the
-latest version: one GET of `https://registry.npmjs.org/crosspad-mcp-server/latest`
-with an `accept` and a `user-agent: crosspad-mcp-server/<version>` header,
-nothing about you, your machine or your project. It never delays start-up, is
-silent offline and caches the answer in `update-check.json` beside
-`config.json`. A newer version shows in `crosspad_doctor` (`update`, whose
-`how` names the exact path of your copy) and as the `notice` above. The server
-never installs anything; restart the MCP connection after updating.
+Once a day, in the background, the server sends one GET to
+`https://registry.npmjs.org/crosspad-mcp-server/latest` (headers `accept` and
+`user-agent: crosspad-mcp-server/<version>`; nothing about you, your machine or
+your project), silent offline, cached in `update-check.json` beside `config.json`.
+A newer version shows in `crosspad_doctor` (`update`; `how` names your copy's
+path) and as the `notice`. It never installs anything; restart the MCP
+connection after updating.
 
 | Installed as | Update with |
 |---|---|
@@ -291,6 +294,14 @@ claude mcp add --transport http crosspad <url> --header "Authorization: Bearer $
 # T3 Code: configure the agent it runs.
 ```
 
+A smoke test (a 2025-era `initialize`; the answer names the server `crosspad`):
+
+```bash
+curl -s -X POST http://127.0.0.1:3000/mcp -H "Authorization: Bearer $CROSSPAD_MCP_TOKEN" \
+  -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+```
+
 ## crosspad-trace
 
 The SWD tracer without an MCP client: doctor, trace, dashboard, browser tab.
@@ -316,9 +327,8 @@ npm test                       # vitest
 npm run docs:tools             # rebuild, then regenerate the tool tables above
 ```
 
-After a build, restart the client's session: a connected server keeps the
-`dist/` it started with. Registering a checkout: the
-[install guide](../skills/crosspad/reference/install.md#claude-code).
+After a build, restart the client's session: a connected server keeps the `dist/`
+it started with ([install guide](../skills/crosspad/reference/install.md#claude-code)).
 `node eval/run.mjs` runs the tool-choice eval headless (every tool call is
 denied); `npm run eval:grade` grades it. The server is `src/index.ts`
 (`registry.ts` registers in toolset order), safety in `src/policy/`, tools in

@@ -76,4 +76,13 @@ describe("docs/USAGE.md documents what the server actually does", () => {
     expect(toolCount).toBe(ALL_TOOLS.length);
     expect(toolsetCount).toBe(Object.keys(TOOLSETS).length);
   });
+
+  it("the README and the hero image state the same counts", () => {
+    for (const f of ["README.md", "docs/img/hero.svg"]) {
+      const m = read(f).match(/(\d+) tools,? (?:in )?(\d+) toolsets/);
+      expect(m, `${f}: no "<n> tools in <m> toolsets"`).not.toBeNull();
+      expect(Number(m![1]), f).toBe(ALL_TOOLS.length);
+      expect(Number(m![2]), f).toBe(Object.keys(TOOLSETS).length);
+    }
+  });
 });

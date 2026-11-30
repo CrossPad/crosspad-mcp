@@ -383,3 +383,21 @@ daemon (`hilVersion` 1.0.0, spawned as `python -m crosspad_hil.serve`).
 - `crosspad-hil` ≥ 1.0.0 on the interpreter named by the `hil_python` config
   key / `CROSSPAD_HIL_PYTHON` (falls back to the tracer's python, then
   `python3`). `crosspad_doctor` reports the version mismatch.
+
+## Before 10.0.0
+
+Tool renames in the majors before this changelog started, for a prompt or
+script written against one of them.
+
+- **v7 → v8**: platform and transport became arguments. `crosspad_build_pc` /
+  `crosspad_build_idf` → `crosspad_build platform=pc|idf`; `crosspad_run_pc`,
+  `crosspad_kill_pc`, `crosspad_check_pc` → `crosspad_run`, `crosspad_kill`,
+  `crosspad_check` with `platform=pc`; `crosspad_flash_uart` /
+  `crosspad_flash_ota` → `crosspad_flash transport=uart|ota`.
+- **v6 → v7**: one tool per kind of event. `crosspad_pad_press`,
+  `crosspad_pad_release`, `crosspad_encoder_rotate`, `crosspad_encoder_press`,
+  `crosspad_encoder_release`, `crosspad_click`, `crosspad_key` →
+  `crosspad_input action=…`; `crosspad_midi_note_on`, `crosspad_midi_note_off`,
+  `crosspad_midi_cc`, `crosspad_midi_program_change` → `crosspad_midi type=…`;
+  `crosspad_log_pc`, `crosspad_log_idf` → `crosspad_log target=…`.
+  `crosspad_scaffold_app` and `crosspad_test_scaffold` were removed.

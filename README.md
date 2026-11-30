@@ -15,10 +15,10 @@
 [CrossPad](https://crosspad.app), the open-hardware 16-pad music controller:
 on the real board over USB, or in the PC simulator without one.**
 
-It is an MCP server with four Agent Skills, checked with Claude Code, Codex CLI
-and Antigravity (T3 Code runs one of those). Anything that cannot be undone
-(flashing, bootloader mode, writing to the microcontroller's memory) waits until
-a person says yes.
+It is an MCP server with four Agent Skills, observed working with Claude Code,
+Codex CLI and Antigravity; T3 Code, an app that runs other agents, is covered in
+the install guide. Before anything it cannot undo (flashing, bootloader mode,
+writing to the microcontroller's memory) the server asks you, through your client.
 
 [Install guide](skills/crosspad/reference/install.md) · [Tool reference](docs/USAGE.md) ·
 [FAQ](skills/crosspad/reference/faq.md) · [Changelog](CHANGELOG.md) ·
@@ -26,31 +26,34 @@ a person says yes.
 
 ## Try it
 
+Not installed yet? [Install](#install) first. Each prompt says what it needs.
+
 > *Run crosspad_doctor: is my toolchain set up, and can you reach my CrossPad?*
 
-It checks your computer and the way to the board (crosspad-hil, ESP-IDF, the
-simulator build, serial-port access, who holds a port) and gives each failed
-check the command that fixes it.
-
-> *Build the firmware, flash it and check that it boots.*
-
-It builds with ESP-IDF, shows you what it is about to flash to which board and
-waits for your yes (the answer defaults to no), flashes, runs the smoke test on
-the board and tells you what it saw.
+Needs only the server. It checks your computer and the way to the board
+(crosspad-hil, ESP-IDF, the simulator build, serial-port access, who holds a
+port) and gives each failed check the command that fixes it.
 
 > *Start the simulator, press pad 5 and show me the screen.*
 
-No board needed: it launches the PC simulator
-([crosspad-pc](https://github.com/CrossPad/crosspad-pc)), presses the pad and
-looks at the 320×240 display.
+Needs the [crosspad-pc](https://github.com/CrossPad/crosspad-pc) checkout and a
+host C++ compiler, no board. It builds and launches the PC simulator, presses
+the pad and looks at the 320×240 display.
+
+> *Build the firmware, flash it and check that it boots.*
+
+Needs the [platform-idf](https://github.com/CrossPad/platform-idf) checkout,
+ESP-IDF and a board on USB. It builds, shows you what it is about to flash to
+which board and asks (the answer defaults to no), flashes, runs the smoke test
+on the board and tells you what it saw.
 
 ## Install
 
-Node 20 or newer; open the agent in your [platform-idf](https://github.com/CrossPad/platform-idf)
-checkout. Each client step by step (what the command writes, how to check it,
-what that client does differently): the [install guide](skills/crosspad/reference/install.md).
+Node 20 or newer; open the agent in your platform-idf checkout. Each client step
+by step (what the command writes, how to check it, what that client does
+differently): the [install guide](skills/crosspad/reference/install.md).
 
-| Client | Install | Observed on 2026-11-30 (pre-release 11.0.0, a real CrossPad) |
+| Client | Install | What the client did (observed 2026-11-30: a pre-release 11.0.0 configured by hand, a real CrossPad) |
 |---|---|---|
 | **Claude Code** 2.1.332 | `claude plugin marketplace add CrossPad/crosspad-mcp`<br>`claude plugin install crosspad@crosspad` | stdio and HTTP, protocol 2026-07-28: found and called the tools, saw the screenshots; over stdio also read the board and listed the skills. Flash confirmation: a form; its UI cut long text off, so the form now leads with a one-line headline. |
 | **Codex CLI** 0.156.1 | `bash crosspad-mcp/skills/crosspad/scripts/setup.sh --client codex` ¹ | stdio, protocol 2025-06-18: tools, screenshots, a board read, skills. Confirmation: a form; it pre-selected the approving answer, and the form now declares "no" as its default (not re-run since). |
@@ -60,13 +63,15 @@ what that client does differently): the [install guide](skills/crosspad/referenc
 ¹ After `git clone https://github.com/CrossPad/crosspad-mcp.git`. The script writes
 the server entry and links the skills; it never overwrites an existing `crosspad` entry.
 
-The hardware part of that run was a board read and a declined flash. No SWD
-probe was attached, so SWD tracing and STM32 flashing were not exercised on
-hardware. Repos not side by side under `~/GIT/`? [Set their paths](docs/USAGE.md#configuration).
+The Install column holds the documented commands; the client run did not use
+them. This repository's tests run `setup.sh --client …` against a temporary home
+directory and check the config it writes and the skills it links; the plugin
+commands were not exercised. The hardware part of the run was a board read and a
+declined flash; no SWD probe was attached, so SWD tracing and STM32 flashing
+were not exercised on hardware. Repos not side by side under `~/GIT/`?
+[Set their paths](docs/USAGE.md#configuration).
 
-<p align="center">
-  <img src="docs/img/hero.svg" alt="You prompt your coding agent, the agent talks MCP to crosspad-mcp, crosspad-mcp drives the PC simulator over TCP, the CrossPad board over USB and the STM32 co-processor over ST-Link" width="900">
-</p>
+<p align="center"><img src="docs/img/hero.svg" alt="You prompt your coding agent, the agent talks MCP to crosspad-mcp, crosspad-mcp drives the PC simulator over TCP, the CrossPad board over USB and the STM32 co-processor over ST-Link" width="900"></p>
 
 ## What it reaches
 
@@ -75,13 +80,12 @@ hardware. Repos not side by side under `~/GIT/`? [Set their paths](docs/USAGE.md
 - **Hardware-in-the-loop tests**: the firmware's test scenarios, pads played
   with real timing, the board's audio recorded over its own USB and judged.
 - **The PC simulator**: pads, encoder, MIDI, screenshots, settings, unit tests.
-- **The STM32 co-processor** over an ST-Link: build, flash, live variables
-  traced without halting it.
+- **The STM32 co-processor** over an ST-Link: build, flash, live variables, no halt.
 - **The code** across CrossPad's repos: symbols and clangd queries, interfaces
   and implementations, the docs, submodule drift, commits.
 - **Apps** from the [crosspad-apps](https://github.com/CrossPad/crosspad-apps) registry.
 
-52 tools in eight groups, each with what it needs and its safety tier in the
+52 tools in 8 toolsets, each with what it needs and its safety tier in the
 [tool reference](docs/USAGE.md#tools). A result can suggest the next call; long
 jobs run as tasks to wait on or cancel. The skills teach the agent the project:
 `crosspad` (start here), `swd-tracer`, `before-after`, `crosspad-game-port`.
@@ -89,10 +93,13 @@ jobs run as tasks to wait on or cancel. The skills teach the agent the project:
 ## What it asks before doing
 
 - **Flashing** the ESP32-S3 or the STM32, **bootloader and DFU** requests and
-  **writes to the STM32's memory** wait for a person. The question leads with
-  what goes where and defaults to no. A client that cannot show it gets a
-  one-time token instead, which the agent hands back through your client's own
-  permission prompt. A no is final for that call ([how](docs/USAGE.md#confirmation)).
+  **writes to the STM32's memory** are asked first. Where your client shows a
+  form, the server asks there: the question leads with what goes where and
+  defaults to no. Otherwise the call returns a one-time token that only
+  `crosspad_confirm` redeems, and your client's own permission prompt for that
+  tool is where you say yes. If you let your client auto-approve
+  `crosspad_confirm`, nobody is asked. A no is final for that call
+  ([how it works](docs/USAGE.md#confirmation)).
 - It **never pushes**. A commit stops on merge conflicts; installing, updating
   or removing an app stops when that app has uncommitted or unpushed work.
 - `--read-only` removes every tool that changes anything.
@@ -104,9 +111,8 @@ jobs run as tasks to wait on or cancel. The skills teach the agent the project:
 
 ## Transport
 
-stdio, which every install above sets up. For a TLS proxy in front,
-`npx crosspad-mcp-server --http 3000` serves `http://127.0.0.1:3000/mcp`, loopback
-only, every request with a bearer token. Remote testing is not built yet:
+stdio, which every install above sets up; `--http <port>` serves `127.0.0.1` only,
+with a bearer token, for a TLS proxy in front. Remote testing is not built yet:
 [Transport](docs/USAGE.md#transport).
 
 ## Where to go next

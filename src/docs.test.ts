@@ -35,6 +35,46 @@ function relativeLinks(md: string): string[] {
     .filter((t) => t.length > 0);
 }
 
+/** Links that carry a fragment: [x](t#f), [x](#f), <a href="t#f">, with t "" for the same file; code is skipped. */
+function fragmentLinks(md: string): { target: string; fragment: string }[] {
+  const prose = md.replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "");
+  const raw = [
+    ...[...prose.matchAll(/\]\(\s*<?([^)\s>]*#[^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)].map((m) => m[1]),
+    ...[...prose.matchAll(/<a\b[^>]*?\shref="([^"]*#[^"]+)"/g)].map((m) => m[1]),
+  ];
+  return raw
+    .filter((t) => !/^[a-z][a-z0-9+.-]*:/i.test(t))
+    .map((t) => ({ target: decodeURIComponent(t.slice(0, t.indexOf("#"))), fragment: decodeURIComponent(t.slice(t.indexOf("#") + 1)) }));
+}
+
+/** GitHub's heading anchor: the rendered text, lower-case, punctuation dropped, each space a hyphen. */
+function slug(heading: string): string {
+  const text = heading
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>]+>/g, "")
+    .replace(/[`*]/g, "");
+  return text.trim().toLowerCase().replace(/[^\p{L}\p{N}\p{M} _-]/gu, "").replace(/ /g, "-");
+}
+
+/** Every anchor a markdown file has, duplicates numbered as GitHub does (-1, -2). */
+function anchors(md: string): Set<string> {
+  const lines = md.replace(/```[\s\S]*?```/g, "").split("\n");
+  const seen = new Map<string, number>();
+  const out = new Set<string>();
+  for (const line of lines) {
+    const atx = line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
+    const html = line.match(/<h[1-6][^>]*>(.*?)<\/h[1-6]>/i);
+    const text = atx?.[1] ?? html?.[1];
+    if (text === undefined) continue;
+    const base = slug(text);
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    out.add(n === 0 ? base : `${base}-${n}`);
+  }
+  return out;
+}
+
 /** Whether `rel` (posix, repo-relative) is in the npm package, per package.json `files`. */
 function shipped(rel: string): boolean {
   const pkg = JSON.parse(read("package.json")) as { files: string[] };
@@ -89,6 +129,36 @@ describe("links", () => {
   it("the link reader sees links and skips code", () => {
     expect(relativeLinks("[a](x/y.md#z) `[b](no.md)` <img src=\"i.png\"> [c](https://e.org) [d](#top)")).toEqual(["x/y.md", "i.png"]);
   });
+
+  it("slugs headings as GitHub does", () => {
+    expect(slug("Configuration, transports, updating")).toBe("configuration-transports-updating");
+    expect(slug("`core`")).toBe("core");
+    expect(slug("crosspad-mcp — reference")).toBe("crosspad-mcp--reference");
+    expect(slug("Before you start (every client)")).toBe("before-you-start-every-client");
+    expect(slug("T3 Code")).toBe("t3-code");
+    expect(slug("What it asks before doing")).toBe("what-it-asks-before-doing");
+    expect([...anchors("# A\n## Install\n```\n# not\n```\n## Install\n<h1 align=\"center\">crosspad-mcp</h1>")])
+      .toEqual(["a", "install", "install-1", "crosspad-mcp"]);
+  });
+
+  it("the fragment reader sees same-file and cross-file anchors", () => {
+    expect(fragmentLinks("[a](x.md#one) [b](#two) `[c](#no)` [d](https://e.org/#x)")).toEqual([
+      { target: "x.md", fragment: "one" }, { target: "", fragment: "two" }]);
+  });
+
+  for (const file of DOCS) {
+    it(`every anchor ${file} links to exists`, () => {
+      const dir = path.posix.dirname(file);
+      const broken = fragmentLinks(read(file))
+        .filter(({ target }) => target === "" || target.endsWith(".md"))
+        .filter(({ target, fragment }) => {
+          const abs = target === "" ? path.join(ROOT, file) : path.join(ROOT, dir, target);
+          return !fs.existsSync(abs) || !anchors(fs.readFileSync(abs, "utf-8")).has(fragment);
+        })
+        .map(({ target, fragment }) => `${target}#${fragment}`);
+      expect(broken, `${file} links to anchors that do not exist`).toEqual([]);
+    });
+  }
 
   for (const file of DOCS) {
     it(`every relative link in ${file} resolves`, () => {
