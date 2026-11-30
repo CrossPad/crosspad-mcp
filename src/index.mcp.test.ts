@@ -81,6 +81,7 @@ vi.mock("./tools/trace-session.js", () => {
   };
 });
 
+import { request as httpRequest } from "node:http";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { crosspadBuild, crosspadKill, crosspadRun } from "./tools/build.js";
 import { crosspadIdfBuild } from "./tools/idf-build.js";
@@ -411,6 +412,36 @@ describe("--http is loopback + bearer only (S1, spec §3.6/§4.3)", () => {
       expect(seen).toEqual(["/mcp"]);
       // No CORS grant: a page on another origin must not be able to use this.
       expect(good.headers.get("access-control-allow-origin")).toBeNull();
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  });
+});
+
+describe("HTTP Host header", () => {
+  const post = (port: number, host: string) => new Promise<number>((resolve, reject) => {
+    const req = httpRequest(
+      { host: "127.0.0.1", port, path: "/mcp", method: "POST", headers: { host, authorization: "Bearer s3cret" } },
+      (res) => { res.resume(); resolve(res.statusCode ?? 0); },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+
+  it("refuses a foreign Host before the MCP handler and accepts the loopback names", async () => {
+    const seen: string[] = [];
+    const srv = await startHttpServer(0, "s3cret", async (req, res) => {
+      seen.push(req.headers.host ?? "");
+      res.writeHead(200);
+      res.end();
+    });
+    try {
+      const { port } = srv.address() as AddressInfo;
+      expect(await post(port, `evil.example:${port}`)).toBe(403);
+      expect(seen).toEqual([]);
+      expect(await post(port, `127.0.0.1:${port}`)).toBe(200);
+      expect(await post(port, `localhost:${port}`)).toBe(200);
+      expect(seen).toEqual([`127.0.0.1:${port}`, `localhost:${port}`]);
     } finally {
       await new Promise<void>((r) => srv.close(() => r()));
     }

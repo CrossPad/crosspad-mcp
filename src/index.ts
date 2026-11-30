@@ -2,6 +2,7 @@
 
 import { installClangdShutdownHook } from "./utils/clangd.js";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { hostHeaderValidation } from "@modelcontextprotocol/node";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import type { RegisteredTool, CallToolResult, ToolAnnotations, LoggingLevel, ServerContext } from "@modelcontextprotocol/server";
 import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "http";
@@ -175,7 +176,7 @@ function registerLegacy<
 ): { update: RegisteredTool["update"] } {
   // Deferred: registerAll() registers every tool in one pass, in TOOLSETS order.
   let tool: RegisteredTool | undefined;
-  legacyTools.set(name, (srv) => (tool = srv.registerTool<InputArgs, OutputArgs>(name, config, cb as never)));
+  legacyTools.set(name, (srv) => (tool = srv.registerTool<InputArgs, OutputArgs>(name, config, cb as never /* SDK overload type mismatch (LegacyToolCallback is unexported); no runtime effect */)));
   // update() only means something once the tool exists (handlers run after that).
   return { update: (u) => tool?.update(u) };
 }
@@ -1793,6 +1794,12 @@ export function bearerMatches(header: string | string[] | undefined, token: stri
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
+/** Host header names accepted on /mcp, without a port (what hostHeaderValidation compares). */
+const HTTP_ALLOWED_HOSTNAMES = ["127.0.0.1", "localhost", "[::1]"];
+// A page on some other origin can resolve a name to 127.0.0.1 and POST here;
+// the Host header is what tells that apart from a real local call. Answers 403 itself.
+const validateHttpHost = hostHeaderValidation(HTTP_ALLOWED_HOSTNAMES);
+
 /**
  * The /mcp listener. No CORS headers anywhere: a browser page on another origin
  * must not be able to reach this, and silence is how that is said.
@@ -1808,6 +1815,7 @@ export function createMcpHttpServer(
       res.end("Not Found — MCP endpoint is at /mcp");
       return;
     }
+    if (!validateHttpHost(req, res)) return;
     if (!bearerMatches(req.headers.authorization, token)) {
       res.writeHead(401, { "Content-Type": "application/json", "WWW-Authenticate": 'Bearer realm="crosspad-mcp"' });
       res.end(JSON.stringify({
@@ -1874,10 +1882,6 @@ async function main() {
 
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
-      // A page on some other origin can resolve a name to 127.0.0.1 and POST
-      // here; the Host header is what tells that apart from a real local call.
-      enableDnsRebindingProtection: true,
-      allowedHosts: httpAllowedHosts(httpPort),
     });
     await server.connect(transport);
 
@@ -1893,10 +1897,10 @@ async function main() {
     return;
   }
 
+  // serveStdio calls the factory lazily and more than once (a discarded discover probe, then the connection).
   let startupPrinted = false;
   const stdio = serveStdio(() => {
     const built = buildServer(shared);
-    // serveStdio calls the factory more than once (a discarded discover probe, then the connection).
     if (!startupPrinted) {
       startupPrinted = true;
       console.error(built.startupLine);
