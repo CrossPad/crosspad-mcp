@@ -11,8 +11,11 @@
   },
   "files": [
     "dist/",
+    "!dist/tool-table.*",
     "tracer/",
     "skills/",
+    "docs/",
+    "CHANGELOG.md",
     "vscode-extension/",
     ".claude-plugin/",
     "plugin/",
@@ -42,6 +45,7 @@
     "dev": "tsc --watch",
     "test": "vitest run",
     "test:watch": "vitest",
+    "docs:tools": "tsc && node scripts/gen-tool-table.mjs",
     "eval:grade": "node eval/grade.ts",
     "typecheck:eval": "tsc -p tsconfig.eval.json --noEmit"
   },

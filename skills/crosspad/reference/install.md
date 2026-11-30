@@ -39,7 +39,7 @@ repo paths it proposes without asking.
    into `~/.local/crosspad-mcp` once (`CROSSPAD_MCP_ENTRY=<file>` names another
    entry file).
 3. **Your repos.** The server assumes they live side by side under `~/GIT/`.
-   If they do not, see "Environment variables" below.
+   If they do not, set their paths ([Configuration](../../../docs/USAGE.md#configuration)).
 
 > **If `crosspad_*` tools crash or never appear, skip npx.**
 > `npx -y crosspad-mcp-server` works for most setups, but has been observed on
@@ -109,7 +109,7 @@ with everyone who clones the repo. Claude Code expands `${VAR}` and
 in local scope, which wins over the file. Re-run the `npm i --prefix` command to
 pick up a new release. To point the server at repos that are not under `~/GIT/`,
 add `--env CROSSPAD_IDF_ROOT=<path>` (and the other `CROSSPAD_*_ROOT`) to
-`claude mcp add`; the variables are in "Environment variables" below.
+`claude mcp add`; every variable is in [Configuration](../../../docs/USAGE.md#configuration).
 
 **Check it:** restart Claude Code, then ask it to run `crosspad_doctor`.
 
@@ -293,40 +293,13 @@ itself. Without the GUI, observed on 0.1.13: `t3 serve`, `t3 project add` and
 of an image a tool returns and the "always load" hint are all those of the agent
 under it (its row above), not of T3 Code.
 
-## Environment variables
+## Configuration, transports, updating
 
-Each repo path is individually configurable; unset paths fall back to
-`$CROSSPAD_GIT_DIR/<repo-name>` (flat layout). Only repos that exist on disk
-appear in tool results.
-
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `CROSSPAD_GIT_DIR` | `~/GIT` | Base dir for the flat-layout fallback |
-| `CROSSPAD_PC_ROOT` | `$GIT_DIR/crosspad-pc` | PC simulator repo |
-| `CROSSPAD_IDF_ROOT` | `$GIT_DIR/platform-idf` | ESP-IDF platform repo |
-| `CROSSPAD_ARDUINO_ROOT` | `$GIT_DIR/ESP32-S3` | Arduino platform repo |
-| `CROSSPAD_CORE_ROOT` | `$GIT_DIR/crosspad-core` | crosspad-core (standalone) |
-| `CROSSPAD_GUI_ROOT` | `$GIT_DIR/crosspad-gui` | crosspad-gui (standalone) |
-| `CROSSPAD_STM_ROOT` | `$GIT_DIR/CrossPad_STM32_r2` (falls back to `$GIT_DIR/CrossPad_STM32_r20` if only that exists) | STM32 r20 firmware (build/flash/trace/symbol-search) |
-| `IDF_PATH` | auto (`~/esp/esp-idf`) | ESP-IDF SDK path |
-| `VCPKG_ROOT` | `~/vcpkg` / `C:/vcpkg` | vcpkg install (PC build deps) |
-| `VCVARSALL` | VS2022 default | MSVC vcvarsall.bat (Windows only) |
-| `CROSSPAD_REMOTE_PORT` | `19840` | Simulator remote-control TCP port |
-| `CROSSPAD_REMOTE_HOST` | `127.0.0.1` | Simulator remote-control TCP host |
-
-## Node version
-
-The server requires Node >= 20 (`package.json` `engines`). If `npm test`/tooling
-fails with errors like `styleText is not exported from node:util`, the system
-Node is too old: use Node 22 (e.g. via nvm: `nvm use 22`).
-
-## Transports
-
-- **stdio** (default): the client starts the server. This is what every section
-  above sets up.
-- **HTTP**: `npx crosspad-mcp-server --http 3000` serves `http://127.0.0.1:3000/mcp`
-  (loopback only, bearer token, no sessions). The README's "Transport" section
-  and `docs/USAGE.md` explain it, with the per-client lines.
+Every environment variable and flag, the HTTP transport with its per-client
+entries, and how to update each kind of install: the
+[reference](../../../docs/USAGE.md#configuration). If `npm test` or other
+tooling fails with `styleText is not exported from node:util`, the Node in use
+is older than 20 (nvm: `nvm use 22`).
 
 ## Verify
 

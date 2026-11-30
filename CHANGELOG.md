@@ -177,6 +177,12 @@ first item below.
 - The HTTP transport validates the `Host` header itself (the SDK option it
   relied on is deprecated), and its responses carry no CORS headers (pinned by
   a test).
+- **The npm package ships `docs/` and `CHANGELOG.md`.** The bundled skills
+  link to `docs/USAGE.md`, which an npm install (the plugin's, or the one
+  `setup.sh` makes) did not contain, so an agent following the link found
+  nothing. The tool reference there is now generated from the server's own
+  tool list (`npm run docs:tools`), and a test fails when it drifts or when a
+  shipped page links to a file the package does not ship.
 
 ### Not in this release
 - Remote testing itself: file results (captures, CSV, logs) are still paths on

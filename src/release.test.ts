@@ -50,16 +50,6 @@ describe("release metadata", () => {
 });
 
 describe("docs/USAGE.md documents what the server actually does", () => {
-  it("has the v9 → v10 migration table", () => {
-    expect(reference).toContain("<b>v9 → v10</b>");
-    expect(reference).toContain("`crosspad_log` with `target: idf`");
-    expect(reference).toContain("`crosspad_architecture`");
-    expect(reference).toContain("`crosspad_apps`");
-    // The merges have landed, so every row is "shipped" — what still has to be
-    // true is that the v9 names they replaced are documented as still callable.
-    expect(reference).toContain("the five v9 names stay registered (toolset `apps`)");
-  });
-
   it("documents every toolset name", () => {
     for (const name of Object.keys(TOOLSETS)) {
       expect(reference, `toolset ${name} missing from docs/USAGE.md`).toContain(`\`${name}\``);

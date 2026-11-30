@@ -41,7 +41,7 @@ for a global install, or `<crosspad-mcp>/skills/crosspad/scripts/` in the repo/p
 
 | Goal | Open |
 |------|------|
-| Install / configure the crosspad-mcp server for Claude Code, Codex, Antigravity or T3 Code (Node, env vars, `.mcp.json`, Desktop) | `reference/install.md` — or run `scripts/setup.sh --client claude\|codex\|antigravity\|t3` for assisted install |
+| Install / configure the crosspad-mcp server for Claude Code, Codex, Antigravity or T3 Code (Node, `.mcp.json`, Desktop) | `reference/install.md`, or `scripts/setup.sh --client claude\|codex\|antigravity\|t3` for assisted install; every env var and flag: `docs/USAGE.md` in the crosspad-mcp package |
 | Understand the repos and what lives where | `reference/repos.md` |
 | Why the ecosystem is shaped this way — design principles, where code belongs | `reference/philosophy.md` |
 | I'm a **user** of the MCP/firmware (build sim, flash, manage apps, drive sim) | `reference/role-user.md` |
