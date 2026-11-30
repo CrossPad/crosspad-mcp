@@ -4,7 +4,7 @@
 
 Every tool of the server: what it needs, how it is gated, its parameters, what comes back and one call that works. The page is generated from the server's own tool list (`tools/list`) and a maintained set of examples; the table of all tools with their one-line summaries is in [USAGE.md](USAGE.md#tools).
 
-**Needs** is the hardware or repo the tool needs (`—`: only the repos). **Tier** is how the server gates it: `read` changes nothing, `stimulus` drives a board or the simulator, `mutate-host` changes files on this computer, `danger` is confirmed first (in the default `strict` policy), but only the calls listed under **Asks first**: raw CDC lines and HIL scenarios are otherwise sent as given, the firmware's own update verbs included; `by action` means the tier depends on the call. **Asks first** says what the tool asks before it acts (a policy rule can add a confirmation where the tool honours one, see [Confirmation](USAGE.md#confirmation)).
+**Needs** is the hardware or repo the tool needs (`—`: only the repos). **Tier** is how the server gates it: `read` changes nothing, `stimulus` drives a board or the simulator, `mutate-host` changes files on this computer, `danger` is confirmed first (in the default `strict` policy), but only the calls listed under **Asks first**: raw CDC lines and HIL scenarios are otherwise sent as given, the firmware's own update verbs included; `by action` means the tier depends on the call. **Asks first** says what the tool asks before it acts (a `confirm: true` policy rule adds a question only for `crosspad_flash`, `crosspad_cdc`, `crosspad_trace`, `crosspad_hil_run`, `crosspad_console`, `crosspad_ui`, `crosspad_midi`, `crosspad_usb_mode`, `crosspad_audio_route`, `crosspad_apps`, `crosspad_task`; every other tool ignores it, see [Confirmation](USAGE.md#confirmation)).
 
 **Returns** lists a tool's own result fields. Every result can also carry the shared ones: `success`, `error`, `next`, `notice` and `docs` (see [Results](USAGE.md#results)), and a gated tool can answer with `outcome`, `confirmation` and `elicitation` instead of acting (its refusal can carry a `hint`) (see [Confirmation](USAGE.md#confirmation)).
 
@@ -177,7 +177,7 @@ Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run
 | `task` | string | no | — | — | Task handle (task_&lt;n&gt;). Required for status, wait and cancel; ignored by list |
 | `timeout_ms` | integer | no | `30000` | — | wait only: how long to block before returning the current status (max 600000) |
 
-**Returns:** `task`, `tasks`, `cancelled`
+**Returns:** `tool`, `hint`, `task`, `tasks`, `cancelled`
 
 **Example**
 

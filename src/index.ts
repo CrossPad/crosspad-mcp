@@ -15,7 +15,7 @@ import { z } from "zod";
 // file each into its toolset.
 import { jsonResponse, ok, err } from "./response.js";
 import { DOCS_TOOLS_URL } from "./docs-links.js";
-import { decide, loadPolicy } from "./policy/policy.js";
+import { decide, loadPolicy, unsupportedConfirmRules } from "./policy/policy.js";
 import { CONFIRMATION_OUTPUT, confirmStateCodec, confirmationUnresolved, requireConfirmation, setServerEra, headline, withHeadline, clip, type ServerEra } from "./policy/confirm.js";
 import { streamLines, withLogTail, CACHE_HINT } from "./tool-stream.js";
 import type { LegacyRegistrar } from "./registry.js";
@@ -111,6 +111,7 @@ export async function loadShared(
 ): Promise<SharedState> {
   const readOnly = hasReadOnlyFlag(argv);
   const policy = loadPolicy({ env, readOnlyFlag: readOnly });
+  for (const line of unsupportedConfirmRules(policy)) console.error(line);
   const ctx: ToolContext = { daemon: getHilDaemon, policy, jobs, handles };
   return { ctx, modules: await loadV10Modules(), enabledToolsets: parseToolsets(argv, env), readOnly };
 }

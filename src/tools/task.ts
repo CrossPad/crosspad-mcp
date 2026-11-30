@@ -6,7 +6,7 @@ import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprot
 import type { ToolContext } from "../tool-context.js";
 import { jsonResponse, errorResult, type ToolResult } from "../tool-result.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 
 const TOOL = "crosspad_task";
 
@@ -49,6 +49,7 @@ const JobStatusOut = z.object({
 });
 
 const OutputSchema = z.object({
+  ...CONFIRMATION_OUTPUT,
   success: z.boolean(),
   task: JobStatusOut.optional(),
   tasks: z.array(JobStatusOut).optional(),

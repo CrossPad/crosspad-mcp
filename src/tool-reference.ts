@@ -6,6 +6,7 @@
 // Development only, like tool-table.ts: package.json keeps it out of the package.
 import { TOOLSET_DESCRIPTIONS, toolsetOf, toolsetOrder, toolOrder } from "./toolsets.js";
 import { TOOL_TIERS, tierOf, type Tier } from "./policy/tiers.js";
+import { CONFIRM_RULE_TOOLS } from "./policy/policy.js";
 import { listServerToolsRaw, needsOf, tierLabel } from "./tool-table.js";
 import { TOOL_EXAMPLES, type ToolExample } from "./tool-examples.js";
 import { EXTRA_OUTPUT } from "./result-extras.js";
@@ -245,7 +246,7 @@ function section(tool: ReferenceTool, examples: Record<string, ToolExample[]>): 
 const INTRO = [
   "Every tool of the server: what it needs, how it is gated, its parameters, what comes back and one call that works. The page is generated from the server's own tool list (`tools/list`) and a maintained set of examples; the table of all tools with their one-line summaries is in [USAGE.md](USAGE.md#tools).",
   "",
-  "**Needs** is the hardware or repo the tool needs (`—`: only the repos). **Tier** is how the server gates it: `read` changes nothing, `stimulus` drives a board or the simulator, `mutate-host` changes files on this computer, `danger` is confirmed first (in the default `strict` policy), but only the calls listed under **Asks first**: raw CDC lines and HIL scenarios are otherwise sent as given, the firmware's own update verbs included; `by action` means the tier depends on the call. **Asks first** says what the tool asks before it acts (a policy rule can add a confirmation where the tool honours one, see [Confirmation](USAGE.md#confirmation)).",
+  "**Needs** is the hardware or repo the tool needs (`—`: only the repos). **Tier** is how the server gates it: `read` changes nothing, `stimulus` drives a board or the simulator, `mutate-host` changes files on this computer, `danger` is confirmed first (in the default `strict` policy), but only the calls listed under **Asks first**: raw CDC lines and HIL scenarios are otherwise sent as given, the firmware's own update verbs included; `by action` means the tier depends on the call. **Asks first** says what the tool asks before it acts (a `confirm: true` policy rule adds a question only for " + CONFIRM_RULE_TOOLS.map((t) => "`" + t + "`").join(", ") + "; every other tool ignores it, see [Confirmation](USAGE.md#confirmation)).",
   "",
   "**Returns** lists a tool's own result fields. Every result can also carry the shared ones: `success`, `error`, `next`, `notice` and `docs` (see [Results](USAGE.md#results)), and a gated tool can answer with `outcome`, `confirmation` and `elicitation` instead of acting (its refusal can carry a `hint`) (see [Confirmation](USAGE.md#confirmation)).",
   "",

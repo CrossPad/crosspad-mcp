@@ -246,4 +246,15 @@ describe("size", () => {
     expect(section("crosspad_hil_run")).toMatch(/Every other scenario runs as given/);
     expect(tools).toMatch(/raw CDC lines and HIL scenarios are otherwise sent as given/);
   });
+
+  it("USAGE.md and TOOLS.md name exactly the tools that honour a confirm rule", async () => {
+    const { CONFIRM_RULE_TOOLS } = await import("./policy/policy.js");
+    const usage = read("docs/USAGE.md");
+    const sentence = usage.slice(usage.indexOf("A `confirm: true` rule"), usage.indexOf("In `lab` mode"));
+    const named = [...sentence.matchAll(/`(crosspad_[a-z_]+)`/g)].map((m) => m[1]);
+    expect(named.sort()).toEqual([...CONFIRM_RULE_TOOLS].sort());
+    const intro = read("docs/TOOLS.md").slice(0, 3000);
+    for (const t of CONFIRM_RULE_TOOLS) expect(intro, t).toContain(`\`${t}\``);
+    expect(intro).not.toContain("a policy rule can add a confirmation to any tool");
+  });
 });

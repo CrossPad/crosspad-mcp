@@ -161,9 +161,13 @@ gets the form, a 2025 one the token. What each client did: the [install guide](.
 A policy file, `~/.config/crosspad-mcp/policy.json` or
 `CROSSPAD_MCP_POLICY_FILE`: `{"mode": "strict"|"lab"|"readonly", "rules":
 [{"tool": "…", "when": {…}, "confirm": true|false}]}`. A `confirm: true` rule
-adds a confirmation to matching calls; in `lab` mode a `confirm: false` rule
-lets a matching `danger` call through. `CROSSPAD_MCP_POLICY` and `--read-only`
-only make the mode stricter (lab < strict < readonly).
+adds a confirmation to matching calls of `crosspad_flash`, `crosspad_cdc`,
+`crosspad_trace`, `crosspad_hil_run`, `crosspad_console`, `crosspad_ui`,
+`crosspad_midi`, `crosspad_usb_mode`, `crosspad_audio_route`, `crosspad_apps`
+and `crosspad_task`; every other tool ignores it, and start-up prints a warning
+for such a rule. In `lab` mode a `confirm: false` rule lets a matching `danger`
+call through. `CROSSPAD_MCP_POLICY` and `--read-only` only make the mode
+stricter (lab < strict < readonly).
 
 ## Shared bench
 
@@ -182,15 +186,11 @@ ETA. An unclaimed board is not gated. `CROSSPAD_BENCH_MODE=warn` logs refusals i
 
 ## Resources and prompts
 
-Resources: `crosspad://workspace` (detected repos, branches, dirty counts,
-whether the simulator runs), `crosspad://devices` and
-`crosspad://device/{id}/state|console/log` (boards, a snapshot, the last
-console log), `crosspad://cdc`, `…/sysex`, `…/hil/catalog` (the board's
-command catalogs and scenarios), `crosspad://apps/…` (registry, installed,
-registered), `crosspad://events`, `…/settings/schema`, `…/features`,
-`…/idf/status`, `crosspad://symbols/{repo}/{symbol}`, `crosspad://trace`, and
-`skill://…` (the skill pages; `skill://index` lists them). A repo that is not
-on disk has none.
+Resources: `crosspad://workspace` (detected repos, branches, dirty counts, whether the simulator runs), `crosspad://devices` and
+`crosspad://device/{id}/state|console/log` (boards, a snapshot, the last console log), `crosspad://cdc`, `…/sysex`, `…/hil/catalog` (the board's
+command catalogs and scenarios), `crosspad://apps/…` (registry, installed, registered), `crosspad://events`, `…/settings/schema`, `…/features`,
+`…/idf/status`, `crosspad://symbols/{repo}/{symbol}`, `crosspad://trace`, and `skill://…` (the skill pages; `skill://index` lists them). A repo that
+is not on disk has none.
 
 | Prompt | What it walks through |
 |---|---|
@@ -249,12 +249,9 @@ platform-idf checkout), `CROSSPAD_REMOTE_REQUIRED` and `CROSSPAD_NO_MIDI` (what
 
 ## Updating
 
-Once a day, in the background, the server sends one GET to
-`https://registry.npmjs.org/crosspad-mcp-server/latest` (headers `accept` and
-`user-agent: crosspad-mcp-server/<version>`; nothing about you, your machine or
-your project), silent offline, cached in `update-check.json` beside `config.json`.
-A newer version shows in `crosspad_doctor` (`update`; `how` names your copy's
-path) and as the `notice`. It never installs anything; restart the MCP
+Once a day, in the background, the server sends one GET to `https://registry.npmjs.org/crosspad-mcp-server/latest` (headers `accept` and `user-agent:
+crosspad-mcp-server/<version>`; nothing about you, your machine or your project), silent offline, cached in `update-check.json` beside `config.json`.
+A newer version shows in `crosspad_doctor` (`update`; `how` names your copy's path) and as the `notice`. It never installs anything; restart the MCP
 connection after updating.
 
 | Installed as | Update with |

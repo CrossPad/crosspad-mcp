@@ -139,6 +139,10 @@ first item below.
   a `notice` field later releases use), which adds about 6 kB to `tools/list`.
 
 ### Fixed
+- **A `confirm: true` policy rule on a tool that does not ask was silently ignored.** The docs now name the eleven tools that act on one
+  (`crosspad_flash`, `crosspad_cdc`, `crosspad_trace`, `crosspad_hil_run`, `crosspad_console`, `crosspad_ui`, `crosspad_midi`,
+  `crosspad_usb_mode`, `crosspad_audio_route`, `crosspad_apps`, `crosspad_task`), and start-up prints one stderr line for each such rule that
+  matches none of them. `crosspad_task` declares the confirmation fields in its output schema, so a validating client no longer refuses its token result.
 - **`crosspad_repo_status` and six other tools no longer return fields missing from their output
   schema, which validating clients refused** (Claude Code, the MCP client library: error -32602, the
   whole result lost). The schemas of `crosspad_repo_status` (`crosspad_pc_mode`, `submodule_sync`),
