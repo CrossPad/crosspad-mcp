@@ -179,6 +179,22 @@ describe("the real reference", () => {
     for (const r of returns) expect(r).not.toMatch(/`(next|notice|error|outcome|confirmation)`/);
   });
 
+  it("own fields that share a name with a gate field stay in Returns", () => {
+    const returns = (name: string) => section(name).match(/^\*\*Returns:\*\* (.*)$/m)?.[1] ?? "";
+    expect(returns("crosspad_flash")).toContain("`hint`");
+    expect(returns("crosspad_bench_claim")).toContain("`hint`");
+    expect(returns("crosspad_midi")).toContain("`details`");
+  });
+
+  it("flash says dry_run asks nothing, and the schema has dry_run", () => {
+    expect(section("crosspad_flash")).toMatch(/\*\*Asks first:\*\*[^\n]*except with `dry_run`/);
+    expect(tools.find((t) => t.name === "crosspad_flash")?.inputSchema.properties).toHaveProperty("dry_run");
+  });
+
+  it("console shows the reset split", () => {
+    expect(section("crosspad_console")).toMatch(/\*\*Asks first:\*\*[^\n]*stimulus: [^\n]*`open` with `reset` true[^\n]*read: /);
+  });
+
   it("a section says 'Asks first' only when there is something to say", () => {
     expect(md).not.toContain("Asks first:** nothing");
     expect(section("crosspad_build")).toContain("Tier by `mode`");

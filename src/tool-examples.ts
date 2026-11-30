@@ -92,17 +92,17 @@ export const TOOL_EXAMPLES: Record<string, ToolExample[]> = {
 
   // git
   crosspad_repo_diff: [{ note: "Shows how far crosspad-core has drifted from the commit platform-idf pins.", arguments: { submodule: "crosspad-core", parent: "platform-idf" } }],
-  crosspad_submodule_update: [{ note: "Moves crosspad-core in platform-idf to origin/main and stages it; local commits not on main are lost.", arguments: { submodule: "crosspad-core", repo: "idf", branch: "main" } }],
+  crosspad_submodule_update: [{ note: "Moves crosspad-core in platform-idf to origin/main and stages it; leaves local commits behind on a detached HEAD.", arguments: { submodule: "crosspad-core", repo: "idf", branch: "main" } }],
   crosspad_commit: [{ note: "Stages the submodule pointer and commits it in platform-idf. It never pushes.", arguments: { repo: "idf", message: "Bump crosspad-core", files: ["components/crosspad-core"] } }],
 
   // apps
   crosspad_apps: [
     { note: "Lists the registry's apps for platform-idf with their installation status; reads JSON only.", arguments: { action: "list", platform: "idf" } },
-    { note: "Installs an app as a submodule of platform-idf at the default ref; needs the gh CLI signed in.", arguments: { action: "install", platform: "idf", app_name: "metronome" } },
+    { note: "Installs an app as a submodule of platform-idf at the default ref; needs the gh CLI signed in.", arguments: { action: "install", platform: "idf", app_name: "sequencer" } },
   ],
   crosspad_apps_list: [{ note: "Lists the registry's apps with their installation status on every detected platform.", arguments: { show_all: false } }],
-  crosspad_apps_install: [{ note: "Installs the metronome app as a submodule of platform-idf; needs the gh CLI signed in.", arguments: { platform: "idf", app_name: "metronome" } }],
-  crosspad_apps_remove: [{ note: "Removes the metronome submodule from platform-idf; run a fullclean before the next build.", arguments: { platform: "idf", app_name: "metronome" } }],
+  crosspad_apps_install: [{ note: "Installs the sequencer app as a submodule of platform-idf; needs the gh CLI signed in.", arguments: { platform: "idf", app_name: "sequencer" } }],
+  crosspad_apps_remove: [{ note: "Removes the sequencer submodule from platform-idf; run a fullclean before the next build.", arguments: { platform: "idf", app_name: "sequencer" } }],
   crosspad_apps_update: [{ note: "Updates every installed app of platform-idf; one app is `app_name` instead.", arguments: { platform: "idf", update_all: true } }],
   crosspad_apps_sync: [{ note: "Rebuilds platform-idf's apps.json from the submodules that exist on disk.", arguments: { platform: "idf" } }],
 
