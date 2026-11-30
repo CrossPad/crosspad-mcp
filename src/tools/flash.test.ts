@@ -426,7 +426,7 @@ describe("summarizeFlash (pure): the headline and the marker", () => {
     target: "esp", transport: "ota", device: "dev_a001", usb_mode: "cdc", port: null, port_role: null,
     bootloader_pid: false, build_dir: null, firmware_path: "/b/build_v2/CrossPad.bin", firmware_exists: true,
     firmware_mtime_ms: 1, firmware_version: "v20", newest_source_path: null, newest_source_mtime_ms: null, stale: false,
-    build_board_rev: "v2", device_board_rev: "v2", board_rev_match: true, blockers: [], warnings: [], notes: [], ok: true, ...over,
+    build_board_rev: "v2", device_board_rev: "v2", board_rev_match: true, blockers: [], warnings: [], forced: 0, notes: [], ok: true, ...over,
   });
   const SHA = "3fa9c1a2b3c4d5e6f708";
   const head = (s: string) => s.split("\n")[0];
@@ -441,7 +441,7 @@ describe("summarizeFlash (pure): the headline and the marker", () => {
   it("stm swd with a probe, without, and dfu", () => {
     const stm = (method: string, probe: string, over: Partial<FlashPreflight> = {}) =>
       summarizeFlash({ target: "stm", method } as any, pf({ target: "stm", firmware_path: "/x/CrossPad_STM32_r20.elf", device: null, ...over }), SHA, probe);
-    expect(head(stm("swd", "066B12345678"))).toBe("Flash CrossPad_STM32_r20.elf (sha256 3fa9c1a2b3c4) to the STM32 over SWD (probe 066B12345…)?");
+    expect(head(stm("swd", "066B12345678"))).toBe("Flash CrossPad_STM32_r20.elf (sha256 3fa9c1a2b3c4) to the STM32 over SWD (probe 066B1…5678)?");
     expect(head(stm("swd", ""))).toBe("Flash CrossPad_STM32_r20.elf (sha256 3fa9c1a2b3c4) to the STM32 over SWD (first probe found)?");
     expect(head(stm("dfu", ""))).toBe("Flash CrossPad_STM32_r20.elf (sha256 3fa9c1a2b3c4) to the STM32 over DFU?");
     expect(stm("swd", "066B12345678")).toContain("/x/CrossPad_STM32_r20.elf");
@@ -455,14 +455,47 @@ describe("summarizeFlash (pure): the headline and the marker", () => {
     expect(head(w3)).toMatch(/^⚠ 3 warn — Flash /);
     const stale = esp({ stale: true, warnings: ["The firmware is older than x."] });
     expect(head(stale)).toMatch(/^⚠ 1 warn — /);
-    const forced = esp({ warnings: ["forced past BOARD_REV: mismatch", "other"] });
+    const forced = esp({ forced: 1, warnings: ["forced past BOARD_REV: mismatch", "other"] });
     expect(head(forced)).toMatch(/^⚠ FORCED 1, 1 warn — Flash /);
     expect(forced.split("\n\n")[1]).toContain("forced past BOARD_REV: mismatch | other");
-    expect(head(esp({ warnings: ["forced past A: x", "forced past B: y"] }))).toMatch(/^⚠ FORCED 2 — Flash /);
+    expect(head(esp({ forced: 2, warnings: ["forced past A: x", "forced past B: y"] }))).toMatch(/^⚠ FORCED 2 — Flash /);
+  });
+  it("the forced count comes from the field, not from the warning text", () => {
+    const lookalike = esp({ warnings: ["forced past this edge case, says a plain warning"] });
+    expect(head(lookalike)).toMatch(/^⚠ 1 warn — Flash /);
+    expect(head(lookalike)).not.toContain("FORCED");
+    const reworded = esp({ forced: 1, warnings: ["the board revision was overridden"] });
+    expect(head(reworded)).toMatch(/^⚠ FORCED 1 — Flash /);
+  });
+  it("the count caps at 9+: 9 -> 9, 10 -> 9+, 37 -> 9+", () => {
+    const ws = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`);
+    expect(head(esp({ forced: 9, warnings: ws(9) }))).toMatch(/^⚠ FORCED 9 — /);
+    expect(head(esp({ forced: 10, warnings: ws(10) }))).toMatch(/^⚠ FORCED 9\+ — /);
+    expect(head(esp({ forced: 37, warnings: ws(37) }))).toMatch(/^⚠ FORCED 9\+ — /);
+    expect(head(esp({ warnings: ws(9) }))).toMatch(/^⚠ 9 warn — /);
+    expect(head(esp({ warnings: ws(10) }))).toMatch(/^⚠ 9\+ warn — /);
+    expect(head(esp({ warnings: ws(37) }))).toMatch(/^⚠ 9\+ warn — /);
+  });
+  it("a stale build with an empty warnings list still counts one warning", () => {
+    expect(head(esp({ stale: true, warnings: [] }))).toMatch(/^⚠ 1 warn — Flash /);
+  });
+  it("the STM headline keeps the tail of the probe serial", () => {
+    const stm = (probe: string) => head(summarizeFlash({ target: "stm", method: "swd" } as any,
+      pf({ target: "stm", firmware_path: "/x/CrossPad_STM32_r20.elf", device: null }), SHA, probe));
+    const a = stm("066BFF485655AAAA1111"), b = stm("066BFF485655AAAA2222");
+    expect(a).not.toBe(b);
+    expect(a).toContain("1111");
+  });
+  it("a headline with a 9+ marker and a long name stays within 100", () => {
+    const ws = Array.from({ length: 24 }, (_, i) => `w${i}`);
+    const h = head(esp({ forced: 12, warnings: ws, firmware_path: "/b/" + "L".repeat(190) + ".bin", device: "D".repeat(80) }));
+    expect(h.startsWith("⚠ FORCED 9+, ")).toBe(true);
+    expect(h.length).toBeLessThanOrEqual(100);
+    expect(h.endsWith(" over OTA?")).toBe(true);
   });
   it("a 200-character file name with a marker: marker, target and '?' intact, within 100", () => {
     const name = "L".repeat(190) + ".bin";
-    for (const over of [{ warnings: ["forced past X: y", "w"] }, { stale: true, warnings: ["s"] }, {}]) {
+    for (const over of [{ forced: 1, warnings: ["forced past X: y", "w"] }, { stale: true, warnings: ["s"] }, {}]) {
       const h = head(esp({ ...over, firmware_path: "/b/" + name, device: "D".repeat(80) }));
       expect(h.length).toBeLessThanOrEqual(100);
       expect(h.endsWith(" over OTA?")).toBe(true);
@@ -472,7 +505,7 @@ describe("summarizeFlash (pure): the headline and the marker", () => {
       if ("warnings" in over) expect(h.startsWith("⚠ ")).toBe(true);
     }
     const stmH = head(summarizeFlash({ target: "stm", method: "swd" } as any,
-      pf({ target: "stm", firmware_path: "/x/" + name, warnings: ["forced past X: y", "w"] }), SHA, "P".repeat(60)));
+      pf({ target: "stm", firmware_path: "/x/" + name, forced: 1, warnings: ["forced past X: y", "w"] }), SHA, "P".repeat(60)));
     expect(stmH.length).toBeLessThanOrEqual(100);
     expect(stmH.startsWith("⚠ FORCED 1, 1 warn — Flash ")).toBe(true);
     expect(stmH.endsWith(")?")).toBe(true);

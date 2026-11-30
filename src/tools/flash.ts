@@ -18,7 +18,7 @@ import { pumpDaemonTask, type ProgressFn } from "../tasks.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved, fileName, headline, withHeadline, clip } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved, fileName, headline, withHeadline, clip, clipMiddle } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { assertAllowedPath } from "../utils/paths.js";
 import { CROSSPAD_IDF_ROOT, CROSSPAD_STM_ROOT, stmArtifact, type StmPreset } from "../config.js";
@@ -61,6 +61,8 @@ export interface FlashPreflight {
   board_rev_match: boolean | null;
   blockers: FlashBlocker[];
   warnings: string[];
+  /** How many blockers `force` overrode (each is also listed in `warnings`). */
+  forced: number;
   notes: string[];
   ok: boolean;
 }
@@ -188,7 +190,7 @@ function emptyPreflight(target: "esp" | "stm", transport: string, firmwarePath: 
     firmware_path: firmwarePath, firmware_exists: false, firmware_mtime_ms: null, firmware_version: null,
     newest_source_path: null, newest_source_mtime_ms: null, stale: false,
     build_board_rev: null, device_board_rev: null, board_rev_match: null,
-    blockers: [], warnings: [], notes: [], ok: true,
+    blockers: [], warnings: [], forced: 0, notes: [], ok: true,
   };
 }
 
@@ -358,6 +360,7 @@ export function applyForce(pf: FlashPreflight, force: boolean): FlashPreflight {
     ...pf,
     blockers: kept,
     warnings: [...pf.warnings, ...dropped.map((b) => `forced past ${b.code}: ${b.message}`)],
+    forced: pf.forced + dropped.length,
     ok: kept.length === 0,
   };
 }
@@ -455,21 +458,21 @@ export function fileSha(p: string): string | null {
   }
 }
 
-/** Overridden blockers read `forced past CODE: ...` in the warnings (applyForce). */
-const FORCED_PREFIX = "forced past ";
+/** A count as the marker prints it: 1-9 as is, ten or more as `9+`. */
+const count9 = (n: number): string => (n > 9 ? "9+" : String(n));
 
 /**
  * The lead of the flash headline when the preflight found something the person
  * must weigh: how many blockers `force` overrode and how many warnings stand
- * (a stale build is one of them). Counts, capped at 9, so it stays short and
+ * (a stale build is one of them). Counts, capped at `9+`, so it stays short and
  * sits in the headline's fixed part, which is never clipped.
  */
 export function flashRiskMarker(pf: FlashPreflight): string {
-  const forced = pf.warnings.filter((w) => w.startsWith(FORCED_PREFIX)).length;
+  const forced = pf.forced;
   const others = Math.max(pf.warnings.length - forced, pf.stale && pf.warnings.length === 0 ? 1 : 0);
   const parts: string[] = [];
-  if (forced > 0) parts.push(`FORCED ${Math.min(forced, 9)}`);
-  if (others > 0) parts.push(`${Math.min(others, 9)} warn`);
+  if (forced > 0) parts.push(`FORCED ${count9(forced)}`);
+  if (others > 0) parts.push(`${count9(others)} warn`);
   return parts.length ? `⚠ ${parts.join(", ")} — ` : "";
 }
 
@@ -487,7 +490,7 @@ export function summarizeFlash(args: FlashArgs, pf: FlashPreflight, sha: string 
   if (args.target === "stm") {
     const via = args.method === "swd" ? `ST-Link ${probe || "(first probe found)"}` : "DFU";
     const head = args.method === "swd"
-      ? headline(lead, name, shaShort + ` to the STM32 over SWD (${probe ? "probe " + clip(probe, 10) : "first probe found"})?`)
+      ? headline(lead, name, shaShort + ` to the STM32 over SWD (${probe ? "probe " + clipMiddle(probe, 10) : "first probe found"})?`)
       : headline(lead, name, shaShort + " to the STM32 over DFU?");
     return withHeadline(head,
       `${warn}Flash STM32 firmware ${pf.firmware_path}${shaText} over ${String(args.method).toUpperCase()} via ${via} — the USB console, CDC and MIDI vanish until it completes.`);

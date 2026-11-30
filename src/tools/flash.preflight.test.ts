@@ -166,6 +166,7 @@ describe("applyForce", () => {
     const pf = applyForce(await espPreflight(probe, DEV_V2 as never, { transport: "ota", firmware_path: FW, build_dir: BUILD }), true);
     expect(pf.ok).toBe(true);
     expect(pf.warnings.join(" ")).toMatch(/forced past/i);
+    expect(pf.forced).toBe(1);
   });
 
   it("never clears PORT_ROLE", async () => {
