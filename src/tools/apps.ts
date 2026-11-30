@@ -20,6 +20,7 @@ import { requireConfirmation, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import type { OnLine } from "../utils/exec.js";
+import { streamLines, withLogTail } from "../tool-stream.js";
 import {
   appGuard,
   crosspadAppInstall,
@@ -113,6 +114,8 @@ export const O_Apps = {
   result: z.record(z.string(), z.unknown()).optional(),
   /** What the caller must still do for the change to reach the firmware. */
   next: z.string().optional(),
+  /** The last 40 lines the app manager printed. */
+  log_tail: z.array(z.string()).optional(),
   ts: z.number().optional(),
   error: ErrorSchema.optional(),
 };
@@ -306,16 +309,6 @@ function summarizeApps(args: AppsArgs): string {
   }
 }
 
-/** Mirror the app manager's stdout onto the client's logging channel. */
-function streamLogger(server: McpServer): OnLine {
-  return (stream, line) => {
-    if (!line.trim()) return;
-    server.server
-      .sendLoggingMessage({ level: stream === "stderr" ? "warning" : "info", logger: TOOL_NAME, data: line })
-      .catch(() => {});
-  };
-}
-
 export function registerAppsTool(server: McpServer, ctx: ToolContext): RegisteredTool {
   return server.registerTool(
     TOOL_NAME,
@@ -372,7 +365,8 @@ export function registerAppsTool(server: McpServer, ctx: ToolContext): Registere
         }
       }
       try {
-        return jsonResponse(await runApps(args, defaultDeps, streamLogger(server), extra.mcpReq.signal));
+        const lines = streamLines(extra);
+        return withLogTail(jsonResponse(await runApps(args, defaultDeps, lines.onLine, extra.mcpReq.signal)), lines);
       } catch (e) {
         return toolError(e);
       }

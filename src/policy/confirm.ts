@@ -245,6 +245,18 @@ function logElicitation(tool: string, note: ElicitationNote): void {
   console.error(`crosspad-mcp: elicitation for ${tool}: ${JSON.stringify(note)}`);
 }
 
+/** Which protocol era a server instance serves. Only a 2025 connection can be sent `elicitation/create`. */
+export type ServerEra = "legacy" | "modern";
+const eras = new WeakMap<object, ServerEra>();
+
+/** Called by createServer. Chosen over reading the request context because the SDK exposes no era there. */
+export function setServerEra(server: McpServer, era: ServerEra): void {
+  eras.set(server, era);
+}
+
+// A server nobody registered (a unit-test double) behaves as v10 did.
+const eraOf = (server: McpServer): ServerEra => eras.get(server) ?? "legacy";
+
 export async function requireConfirmation(
   server: McpServer,
   extra: ServerContext,
@@ -260,6 +272,18 @@ export async function requireConfirmation(
     const check = consumeToken(presented, tool, args, device);
     if (check === "ok") return { status: "approved" };
     replayed = check === "replayed";
+  }
+
+  // 2026-07-28 has no server-initiated requests: the form is the next task's
+  // input_required result. Until then a modern call confirms through the token.
+  if (eraOf(server) === "modern") {
+    return {
+      status: "token",
+      result: tokenResult(tool, args, device, summary, replayed, {
+        declared: false,
+        why_token: "protocol 2026-07-28: no server-initiated form",
+      }),
+    };
   }
 
   const declared = elicitationUsable(server);

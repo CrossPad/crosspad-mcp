@@ -4,7 +4,7 @@ import { installClangdShutdownHook } from "./utils/clangd.js";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { hostHeaderValidation } from "@modelcontextprotocol/node";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
-import type { RegisteredTool, CallToolResult, ToolAnnotations, LoggingLevel, ServerContext } from "@modelcontextprotocol/server";
+import type { RegisteredTool, CallToolResult, ToolAnnotations, ServerContext } from "@modelcontextprotocol/server";
 import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "http";
 import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import { z } from "zod";
@@ -15,7 +15,8 @@ import { z } from "zod";
 // file each into its toolset.
 import { jsonResponse, ok, err } from "./response.js";
 import { decide, loadPolicy } from "./policy/policy.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "./policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, setServerEra, type ServerEra } from "./policy/confirm.js";
+import { streamLines, withLogTail, CACHE_HINT } from "./tool-stream.js";
 import type { LegacyRegistrar } from "./registry.js";
 import { ToolsetManager, parseToolsets, hasReadOnlyFlag } from "./toolsets.js";
 import { registerAll, loadV10Modules, type V10Modules } from "./registry.js";
@@ -130,18 +131,27 @@ export async function loadShared(
 }
 
 /** A fresh McpServer with every tool, resource and prompt registered on it. */
-export function createServer(shared: SharedState): McpServer {
-  return buildServer(shared).server;
+export function createServer(shared: SharedState, era: ServerEra = "modern"): McpServer {
+  return buildServer(shared, era).server;
 }
 
 /** createServer plus the one-line startup summary, which main() prints once per process. */
-function buildServer(shared: SharedState): { server: McpServer; startupLine: string } {
+function buildServer(shared: SharedState, era: ServerEra): { server: McpServer; startupLine: string } {
 const toolContext = shared.ctx;
 const policy = toolContext.policy;
 const server = new McpServer(
   { name: "crosspad", version },
-  { capabilities: { logging: {}, tools: { listChanged: false }, resources: {}, prompts: {} }, instructions: SERVER_INSTRUCTIONS }
+  {
+    capabilities: { tools: { listChanged: false }, resources: {}, prompts: {} },
+    instructions: SERVER_INSTRUCTIONS,
+    // Every list is fixed for the life of the process, so a 2026-07-28 client may cache it.
+    cacheHints: Object.fromEntries(
+      ["tools/list", "prompts/list", "resources/list", "resources/templates/list"].map((m) => [m, CACHE_HINT]),
+    ),
+  }
 );
+// Confirmation reads the era from here: elicitInput exists on a 2025 connection only.
+setServerEra(server, era);
 
 // Which client this is and what it says it can do: the confirmation path depends
 // on it (Claude Code declares elicitation and declines every form unseen; Codex
@@ -181,37 +191,9 @@ function registerLegacy<
   return { update: (u) => tool?.update(u) };
 }
 
-function makeStreamLogger(logger: string): OnLine {
-  return (stream, line) => {
-    if (!line.trim()) return;
-    const level: LoggingLevel = stream === "stderr" ? "warning" : "info";
-    server.server.sendLoggingMessage({ level, logger, data: line }).catch(() => {});
-  };
-}
-
-/**
- * Compose a stream logger that ALSO emits notifications/progress when the
- * client supplied a progress token. Build/test/flash callers see a moving
- * counter (lines processed) and the latest log line as the message.
- *
- * Lines remain on the logging channel for diagnostics; progress is the
- * spec-compliant signal for "still working."
- */
-function makeProgressLogger(logger: string, extra: ServerContext): OnLine {
-  const stream = makeStreamLogger(logger);
-  const token = extra.mcpReq._meta?.progressToken as string | number | undefined;
-  if (token === undefined || token === null) return stream;
-  let counter = 0;
-  return (s, line) => {
-    stream(s, line);
-    counter++;
-    extra.mcpReq
-      .notify({
-        method: "notifications/progress",
-        params: { progressToken: token, progress: counter, message: line.slice(0, 200) },
-      })
-      .catch(() => {});
-  };
+/** Progress notifications when the request carries a token; no log channel (deprecated in 2026-07-28). */
+function makeProgressLogger(_logger: string, extra: ServerContext): OnLine {
+  return streamLines(extra).onLine;
 }
 
 /**
@@ -533,6 +515,7 @@ const O_AppAction = {
   platform: z.string(),
   app_name: z.string().optional(),
   output: z.string(),
+  log_tail: z.array(z.string()).optional(),
   ...ErrorField,
 };
 
@@ -1470,8 +1453,8 @@ registerLegacy(
     annotations: ANN_DESTRUCTIVE_OPEN,
   },
   async ({ platform, app_name, ref, force }, extra: ServerContext) => {
-    const onLine = makeProgressLogger("apps-install", extra);
-    return jsonResponse((await crosspadAppInstall(app_name, platform, ref, force, onLine, extra.mcpReq.signal)));
+    const lines = streamLines(extra);
+    return withLogTail(jsonResponse(await crosspadAppInstall(app_name, platform, ref, force, lines.onLine, extra.mcpReq.signal)), lines);
   }
 );
 
@@ -1487,8 +1470,8 @@ registerLegacy(
     annotations: ANN_DESTRUCTIVE,
   },
   async ({ platform, app_name }, extra: ServerContext) => {
-    const onLine = makeProgressLogger("apps-remove", extra);
-    return jsonResponse((await crosspadAppRemove(app_name, platform, onLine, extra.mcpReq.signal)));
+    const lines = streamLines(extra);
+    return withLogTail(jsonResponse(await crosspadAppRemove(app_name, platform, lines.onLine, extra.mcpReq.signal)), lines);
   }
 );
 
@@ -1514,8 +1497,8 @@ registerLegacy(
     if (app_name && update_all) {
       return err("`app_name` and `update_all=true` are mutually exclusive — pick one.");
     }
-    const onLine = makeProgressLogger("apps-update", extra);
-    return jsonResponse((await crosspadAppUpdate(platform, app_name, update_all, onLine, extra.mcpReq.signal)));
+    const lines = streamLines(extra);
+    return withLogTail(jsonResponse(await crosspadAppUpdate(platform, app_name, update_all, lines.onLine, extra.mcpReq.signal)), lines);
   }
 );
 
@@ -1528,8 +1511,8 @@ registerLegacy(
     annotations: ANN_DESTRUCTIVE,
   },
   async ({ platform }, extra: ServerContext) => {
-    const onLine = makeProgressLogger("apps-sync", extra);
-    return jsonResponse((await crosspadAppSync(platform, onLine, extra.mcpReq.signal)));
+    const lines = streamLines(extra);
+    return withLogTail(jsonResponse(await crosspadAppSync(platform, lines.onLine, extra.mcpReq.signal)), lines);
   }
 );
 
@@ -1875,7 +1858,7 @@ async function main() {
       console.error("Invalid --http port (must be 1..65535)");
       process.exit(1);
     }
-    const built = buildServer(shared);
+    const built = buildServer(shared, "legacy"); // the session-bound HTTP transport speaks the 2025 protocol
     console.error(built.startupLine);
     const server = built.server;
     const { NodeStreamableHTTPServerTransport: StreamableHTTPServerTransport } = await import("@modelcontextprotocol/node");
@@ -1899,14 +1882,15 @@ async function main() {
 
   // serveStdio calls the factory lazily and more than once (a discarded discover probe, then the connection).
   let startupPrinted = false;
-  const stdio = serveStdio(() => {
-    const built = buildServer(shared);
+  const stdio = serveStdio((ctx) => {
+    const built = buildServer(shared, ctx.era);
     if (!startupPrinted) {
       startupPrinted = true;
       console.error(built.startupLine);
     }
     return built.server;
   }, {
+    legacy: "serve",
     onerror: (e) => console.error("crosspad-mcp: transport error:", e),
   });
   exitWhenStdinEnds(process.stdin, () => void shutdownStdioServer(stdio));

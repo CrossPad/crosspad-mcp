@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { McpServer } from "@modelcontextprotocol/server";
 import {
   mintToken, verifyToken, consumeToken, resetSpentTokens, canonicalJson,
-  requireConfirmation, enforce, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
+  requireConfirmation, setServerEra, enforce, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
 } from "./confirm.js";
 import type { Policy } from "./policy.js";
 
@@ -218,5 +218,33 @@ describe("enforce", () => {
   it("helpers carry code + hint", () => {
     expect((confirmationDeclined("crosspad_flash").structuredContent as { error: { code: string } }).error.code).toBe("CANCELLED_BY_USER");
     expect((policyDenied("crosspad_flash", "readonly").structuredContent as { error: { hint: string } }).error.hint).toContain("readonly");
+  });
+});
+
+describe("requireConfirmation by protocol era", () => {
+  it("modern: never calls elicitInput, even for a client that declares elicitation", async () => {
+    const { server, elicitInput } = fakeServer({ elicitation: { form: {} } });
+    setServerEra(server, "modern");
+    const out = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash esp over ota");
+    expect(elicitInput).not.toHaveBeenCalled();
+    expect(out.status).toBe("token");
+    const sc = (out as { result: { structuredContent: any } }).result.structuredContent;
+    expect(sc.outcome).toBe("confirmation_required");
+    expect(sc.confirmation.token).toMatch(/^cfm_/);
+  });
+
+  it("legacy: asks the form exactly as before", async () => {
+    const { server, elicitInput } = fakeServer({ elicitation: {} }, async () => ({ action: "accept", content: { approve: true } }));
+    setServerEra(server, "legacy");
+    expect((await requireConfirmation(server, extra, "crosspad_flash", ARGS, "x")).status).toBe("approved");
+    expect(elicitInput).toHaveBeenCalledTimes(1);
+  });
+
+  it("modern still honours a token it issued", async () => {
+    const { server } = fakeServer({ elicitation: {} });
+    setServerEra(server, "modern");
+    const first = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "x");
+    const token = (first as { result: { structuredContent: any } }).result.structuredContent.confirmation.token;
+    expect((await requireConfirmation(server, extra, "crosspad_flash", { ...ARGS, confirm_token: token }, "x")).status).toBe("approved");
   });
 });

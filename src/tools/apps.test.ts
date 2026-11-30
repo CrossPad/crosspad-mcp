@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { AppsInput, registerAppsTool, runApps, type AppsArgs, type AppsDeps } from "./apps.js";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { AppsInput, defaultDeps, registerAppsTool, runApps, type AppsArgs, type AppsDeps } from "./apps.js";
 import type { AppActionResult, AppGuardVerdict, AppListResult, PlatformInfo } from "./app-manager.js";
 import { fakeServer, fakeExtra } from "../testing/fake-server.js";
 import { HandleRegistry } from "../handles.js";
@@ -305,5 +305,38 @@ describe("crosspad_apps annotations", () => {
   it("promises the local-work guard for update_all too", () => {
     const t = mkTool({ mode: "lab", rules: [] });
     expect(String(t.tool.config.description)).toContain("update_all included");
+  });
+});
+
+describe("crosspad_apps log lines", () => {
+  afterEach(() => vi.restoreAllMocks());
+  /** Runs `sync` through the tool callback with the app manager replaced by a double that prints `lines`. */
+  async function runAppsWith(t: ReturnType<typeof mkTool>, extra: unknown, lines: string[]) {
+    vi.spyOn(defaultDeps, "sync").mockImplementation(async (platform, onLine) => {
+      for (const l of lines) onLine?.("stdout", l);
+      return action({ action: "sync", platform });
+    });
+    return t.tool.cb({ action: "sync", platform: "idf" }, extra);
+  }
+
+  it("returns the last 40 lines as log_tail and sends no logging notification", async () => {
+    const t = mkTool({ mode: "lab", rules: [] });
+    const sent: string[] = [];
+    const extra = fakeExtra();
+    extra.mcpReq.notify = async (n: { method: string }) => { sent.push(n.method); };
+    const lines = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`);
+    const res = await runAppsWith(t, extra, lines);
+    expect(res.structuredContent.log_tail).toEqual(lines.slice(10));
+    expect(sent).toEqual([]);
+  });
+
+  it("sends progress only when the request carries a token", async () => {
+    const t = mkTool({ mode: "lab", rules: [] });
+    const sent: string[] = [];
+    const extra = fakeExtra();
+    extra.mcpReq._meta = { progressToken: "p1" };
+    extra.mcpReq.notify = async (n: { method: string }) => { sent.push(n.method); };
+    await runAppsWith(t, extra, ["a", "b"]);
+    expect(sent).toEqual(["notifications/progress", "notifications/progress"]);
   });
 });

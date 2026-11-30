@@ -81,8 +81,18 @@ vi.mock("./tools/trace-session.js", () => {
   };
 });
 
+// The app manager's subprocess, replaced by a double that prints 50 lines.
+vi.mock("./tools/app-manager.js", async (orig) => ({
+  ...(await orig<typeof import("./tools/app-manager.js")>()),
+  crosspadAppInstall: vi.fn(async (app: string, platform: string, _ref: string, _force: boolean, onLine?: (s: "stdout" | "stderr", l: string) => void) => {
+    for (let i = 1; i <= 50; i++) onLine?.(i % 2 ? "stdout" : "stderr", `line ${i}`);
+    return { success: true, action: "install", app_name: app, platform, output: "done" };
+  }),
+}));
+
 import { request as httpRequest } from "node:http";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { crosspadBuild, crosspadKill, crosspadRun } from "./tools/build.js";
 import { crosspadIdfBuild } from "./tools/idf-build.js";
 import { crosspadBuildCheck } from "./tools/build-check.js";
@@ -700,5 +710,114 @@ describe("exitWhenStdinEnds", () => {
     exitWhenStdinEnds(other, () => { calls += 1; })();
     other.emit("end");
     expect(calls).toBe(1);
+  });
+});
+
+// ── both protocol eras from one factory ─────────────────────────────────────
+type Era = "legacy" | "modern";
+const TRACE_WRITE = { action: "write", writes: ["@0x50000414:u16=0xFFFF"] };
+// The client's opening exchange picks the era (serveStdio's job in main()); the
+// factory then builds the server for it, exactly as main() does.
+const clientFor = (era: Era, capabilities: Record<string, unknown> = {}) =>
+  new Client({ name: `era-${era}`, version: "0.0.0" },
+    { ...(era === "modern" ? { versionNegotiation: { mode: "auto" as const } } : {}), capabilities } as never);
+
+async function onEra<T>(era: Era, fn: (c: Client) => Promise<T>, opts: { capabilities?: Record<string, unknown>; setup?: (c: Client) => void } = {}): Promise<T> {
+  const shared = await loadShared(["--toolsets", "all"], {});
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const built: Era[] = [];
+  const stdio = serveStdio((ctx) => { built.push(ctx.era); return createServer(shared, ctx.era); }, { legacy: "serve", transport: st as never });
+  const c = clientFor(era, opts.capabilities);
+  opts.setup?.(c);
+  await c.connect(ct);
+  try {
+    const out = await fn(c);
+    expect(built.at(-1)).toBe(era);
+    return out;
+  } finally { await c.close(); await stdio.close(); }
+}
+
+describe("both protocol eras", () => {
+  it("the test client really negotiates the era the server was built for", async () => {
+    expect(await onEra("modern", async (c) => c.getNegotiatedProtocolVersion())).toBe("2026-07-28");
+    expect(await onEra("legacy", async (c) => c.getNegotiatedProtocolVersion())).not.toBe("2026-07-28");
+  });
+
+  it.each(["modern", "legacy"] as Era[])("lists the same tools in the same order on a %s connection", async (era) => {
+    const names = (c: Client) => c.listTools().then((r) => r.tools.map((t) => t.name));
+    expect(await onEra(era, names)).toEqual(await onEra("modern", names));
+  });
+
+  it.each(["modern", "legacy"] as Era[])("declares no logging capability (%s)", async (era) => {
+    const caps = await onEra(era, async (c) => c.getServerCapabilities());
+    expect(caps?.logging).toBeUndefined();
+  });
+
+  it("modern: danger tier returns the token path and never calls elicitInput", async () => {
+    const asked: unknown[] = [];
+    const res = await onEra("modern", (c) => c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE }), {
+      capabilities: { elicitation: {} },
+      setup: (c) => c.setRequestHandler("elicitation/create", async (r) => { asked.push(r); return { action: "decline" }; }),
+    }) as any;
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
+    expect(res.structuredContent.confirmation.token).toBeTruthy();
+    expect(res.structuredContent.confirmation.summary).toBeTruthy();
+    expect(asked).toHaveLength(0);
+  });
+
+  it("legacy: a client that shows forms still gets the elicitation form", async () => {
+    process.env.CROSSPAD_MCP_ELICIT_MIN_MS = "0";
+    const asked: unknown[] = [];
+    try {
+      const res = await onEra("legacy", (c) => c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE }), {
+        capabilities: { elicitation: {} },
+        setup: (c) => c.setRequestHandler("elicitation/create", async (r) => { asked.push(r); return { action: "decline" }; }),
+      }) as any;
+      expect(asked).toHaveLength(1);
+      expect(res.isError).toBe(true);
+      expect(JSON.stringify(res.structuredContent)).toContain("declined by the user");
+    } finally { delete process.env.CROSSPAD_MCP_ELICIT_MIN_MS; }
+  });
+
+  it("legacy: a client without elicitation gets the token", async () => {
+    const res = await onEra("legacy", (c) => c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE })) as any;
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
+  });
+
+  it("modern: list results carry the cache fields", async () => {
+    await onEra("modern", async (c) => {
+      for (const r of [await c.listTools(), await c.listPrompts(), await c.listResources()] as any[]) {
+        expect(typeof r.ttlMs).toBe("number");
+        expect(r.cacheScope).toBe("private");
+      }
+      expect(((await c.listTools()) as any).ttlMs).toBeGreaterThan(0);
+    });
+  });
+
+  it("modern: a missing resource is -32602", async () => {
+    await onEra("modern", async (c) => {
+      await expect(c.readResource({ uri: "crosspad://nope" })).rejects.toMatchObject({ code: -32602 });
+    });
+  });
+
+  it.each(["modern", "legacy"] as Era[])("apps install without a progress token sends no logging notification and returns log_tail (%s)", async (era) => {
+    const seen: string[] = [];
+    const res = await onEra(era, (c) => c.callTool({ name: "crosspad_apps_install", arguments: { platform: "idf", app_name: "sampler" } }), {
+      setup: (c) => { c.fallbackNotificationHandler = async (n) => { seen.push(n.method); }; },
+    }) as any;
+    expect(res.isError).toBeFalsy();
+    expect(seen.filter((m) => m === "notifications/message")).toHaveLength(0);
+    expect(seen.filter((m) => m === "notifications/progress")).toHaveLength(0);
+    expect(res.structuredContent.log_tail).toHaveLength(40);
+    expect(res.structuredContent.log_tail.at(-1)).toBe("line 50");
+  });
+
+  it.each(["modern", "legacy"] as Era[])("apps install with a progress token sends progress, still no logging (%s)", async (era) => {
+    const seen: string[] = [];
+    await onEra(era, (c) => c.callTool({ name: "crosspad_apps_install", arguments: { platform: "idf", app_name: "sampler" } },
+      { onprogress: () => {} } as never), {
+      setup: (c) => { c.fallbackNotificationHandler = async (n) => { seen.push(n.method); }; },
+    });
+    expect(seen).not.toContain("notifications/message");
   });
 });

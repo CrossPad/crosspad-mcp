@@ -139,7 +139,6 @@ export function fakeServer(): FakeServerHandle {
     server: {
       getClientCapabilities: () => handle.clientCapabilities,
       elicitInput: async () => ({ action: "decline" }),
-      sendLoggingMessage: async () => {},
     },
   };
   handle.server = server as McpServer;
