@@ -103,7 +103,7 @@ DISCOVERY: if unsure whether a repo is detected, check the \`crosspad://workspac
 
 SHARED BENCH: several sessions share one CrossPad, and opening its CDC port or flashing it breaks whoever is mid-test. Before ANY hardware call (flash, cdc, console, midi device, snapshot device, hil_run, capture, stimulus, usb_mode, trace start/write/call) call crosspad_bench_claim with your session name and purpose. granted=false means another session holds the board: do not touch it — hardware tools answer BENCH_BUSY naming the holder and ETA; claim again later. When done, crosspad_bench_release with firmware_left (what is on the board now). crosspad_bench_status shows holder, queue and what firmware was left.
 
-SAFETY: flash, bootloader/DFU requests, trace write/call are "danger" tier. In the default strict policy the tool returns resultType="confirmation_required" with a confirm_token instead of acting; re-issue the identical call with confirm_token to proceed (120 s), or the client is asked directly when it supports elicitation. A declined confirmation returns error code CANCELLED_BY_USER — do not retry it on your own.
+SAFETY: flash, bootloader/DFU requests, trace write/call are "danger" tier. In the default strict policy the tool returns outcome="confirmation_required" with a confirm_token instead of acting; re-issue the identical call with confirm_token to proceed (120 s), or the client is asked directly when it supports elicitation. A declined confirmation returns error code CANCELLED_BY_USER — do not retry it on your own.
 `.trim();
 
 let traceBrowserOpener: (url: string) => boolean = openInBrowser;

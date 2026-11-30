@@ -277,7 +277,7 @@ describe("crosspad_apps policy", () => {
   it("stops at a confirm rule instead of installing the submodule anyway", async () => {
     const t = mkTool(confirmInstall);
     const res = await t.call({ action: "install", platform: "idf", app_name: "sampler" });
-    expect(res.structuredContent.resultType).toBe("confirmation_required");
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
     expect(res.structuredContent.success).toBe(false);
     expect(String((res.structuredContent.confirmation as { summary: string }).summary)).toContain("sampler");
   });
@@ -291,7 +291,7 @@ describe("crosspad_apps policy", () => {
   it("leaves an unruled action alone", async () => {
     const t = mkTool(confirmInstall);
     const res = await t.call({ action: "list" });
-    expect(res.structuredContent.resultType).toBeUndefined();
+    expect(res.structuredContent.outcome).toBeUndefined();
   });
 });
 

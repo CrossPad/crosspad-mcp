@@ -198,7 +198,7 @@ export const O_AudioRoute = {
     z.string(),
     ErrorSchema,
   ]).optional(),
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
   confirmation: z.record(z.string(), z.unknown()).optional(),
 };
 

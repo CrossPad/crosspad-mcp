@@ -44,7 +44,7 @@ export const O_UsbMode = {
     board_rev: z.string().nullable(),
   }).optional(),
   ts: z.number().optional(),
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
   confirmation: z.record(z.string(), z.unknown()).optional(),
   error: ErrorSchema.optional(),
   details: z.record(z.string(), z.unknown()).optional(),

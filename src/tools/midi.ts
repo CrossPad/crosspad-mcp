@@ -235,7 +235,7 @@ export const O_Midi = {
   channel: z.number().int().optional(),
   details: z.record(z.string(), z.number()).optional(),
   ts: z.number().optional(),
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
   confirmation: z.record(z.string(), z.unknown()).optional(),
   error: z.union([
     z.string(),

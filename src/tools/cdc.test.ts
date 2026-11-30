@@ -89,7 +89,7 @@ describe("crosspad_cdc tool", () => {
   it("system bootloader_request under strict policy returns a confirmation token and performs nothing", async () => {
     const t = mk({ "cdc.verb": () => ({ sent: true }) }, { mode: "strict", rules: [] });
     const res = await t.call({ verb: "system", action: "bootloader_request", device: "dev_a001" });
-    expect(res.structuredContent.resultType).toBe("confirmation_required");
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
     expect(String((res.structuredContent.confirmation as any).token)).toMatch(/^cfm_/);
     expect(t.daemon.calls.length).toBe(0);
   });

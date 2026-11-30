@@ -2,7 +2,7 @@ import { z } from "zod";
 // Confirmation that does not depend on the client (spec §4.2).
 //  1. Client declares `elicitation` and a person answers the form → approve runs,
 //     decline → CANCELLED_BY_USER.
-//  2. Otherwise → {resultType:"confirmation_required", confirmation:{token,…}},
+//  2. Otherwise → {outcome:"confirmation_required", confirmation:{token,…}},
 //     nothing performed. The model calls `crosspad_confirm(token)`, a destructive
 //     tool of its own, so the client's own permission prompt is where the person
 //     approves (Claude Code shows one; it does not render elicitation forms -- it
@@ -122,7 +122,7 @@ export function resetSpentTokens(): void {
 
 /** Output-schema fields a confirmation gate adds to any tool's result. */
 export const CONFIRMATION_OUTPUT = {
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
   elicitation: z.record(z.string(), z.unknown()).optional(),
   confirmation: z
     .object({ token: z.string(), expires_in_s: z.number(), summary: z.string() })
@@ -196,7 +196,7 @@ function tokenResult(
   const payload: Record<string, unknown> = {
     // Every tool's outputSchema requires `success`, and nothing was performed.
     success: false,
-    resultType: "confirmation_required",
+    outcome: "confirmation_required",
     confirmation: { token, expires_in_s: CONFIRM_TTL_S, summary },
     tool,
     hint:

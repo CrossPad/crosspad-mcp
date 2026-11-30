@@ -180,7 +180,7 @@ describe("crosspad_doctor action=restart_daemon", () => {
     const fs = fakeServer();
     registerDoctorTool(fs.server, ctxWith(daemon), probe());
     const res = await fs.tools.get("crosspad_doctor")!.cb({ action: "restart_daemon" }, fakeExtra());
-    expect(res.structuredContent.resultType).toBe("confirmation_required");
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
     const token = (res.structuredContent.confirmation as { token: string }).token;
     const go = await fs.tools.get("crosspad_doctor")!.cb({ action: "restart_daemon", confirm_token: token }, fakeExtra());
     expect(go.structuredContent.success).toBe(true);

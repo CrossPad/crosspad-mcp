@@ -121,7 +121,7 @@ Each tool is focused on a single action. Strict schema validation (ranges on MID
 
 Enable one at runtime with `crosspad_toolsets action=enable toolset=device` (the tool list changes and the client is notified). At startup: `--toolsets device,code` (or `CROSSPAD_TOOLSETS=device,code`, keyword `all`). `--read-only` (or `CROSSPAD_MCP_POLICY=readonly`) removes every non-`read` tool from the list regardless of toolset flags — read-only always wins.
 
-Danger-tier tools (`crosspad_flash`, bootloader/DFU requests, `crosspad_trace` write/call) return `resultType="confirmation_required"` with a `confirm_token` valid for 120 s; re-issue the identical call carrying the token to proceed. A declined confirmation is `CANCELLED_BY_USER` and must not be retried automatically.
+Danger-tier tools (`crosspad_flash`, bootloader/DFU requests, `crosspad_trace` write/call) return `outcome="confirmation_required"` with a `confirm_token` valid for 120 s; re-issue the identical call carrying the token to proceed. A declined confirmation is `CANCELLED_BY_USER` and must not be retried automatically.
 
 ### Build & flash
 
@@ -175,7 +175,7 @@ Everything here needs a connected board (`[ESP HW]`) and the `device` toolset.
 | `crosspad_snapshot` | One coherent read of a device (apps, ui, kit, leds, pads, mem, ble, console) or of the simulator; diffable against a previous snapshot |
 | `crosspad_usb_mode` | Get/set the USB profile (`default` = MIDI+CDC, `audio` = UAC2) and wait for re-enumeration |
 | `crosspad_task` | `status` / `wait` / `cancel` / `list` for long operations (build, flash, scenarios) |
-| `crosspad_confirm` | Runs the action a danger-tier call answered with `resultType: "confirmation_required"`, by its token and summary (once, 120 s, the exact arguments; a flash also the image's SHA-256). Do not put it on a client's auto-approve list; `CROSSPAD_MCP_CONFIRM=form` turns the path off. Marked destructive, so the client's own permission prompt is where the person approves — the path for Claude Code, which declares elicitation but declines every form unseen |
+| `crosspad_confirm` | Runs the action a danger-tier call answered with `outcome: "confirmation_required"`, by its token and summary (once, 120 s, the exact arguments; a flash also the image's SHA-256). Do not put it on a client's auto-approve list; `CROSSPAD_MCP_CONFIRM=form` turns the path off. Marked destructive, so the client's own permission prompt is where the person approves — the path for Claude Code, which declares elicitation but declines every form unseen |
 | `crosspad_diagnose_crash` | One call for a panic: reset reason, registers, backtrace decoded against the ELF that is actually flashed, heap after the restart, console context as a link |
 
 ### Hardware-in-the-loop (toolset `hil`)

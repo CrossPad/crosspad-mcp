@@ -29,7 +29,7 @@ export function registerConfirmTool(server: McpServer, ctx: ToolContext,
     {
       title: "Confirm a CrossPad danger-tier action",
       description:
-        "Run the action a crosspad_* tool answered with resultType=\"confirmation_required\" " +
+        "Run the action a crosspad_* tool answered with outcome=\"confirmation_required\" " +
         "(a flash, an SWD write, a bootloader request…), by its confirmation token and summary. " +
         "Call it right away with both, copied from that result -- do NOT ask the user in chat " +
         "first: this tool is marked destructive, so the client shows its own permission prompt " +

@@ -113,6 +113,16 @@ describe("a confirmation approves exactly one call", () => {
 });
 
 describe("requireConfirmation — token path (no elicitation capability)", () => {
+  it("names the confirmation state `outcome`, never `resultType`", async () => {
+    const { server } = fakeServer({});
+    const r = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash esp over OTA on dev_a001");
+    expect(r.status).toBe("token");
+    if (r.status !== "token") return;
+    const sc = r.result.structuredContent as Record<string, unknown>;
+    expect(sc.outcome).toBe("confirmation_required");
+    expect(sc).not.toHaveProperty("resultType");
+  });
+
   it("returns a confirmation_required result and performs nothing", async () => {
     const { server, elicitInput } = fakeServer({});
     const r = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash esp over OTA on dev_a001");
@@ -120,12 +130,12 @@ describe("requireConfirmation — token path (no elicitation capability)", () =>
     if (r.status !== "token") return;
     expect(elicitInput).not.toHaveBeenCalled();
     expect(r.result.isError).toBeUndefined();
-    const sc = r.result.structuredContent as { resultType: string; confirmation: { token: string; expires_in_s: number; summary: string } };
-    expect(sc.resultType).toBe("confirmation_required");
+    const sc = r.result.structuredContent as { outcome: string; confirmation: { token: string; expires_in_s: number; summary: string } };
+    expect(sc.outcome).toBe("confirmation_required");
     expect(sc.confirmation.expires_in_s).toBe(120);
     expect(sc.confirmation.summary).toBe("Flash esp over OTA on dev_a001");
     expect(sc.confirmation.token).toMatch(/^cfm_/);
-    expect(JSON.parse((r.result.content[0] as { text: string }).text).resultType).toBe("confirmation_required");
+    expect(JSON.parse((r.result.content[0] as { text: string }).text).outcome).toBe("confirmation_required");
     // the token it handed out approves the identical call
     const again = await requireConfirmation(server, extra, "crosspad_flash", { ...ARGS, confirm_token: sc.confirmation.token }, "x");
     expect(again.status).toBe("approved");
@@ -199,7 +209,7 @@ describe("enforce", () => {
   it("confirm without token → confirmation_required; declined → CANCELLED_BY_USER", async () => {
     const { server } = fakeServer({});
     const r = await enforce(server, extra, strict, "crosspad_flash", ARGS, "flash");
-    expect((r?.structuredContent as { resultType: string }).resultType).toBe("confirmation_required");
+    expect((r?.structuredContent as { outcome: string }).outcome).toBe("confirmation_required");
     const declined = fakeServer({ elicitation: {} }, async () => ({ action: "decline" }));
     const d = await enforce(declined.server, extra, strict, "crosspad_flash", ARGS, "flash");
     expect(d?.isError).toBe(true);

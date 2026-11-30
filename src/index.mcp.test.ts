@@ -331,7 +331,7 @@ describe("crosspad_trace danger actions are confirmed (S2)", () => {
     });
     const sc = r.structuredContent as any;
     expect(sc.success).toBe(false);
-    expect(sc.resultType).toBe("confirmation_required");
+    expect(sc.outcome).toBe("confirmation_required");
     expect(sc.confirmation.summary).toContain("0x50000414");
     expect(sc.confirmation.token).toMatch(/^cfm_/);
   });
@@ -342,7 +342,7 @@ describe("crosspad_trace danger actions are confirmed (S2)", () => {
       arguments: { action: "call", func: "HAL_NVIC_SystemReset", confirm: true },
     });
     const sc = r.structuredContent as any;
-    expect(sc.resultType).toBe("confirmation_required");
+    expect(sc.outcome).toBe("confirmation_required");
     expect(sc.confirmation.summary).toContain("HAL_NVIC_SystemReset");
   });
 

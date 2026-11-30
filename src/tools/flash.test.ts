@@ -44,7 +44,7 @@ describe("crosspad_flash", () => {
     registerFlashTool(fs.server, ctxFor(d));
     const r = await fs.tools.get(TOOL_NAME)!.cb({ target: "esp", transport: "ota" }, fakeExtra());
     const sc = r.structuredContent as Record<string, any>;
-    expect(sc.resultType).toBe("confirmation_required");
+    expect(sc.outcome).toBe("confirmation_required");
     expect(sc.confirmation.token).toMatch(/^cfm_/);
     expect(sc.preflight).toMatchObject({ ok: true, device: "dev_a001", firmware_version: "v20-a001", board_rev_match: true });
     expect(d.calls.map((c) => c.op)).toEqual(["devices.list", "bench.check"]);
@@ -65,7 +65,7 @@ describe("crosspad_flash", () => {
     expect(sc.error.code).toBe("BENCH_BUSY");
     expect(sc.error.details.holder).toBe("pidf");
     expect(sc.preflight.ok).toBe(true);
-    expect(sc.resultType).toBeUndefined();
+    expect(sc.outcome).toBeUndefined();
     expect(d.calls.find((c) => c.op === "bench.check")!.args).toEqual({ op: "crosspad_flash esp uart", device: "dev_a001" });
   });
 
@@ -78,7 +78,7 @@ describe("crosspad_flash", () => {
     expect(r.isError).toBe(true);
     expect(sc.error.code).toBe("PREFLIGHT_BLOCKED");
     expect(sc.preflight.blockers.map((b: { code: string }) => b.code)).toEqual(["BOARD_REV_MISMATCH"]);
-    expect(sc.resultType).toBeUndefined();
+    expect(sc.outcome).toBeUndefined();
   });
 
   it("dry_run returns the preflight without minting a token", async () => {
@@ -297,7 +297,7 @@ describe("crosspad_flash", () => {
     expect(((await call({ confirm_token: token, wait_seconds: 5 })).structuredContent as Record<string, any>).success).toBe(true);
 
     const replay = (await call({ confirm_token: token, wait_seconds: 5 })).structuredContent as Record<string, any>;
-    expect(replay.resultType).toBe("confirmation_required");
+    expect(replay.outcome).toBe("confirmation_required");
     expect(replay.hint).toContain("already spent");
     expect(d.calls.filter((c) => c.op === "ota.flash")).toHaveLength(1);
   });
@@ -325,7 +325,7 @@ describe("crosspad_flash", () => {
       expect(first.confirmation.summary).toMatch(/sha256 [0-9a-f]{12}…/);
       nodefs.writeFileSync(bin, "image two, swapped in after the approval");
       const after = (await call({ confirm_token: first.confirmation.token })).structuredContent as Record<string, any>;
-      expect(after.resultType).toBe("confirmation_required");
+      expect(after.outcome).toBe("confirmation_required");
       expect(d.calls.filter((c) => c.op === "ota.flash")).toHaveLength(0);
     } finally {
       if (saved === undefined) delete process.env[ALLOWED_PATHS_ENV]; else process.env[ALLOWED_PATHS_ENV] = saved;
@@ -349,7 +349,7 @@ describe("crosspad_flash", () => {
     // Same arguments, same implicit "the only CrossPad" — different board.
     devices = [other];
     const sc = (await call({ confirm_token: token, wait_seconds: 5 })).structuredContent as Record<string, any>;
-    expect(sc.resultType).toBe("confirmation_required");
+    expect(sc.outcome).toBe("confirmation_required");
     expect(sc.preflight.device).toBe("dev_b7c1");
     expect(d.calls.filter((c) => c.op === "ota.flash")).toHaveLength(0);
   });

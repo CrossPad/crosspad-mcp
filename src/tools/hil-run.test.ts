@@ -131,7 +131,7 @@ describe("crosspad_hil_run policy", () => {
   it("honours a confirm rule on an ordinary run, not just on a flashing one", async () => {
     const t = mk({ "scenario.run": () => ({ task: "task_9" }) }, confirmAll);
     const res = await t.call({ action: "run", scenario: "smoke" });
-    expect(res.structuredContent.resultType).toBe("confirmation_required");
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
     // Nothing was started.
     expect(t.daemon.calls).toEqual([]);
   });
