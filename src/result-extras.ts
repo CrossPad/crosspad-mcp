@@ -35,12 +35,12 @@ export function withExtras<R extends CallToolResult>(result: R, extras: Extras):
   // Nothing a tool put in the result is overwritten.
   const own = typeof sc.next === "string" ? [sc.next] : Array.isArray(sc.next) ? (sc.next as unknown[]) : undefined;
   let next = own;
-  if (extras.next && extras.next.length > 0 && (own?.length ?? 0) < 2) {
-    const merged = [...(own ?? [])];
-    for (const n of extras.next) if (!merged.includes(n) && merged.length < 2) merged.push(n);
+  if (own !== undefined || (extras.next && extras.next.length > 0)) {
+    const merged = [...(own ?? [])].slice(0, 2);
+    for (const n of extras.next ?? []) if (!merged.includes(n) && merged.length < 2) merged.push(n);
     next = merged;
   }
-  const nextChanged = next !== undefined && (next !== own || typeof sc.next === "string");
+  const nextChanged = next !== undefined && (next.length !== own?.length || next.some((n, i) => n !== own?.[i]) || typeof sc.next === "string");
   const addNotice = !!extras.notice && sc.notice === undefined;
   if (!nextChanged && !addNotice) return result;
 

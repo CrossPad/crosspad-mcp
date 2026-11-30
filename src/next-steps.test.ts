@@ -228,6 +228,16 @@ describe("withExtras", () => {
     withExtras(full, { next: ["rule a"] });
     expect(full.structuredContent.next).toEqual(["one", "two"]);
   });
+  it("a tool that returns three next entries gets the first two, with or without a rule hint", () => {
+    const three = twin({ success: true, next: ["a", "b", "c"] });
+    withExtras(three, { next: [] });
+    expect(three.structuredContent.next).toEqual(["a", "b"]);
+    expect(JSON.parse(three.content[0].text).next).toEqual(["a", "b"]);
+    const withRule = twin({ success: true, next: ["a", "b", "c"] });
+    withExtras(withRule, { next: ["rule"] });
+    expect(withRule.structuredContent.next).toEqual(["a", "b"]);
+    expect(EXTRA_OUTPUT.next.safeParse(withRule.structuredContent.next).success).toBe(true);
+  });
   it("a lone string next becomes an array even when the rule has nothing to add", () => {
     const r = twin({ success: true, next: "tool step" });
     withExtras(r, { next: [] });

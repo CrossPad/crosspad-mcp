@@ -110,6 +110,7 @@ import { Client, InMemoryTransport, StreamableHTTPClientTransport } from "@model
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { crosspadBuild, crosspadKill, crosspadRun } from "./tools/build.js";
 import { crosspadIdfBuild } from "./tools/idf-build.js";
+import { crosspadAppInstall } from "./tools/app-manager.js";
 import { crosspadBuildCheck } from "./tools/build-check.js";
 import { connect as netConnect, type AddressInfo } from "net";
 import {
@@ -1072,6 +1073,15 @@ describe("result extras over the wire (both eras)", () => {
     expect(res.isError).toBeFalsy();
     expect(res.structuredContent.next).toEqual(["Firmware built: crosspad_flash target=esp transport=ota"]);
     expect(JSON.parse(res.content[0].text)).toEqual(res.structuredContent);
+  });
+
+  it.each(["modern", "legacy"] as Era[])("a legacy crosspad_apps_install result carries next as an array and passes output validation (%s)", async (era) => {
+    const reminder = "idf.py -B build_<rev> fullclean && idf.py -B build_<rev> -DSDKCONFIG=sdkconfig.<rev> build — required after adding or removing an app directory";
+    vi.mocked(crosspadAppInstall).mockResolvedValueOnce({ success: true, action: "install", app_name: "sampler", platform: "idf", output: "done", next: reminder } as never);
+    const res = await onEra(era, (c) => c.callTool({ name: "crosspad_apps_install", arguments: { platform: "idf", app_name: "sampler" } })) as any;
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent.next).toEqual([reminder]);
+    expect(JSON.parse(res.content[0].text).next).toEqual([reminder]);
   });
 
   it.each(["modern", "legacy"] as Era[])("a failed build and a confirmation carry no next (%s)", async (era) => {

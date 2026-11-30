@@ -40,10 +40,11 @@ first item below.
 - **`setup.sh` exits 1 when a `crosspad` server is already registered**, for
   Claude Code too (it used to exit 0). It still changes nothing; remove the
   entry yourself and re-run.
-- **`next` in results is always an array of strings.** `crosspad_apps` returned
-  `next` as one string (the `idf.py ... fullclean` reminder after an install,
-  remove or update); it is now `["..."]`, the same field the follow-up hints
-  use. A consumer that read `next` as text must read `next[0]`.
+- **`next` in results is always an array of strings.** `crosspad_apps` and the
+  legacy `crosspad_apps_install`, `crosspad_apps_remove`, `crosspad_apps_update`
+  and `crosspad_apps_sync` returned `next` as one string (the
+  `idf.py ... fullclean` reminder after an install, remove or update); it is
+  now `["..."]`, the same field the follow-up hints use. A consumer that read `next` as text must read `next[0]`.
 
 ### Changed
 - **MCP TypeScript SDK v2** (`@modelcontextprotocol/server`), MCP spec
