@@ -343,12 +343,26 @@ describe("modern: multi-round-trip confirmation", () => {
     expect(asResult(await ask(modernCtx({ answer: accept, state }))).resultType).toBe("input_required");
   });
 
-  it("CROSSPAD_MCP_CONFIRM=form does not make an instant decline a person's on a modern connection", async () => {
+  it("CROSSPAD_MCP_CONFIRM=form keeps a decline or cancel a decline whatever its timing: no token", async () => {
     process.env.CROSSPAD_MCP_ELICIT_MIN_MS = "500";
     process.env.CROSSPAD_MCP_CONFIRM = "form";
-    const { state } = await firstRound();
-    vi.setSystemTime(T0 + 3);
-    expect((await ask(modernCtx({ answer: { action: "decline" }, state }))).status).toBe("token");
+    for (const action of ["cancel", "decline"]) {
+      vi.setSystemTime(T0);
+      const { state } = await firstRound();
+      vi.setSystemTime(T0 + 3);
+      const out = await ask(modernCtx({ answer: { action }, state }));
+      expect(out.status).toBe("declined");
+      expect((out as { result?: unknown }).result).toBeUndefined();
+    }
+  });
+
+  it("CROSSPAD_MCP_CONFIRM=form with a client that declares no elicitation: the token, as on a 2025 connection", async () => {
+    process.env.CROSSPAD_MCP_CONFIRM = "form";
+    const out = await ask(modernCtx({ declare: false }));
+    expect(asResult(out).structuredContent.outcome).toBe("confirmation_required");
+    const { server: legacy } = fakeServer({});
+    setServerEra(legacy, "legacy");
+    expect(asResult(await requireConfirmation(legacy, extra, "crosspad_flash", ARGS, "x")).structuredContent.outcome).toBe("confirmation_required");
   });
 
   it("an outcome of an unknown kind through enforce is never a pass", async () => {

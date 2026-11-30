@@ -428,6 +428,7 @@ Each repo path is individually configurable via env vars. If not set, falls back
 | `VCVARSALL` | VS2022 default | MSVC vcvarsall.bat (Windows only) |
 | `CROSSPAD_REMOTE_PORT` | `19840` | TCP port for simulator remote control |
 | `CROSSPAD_REMOTE_HOST` | `127.0.0.1` | TCP host for simulator remote control |
+| `CROSSPAD_MCP_CONFIRM` | unset | Danger-tier confirmation. Unset: a form where the client shows one, a decline answered in under `CROSSPAD_MCP_ELICIT_MIN_MS` (500) is not a person's and falls back to the `crosspad_confirm` token. `form`: every decline or cancel is a decline, whatever its speed (no token is offered after one); a client without elicitation still gets the token. `token`: never ask a form, always the token |
 
 Repos are discovered dynamically — only repos that exist on disk appear in tool results. No flat directory structure is assumed when env vars are set.
 

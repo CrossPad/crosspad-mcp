@@ -441,7 +441,9 @@ async function confirmModern(
     }
     // Decline or cancel: a person's only if it took long enough to read the form
     // (Antigravity and headless Claude Code cancel in 2-4 ms without showing it).
-    if (note.ms >= minHumanMs()) return { status: "declined" };
+    // CROSSPAD_MCP_CONFIRM=form keeps every decline a decline: for a client that
+    // pre-approves tools, where crosspad_confirm would ask nobody.
+    if (note.ms >= minHumanMs() || process.env.CROSSPAD_MCP_CONFIRM === "form") return { status: "declined" };
     return toToken(`${view.action} in ${note.ms} ms: nobody saw the form`);
   }
 
