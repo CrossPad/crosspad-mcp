@@ -83,6 +83,13 @@ first item below.
   bind exits instead of running un-drivable.
 
 ### Added
+- **A daily update check.** The server asks npm once a day, in the background,
+  whether a newer `crosspad-mcp-server` exists (one GET for the latest version
+  number, nothing about you or your project; silent offline). `crosspad_doctor`
+  shows `update`, and the first successful tool result of a run carries a
+  `notice` telling the agent to tell you, with the command for how this copy was
+  installed (plugin, npm prefix or global, git checkout). It never installs
+  anything. `CROSSPAD_MCP_UPDATE_CHECK=0` turns it off.
 - **`--http-allowed-host <name>` / `CROSSPAD_MCP_ALLOWED_HOSTS`** let the HTTP
   transport sit behind a TLS-terminating proxy or tunnel. Requests with a
   foreign `Origin` are refused. README has a "Transport" section.

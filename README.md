@@ -116,6 +116,8 @@ scenarios) run as tasks you can check on, wait for or cancel.
 
 ## Transport
 
+The server checks once a day, in the background, whether a newer version is on npm and tells the agent to tell you (it never updates itself; `CROSSPAD_MCP_UPDATE_CHECK=0` turns the check off, see [Updating](docs/USAGE.md#updating)).
+
 **stdio** is the default: the client starts the server and talks over its pipes.
 
 **HTTP** is opt-in: `npx crosspad-mcp-server --http 3000` serves

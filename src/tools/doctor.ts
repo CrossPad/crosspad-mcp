@@ -15,6 +15,7 @@ import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { resolveConfigValue } from "../utils/userConfig.js";
+import { knownUpdate } from "../update-check.js";
 import { resolvedPython } from "./trace-symbols.js";
 import { runArgvStream } from "../utils/exec.js";
 import { CROSSPAD_IDF_ROOT, CROSSPAD_PC_ROOT, IDF_PATH, BIN_EXE, IS_WINDOWS } from "../config.js";
@@ -48,6 +49,7 @@ export const O_Doctor = {
   checks: z.array(DoctorCheckSchema).optional(),
   daemon: z.record(z.string(), z.unknown()).optional(),
   dropped_handles: z.number().int().optional(),
+  update: z.object({ current: z.string(), latest: z.string(), checked_at: z.string(), how: z.string() }).optional(),
   error: ErrorSchema.optional(),
   details: z.record(z.string(), z.unknown()).optional(),
 };
@@ -372,7 +374,8 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
           },
           () => ctx.daemon().stats({ signal: extra.mcpReq.signal }),
         );
-        return jsonResponse({ success: true, action, ok: checks.every((c) => c.ok), checks });
+        const update = knownUpdate();
+        return jsonResponse({ success: true, action, ok: checks.every((c) => c.ok), checks, ...(update ? { update } : {}) });
       } catch (e) {
         return toolError(e);
       }

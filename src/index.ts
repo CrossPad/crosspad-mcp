@@ -30,6 +30,7 @@ import type { ToolContext } from "./tool-context.js";
 import { getHilDaemon, HilError } from "./hil/daemon.js";
 import { benchGate } from "./tools/bench.js";
 import { jobs } from "./tasks.js";
+import { startUpdateCheck } from "./update-check.js";
 import { handles } from "./handles.js";
 
 import { createRequire } from "module";
@@ -1837,6 +1838,7 @@ async function main() {
   installClangdShutdownHook();
 
   const shared = await loadShared(process.argv.slice(2), process.env);
+  startUpdateCheck(shared, process.env); // detached: never awaited, never throws
   const httpPort = parseHttpPort(process.argv.slice(2));
   if (httpPort !== null) {
     if (Number.isNaN(httpPort)) {

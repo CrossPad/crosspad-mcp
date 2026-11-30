@@ -19,6 +19,7 @@ import { registerIntrospectionResources } from "./resources/introspect.js";
 import { registerSkillResources } from "./resources/skills.js";
 import { extendedOutputSchema, withExtras } from "./result-extras.js";
 import { nextFor } from "./next-steps.js";
+import { pendingUpdateNotice, markNoticeSent } from "./update-check.js";
 
 /** A v10 tool module's registration entry point, plus where the tool belongs. */
 export interface ToolRegistrar {
@@ -150,7 +151,12 @@ function addResultExtras(name: string, tool: RegisteredTool): void {
     const result = (await pending) as CallToolResult;
     const sc = result?.structuredContent as Record<string, unknown> | undefined;
     if (!sc) return result;
-    return withExtras(result, { next: nextFor(name, args, sc) });
+    // The update notice rides on the first result that can carry it (never an error, a
+    // confirmation or a form): it counts as sent only when withExtras actually added it.
+    const notice = pendingUpdateNotice() ?? undefined;
+    const out = withExtras(result, { next: nextFor(name, args, sc), notice });
+    if (notice && (out.structuredContent as Record<string, unknown> | undefined)?.notice === notice) markNoticeSent();
+    return out;
   };
   const wrapped = tool.inputSchema
     ? (args: unknown, ctx: unknown) => finish(inner(args, ctx), (args ?? {}) as Record<string, unknown>)

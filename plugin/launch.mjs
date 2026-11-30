@@ -92,7 +92,7 @@ if (!env.CROSSPAD_HIL_PYTHON && !cfg.hil_python && isPlatformIdf(cfg.idf_root)) 
 
 const child = spawn(process.execPath, [path.join(serverDir, "dist", "index.js"), ...process.argv.slice(2)], {
   stdio: "inherit",
-  env,
+  env: { ...env, CROSSPAD_MCP_INSTALL: "plugin" }, // update-check.ts words the update instruction for a plugin
 });
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(sig, () => child.kill(sig));

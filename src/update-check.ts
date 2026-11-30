@@ -1,0 +1,264 @@
+// A background check, at most once a day, for a newer crosspad-mcp-server on npm.
+//
+// The server never updates itself (the client has to restart it, and the plugin
+// pins the server to its own version). It finds out, remembers it for the
+// process, and says so once: in `crosspad_doctor` and as the `notice` on the
+// first successful tool result, with the command that fits how this copy was
+// installed. The check must never delay startup, never write to stdout (the MCP
+// channel), never throw and stay silent when offline.
+import fs from "fs";
+import path from "path";
+import { createRequire } from "module";
+import { fileURLToPath } from "url";
+import type { SharedState } from "./index.js";
+import { userConfigPath } from "./utils/userConfig.js";
+
+export type InstallKind = "plugin" | "npm" | "checkout";
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  checked_at: string;
+  how: string;
+}
+
+const PACKAGE = "crosspad-mcp-server";
+const REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE}/latest`;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RETRY_MS = 60 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 3000;
+const NOTICE_MAX = 400;
+
+// ── how this copy was installed ──
+
+/** The directory of the package the entry file belongs to: the nearest one up with a package.json. */
+function packageDir(entryFile: string): string {
+  let dir = path.dirname(entryFile);
+  for (let i = 0; i < 6; i++) {
+    if (fs.existsSync(path.join(dir, "package.json"))) return dir;
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return path.dirname(path.dirname(entryFile));
+}
+
+export function installKind(entryFile: string, env: NodeJS.ProcessEnv): InstallKind {
+  if (env.CROSSPAD_MCP_INSTALL === "plugin") return "plugin";
+  if (fs.existsSync(path.join(packageDir(entryFile), ".git"))) return "checkout";
+  return "npm";
+}
+
+const quote = (p: string): string => `"${p}"`;
+
+function real(p: string): string {
+  try { return fs.realpathSync(p); } catch { return p; }
+}
+
+/** True when `nodeModules` is where `npm install -g` puts packages for the node at `execPath` (no npm call). */
+function isGlobalNodeModules(nodeModules: string, execPath: string): boolean {
+  const binDir = path.dirname(real(execPath));
+  const candidates = process.platform === "win32"
+    ? [path.join(binDir, "node_modules")]
+    : [path.join(path.dirname(binDir), "lib", "node_modules")];
+  const here = real(nodeModules);
+  return candidates.some((c) => real(c) === here);
+}
+
+export function updateInstructions(kind: InstallKind, entryFile: string, execPath: string = process.execPath): string {
+  if (kind === "plugin") {
+    return "update the crosspad plugin from the marketplace it was installed from (the plugin installs the matching server on its next start), then restart the MCP connection";
+  }
+  const dir = packageDir(entryFile);
+  if (kind === "checkout") {
+    return `in ${quote(dir)} run git pull && npm ci && npm run build, then restart the MCP connection`;
+  }
+  const nodeModules = path.dirname(dir);
+  if (path.basename(nodeModules) === "node_modules" && isGlobalNodeModules(nodeModules, execPath)) {
+    return `npm install -g ${PACKAGE}@latest, then restart the MCP connection`;
+  }
+  const prefix = path.basename(nodeModules) === "node_modules" ? path.dirname(nodeModules) : dir;
+  return `npm install --prefix ${quote(prefix)} ${PACKAGE}@latest, then restart the MCP connection`;
+}
+
+// ── versions ──
+
+const RELEASE = /^(\d+)\.(\d+)\.(\d+)$/;
+const ANY = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/;
+
+/** true only when `latest` is a plain release higher than `current` (a suffix on `current` is dropped). */
+export function isNewer(latest: unknown, current: unknown): boolean {
+  if (typeof latest !== "string" || typeof current !== "string") return false;
+  const l = RELEASE.exec(latest.trim());
+  const c = ANY.exec(current.trim());
+  if (!l || !c) return false;
+  for (let i = 1; i <= 3; i++) {
+    const d = Number(l[i]) - Number(c[i]);
+    if (d !== 0) return d > 0;
+  }
+  return false;
+}
+
+// ── the cache ──
+
+interface Cache { checked_at: string; latest: string | null; ok: boolean }
+
+function readCache(file: string): Cache | null {
+  try {
+    const o = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Cache>;
+    if (!o || typeof o.checked_at !== "string" || Number.isNaN(Date.parse(o.checked_at)) || typeof o.ok !== "boolean") return null;
+    if (o.latest !== null && typeof o.latest !== "string") return null;
+    return { checked_at: o.checked_at, latest: o.latest, ok: o.ok };
+  } catch {
+    return null;
+  }
+}
+
+/** Temp file + rename in the same directory; never throws (an unwritable directory just means a re-check next start). */
+function writeCache(file: string, cache: Cache): void {
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(cache) + "\n");
+    fs.renameSync(tmp, file);
+  } catch {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
+  }
+}
+
+export function defaultCacheFile(): string {
+  return path.join(path.dirname(userConfigPath()), "update-check.json");
+}
+
+// ── the check ──
+
+export interface CheckOptions {
+  current: string;
+  cacheFile: string;
+  now: () => number;
+  fetchLatest: () => Promise<string>;
+  intervalMs?: number;
+  /** the server's entry file; decides the instruction text (default: this module's own file) */
+  entryFile?: string;
+  env?: NodeJS.ProcessEnv;
+  /** called with the reason when the request failed (CROSSPAD_MCP_DEBUG); never needed otherwise */
+  onFail?: (e: unknown) => void;
+}
+
+export async function checkForUpdate(o: CheckOptions): Promise<UpdateInfo | null> {
+  const now = o.now();
+  const interval = o.intervalMs ?? DAY_MS;
+  let latest: string | null = null;
+  let checkedAt = new Date(now).toISOString();
+
+  const cached = readCache(o.cacheFile);
+  const age = cached ? now - Date.parse(cached.checked_at) : NaN;
+  // A cache from the future (the clock moved back) is stale, not fresh forever.
+  if (cached && age >= 0 && age < (cached.ok ? interval : Math.min(RETRY_MS, interval))) {
+    latest = cached.ok ? cached.latest : null;
+    checkedAt = cached.checked_at;
+  } else {
+    let ok = false;
+    try {
+      const v = await o.fetchLatest();
+      if (typeof v === "string" && ANY.test(v.trim())) { latest = v.trim(); ok = true; }
+      else o.onFail?.(new Error("not a version"));
+    } catch (e) { /* offline, timeout, bad body: remembered below */ o.onFail?.(e); }
+    writeCache(o.cacheFile, { checked_at: checkedAt, latest, ok });
+  }
+
+  if (!latest || !isNewer(latest, o.current)) return null;
+  const entry = o.entryFile ?? fileURLToPath(import.meta.url);
+  const kind = installKind(entry, o.env ?? process.env);
+  return { current: o.current, latest, checked_at: checkedAt, how: updateInstructions(kind, entry) };
+}
+
+/** One GET for the package's latest version: no query, no cookies, only an accept and a user-agent naming this server. */
+export async function fetchLatestFromRegistry(currentVersion: string): Promise<string> {
+  const res = await fetch(REGISTRY_URL, {
+    method: "GET",
+    headers: { accept: "application/json", "user-agent": `${PACKAGE}/${currentVersion}` },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (res.status !== 200) throw new Error(`registry answered ${res.status}`);
+  const body = (await res.json()) as { version?: unknown };
+  if (typeof body?.version !== "string") throw new Error("no version in the registry answer");
+  return body.version;
+}
+
+// ── process-wide state ──
+
+let known: UpdateInfo | null = null;
+let noticeSent = false;
+
+export function knownUpdate(): UpdateInfo | null {
+  return known;
+}
+
+const NOTICE_FALLBACK = "To update: call crosspad_doctor, its `update.how` has the exact command.";
+
+/** The one-line notice, or null when no update is known or it was already attached. */
+export function pendingUpdateNotice(): string | null {
+  if (!known || noticeSent) return null;
+  const head = `crosspad-mcp ${known.latest} is available (this is ${known.current}). Tell the user; do not update by yourself.`;
+  const full = `${head} To update: ${known.how}`;
+  // A truncated command would be a wrong one: a very long path gets a pointer to the full text in the doctor.
+  return full.length <= NOTICE_MAX ? full : `${head} ${NOTICE_FALLBACK}`.slice(0, NOTICE_MAX);
+}
+
+export function markNoticeSent(): void {
+  noticeSent = true;
+}
+
+/** @internal test-only */
+export function _setUpdateForTest(info: UpdateInfo | null): void {
+  known = info;
+  noticeSent = false;
+}
+
+// ── start ──
+
+export interface StartDeps {
+  current?: string;
+  cacheFile?: string;
+  now?: () => number;
+  /** injected by tests; when absent the real registry request is used (and refused under a test runner or CI) */
+  fetchLatest?: () => Promise<string>;
+  entryFile?: string;
+}
+
+function underTestRunner(env: NodeJS.ProcessEnv): boolean {
+  return [env, process.env].some((e) => !!e.VITEST || e.NODE_ENV === "test");
+}
+
+/**
+ * Starts the check without waiting for it. A no-op with CROSSPAD_MCP_UPDATE_CHECK=0;
+ * the real request is also never made under a test runner or with CI set.
+ * Nothing it does can throw or reject into the caller.
+ */
+export function startUpdateCheck(_shared: SharedState, env: NodeJS.ProcessEnv, deps: StartDeps = {}): void {
+  try {
+    if (env.CROSSPAD_MCP_UPDATE_CHECK === "0") return;
+    if (!deps.fetchLatest && (underTestRunner(env) || env.CI)) return;
+    const current = deps.current ?? (createRequire(import.meta.url)("../package.json") as { version: string }).version;
+    const entryFile = deps.entryFile ?? fileURLToPath(import.meta.url);
+    const run = checkForUpdate({
+      current,
+      cacheFile: deps.cacheFile ?? defaultCacheFile(),
+      now: deps.now ?? Date.now,
+      fetchLatest: deps.fetchLatest ?? (() => fetchLatestFromRegistry(current)),
+      entryFile,
+      env,
+      onFail: env.CROSSPAD_MCP_DEBUG ? (e) => console.error(`crosspad-mcp: update check failed: ${e instanceof Error ? e.message : String(e)}`) : undefined,
+    });
+    void run.then((info) => {
+      if (!info) return;
+      known = info;
+      noticeSent = false;
+      console.error(`crosspad-mcp: ${info.latest} is available (this is ${info.current}); see crosspad_doctor`);
+    }).catch(() => { /* checkForUpdate does not reject; nothing here may either */ });
+  } catch {
+    /* the check is optional: never let it reach the server */
+  }
+}
+

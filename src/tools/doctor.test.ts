@@ -6,6 +6,7 @@ import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
 import { HilError } from "../hil/daemon.js";
 import type { ToolContext } from "../tool-context.js";
+import { _setUpdateForTest } from "../update-check.js";
 
 const NOW = 1_700_000_000_000;
 
@@ -225,5 +226,25 @@ describe("crosspad_doctor restart vs the cached scenario catalog", () => {
     await fs.tools.get("crosspad_doctor")!.cb({}, fakeExtra());
     expect(knowledgeCache.get("crosspad://hil/catalog")).toBeDefined();
     knowledgeCache.clear();
+  });
+});
+
+describe("update in the result", () => {
+  const info = { current: "11.0.0", latest: "11.1.0", checked_at: "2026-11-30T00:00:00.000Z", how: "npm install -g crosspad-mcp-server@latest, then restart the MCP connection" };
+  const run = async () => {
+    const daemon = fakeDaemon({ "devices.doctor": () => ({ checks: [] }) });
+    const ctx: ToolContext = { daemon: () => daemon, policy: { mode: "lab", rules: [] }, jobs: new JobRegistry(), handles: new HandleRegistry() };
+    const fs = fakeServer();
+    registerDoctorTool(fs.server, ctx, probe());
+    return fs.tools.get("crosspad_doctor")!.cb({}, fakeExtra());
+  };
+
+  it("shows the update every time while one is known, and omits it otherwise", async () => {
+    expect((await run()).structuredContent.update).toBeUndefined();
+    _setUpdateForTest(info);
+    expect((await run()).structuredContent.update).toEqual(info);
+    expect((await run()).structuredContent.update).toEqual(info);
+    _setUpdateForTest(null);
+    expect("update" in (await run()).structuredContent).toBe(false);
   });
 });

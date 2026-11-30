@@ -25,6 +25,7 @@ vi.mock("./utils/remote-client.js", async (orig) => {
 });
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { _setUpdateForTest, markNoticeSent } from "./update-check.js";
 
 // Mock the build implementations BEFORE importing index.ts so the registered
 // handlers route through these stubs. Mock factories run hoisted by vitest.
@@ -1080,5 +1081,51 @@ describe("result extras over the wire (both eras)", () => {
       expect(s.properties.next, t.name).toMatchObject({ type: "array", maxItems: 2 });
       expect(s.properties.notice, t.name).toBeDefined();
     }
+  });
+});
+
+describe("update notice over the wire", () => {
+  const UPDATE = { current: "11.0.0", latest: "11.1.0", checked_at: "2026-11-30T00:00:00.000Z", how: "npm install -g crosspad-mcp-server@latest, then restart the MCP connection" };
+  const build = (ok: boolean) => mockedIdfBuild.mockResolvedValueOnce(
+    ok ? { success: true, duration_seconds: 1, errors: [], warnings: [], tail: [] } : { success: false, duration_seconds: 1, errors: ["e"], warnings: [], tail: [] });
+  const BUILD = { platform: "idf", mode: "incremental" };
+  afterEach(() => _setUpdateForTest(null));
+
+  it("the first successful result carries notice, the second does not, across server instances of one SharedState", async () => {
+    _setUpdateForTest(UPDATE);
+    const shared = await loadShared(["--toolsets", "all"], {});
+    build(true);
+    const first = await callTool(createServer(shared), "crosspad_build", BUILD);
+    expect(first.structuredContent.notice).toBe(
+      "crosspad-mcp 11.1.0 is available (this is 11.0.0). Tell the user; do not update by yourself. To update: " + UPDATE.how);
+    expect(JSON.parse(first.content[0].text).notice).toBe(first.structuredContent.notice);
+    build(true);
+    const second = await callTool(createServer(shared), "crosspad_build", BUILD);
+    expect(second.structuredContent.notice).toBeUndefined();
+  });
+
+  it("an error and a confirmation do not use up the notice or carry it", async () => {
+    _setUpdateForTest(UPDATE);
+    const shared = await loadShared(["--toolsets", "all"], {});
+    build(false);
+    const failed = await callTool(createServer(shared), "crosspad_build", BUILD);
+    expect(failed.structuredContent.notice).toBeUndefined();
+    const conf = await callTool(createServer(shared), "crosspad_trace", TRACE_WRITE);
+    expect(conf.structuredContent.outcome).toBe("confirmation_required");
+    expect(conf.structuredContent.notice).toBeUndefined();
+    build(true);
+    const ok = await callTool(createServer(shared), "crosspad_build", BUILD);
+    expect(ok.structuredContent.notice).toContain("11.1.0 is available");
+  });
+
+  it("no update known: no notice; and crosspad_doctor shows update only while one is known", async () => {
+    const shared = await loadShared(["--toolsets", "all"], {});
+    build(true);
+    expect((await callTool(createServer(shared), "crosspad_build", BUILD)).structuredContent.notice).toBeUndefined();
+    _setUpdateForTest(UPDATE);
+    markNoticeSent();
+    const d = await callTool(createServer(shared), "crosspad_doctor", {});
+    expect(d.structuredContent.update).toEqual(UPDATE);
+    expect(d.structuredContent.notice).toBeUndefined();
   });
 });

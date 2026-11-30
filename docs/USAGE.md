@@ -451,8 +451,22 @@ Each repo path is individually configurable via env vars. If not set, falls back
 | `CROSSPAD_REMOTE_PORT` | `19840` | TCP port for simulator remote control |
 | `CROSSPAD_REMOTE_HOST` | `127.0.0.1` | TCP host for simulator remote control |
 | `CROSSPAD_MCP_CONFIRM` | unset | Danger-tier confirmation. Unset: a form where the client shows one, a decline answered in under `CROSSPAD_MCP_ELICIT_MIN_MS` (500) is not a person's and falls back to the `crosspad_confirm` token. `form`: every decline or cancel is a decline, whatever its speed (no token is offered after one); a client without elicitation still gets the token. `token`: never ask a form, always the token |
+| `CROSSPAD_MCP_UPDATE_CHECK` | unset (on) | `0` turns the daily update check off, see [Updating](#updating). It is also off under a test runner and when `CI` is set |
 
 Repos are discovered dynamically — only repos that exist on disk appear in tool results. No flat directory structure is assumed when env vars are set.
+
+## Updating
+
+The server checks once a day whether a newer `crosspad-mcp-server` is on npm, in the background after it has started: it never delays startup, stays silent when offline and tries again after an hour. A newer version shows in `crosspad_doctor` (`update`) and, once per run, as a `notice` on the first successful tool result, which tells the agent to tell you. The server never installs anything itself; restart the MCP connection after updating. The command depends on how this copy was installed:
+
+| Installed as | Update with |
+|---|---|
+| The Claude Code plugin | Update the crosspad plugin from the marketplace it was installed from; the plugin installs the matching server on its next start |
+| npm in a prefix (`npm i --prefix ~/.local/crosspad-mcp ...`) | `npm install --prefix "<prefix>" crosspad-mcp-server@latest` |
+| npm global | `npm install -g crosspad-mcp-server@latest` |
+| A git checkout | `git pull && npm ci && npm run build` in the checkout |
+
+The notice and `update.how` name the exact path of your copy. The check is one GET of `https://registry.npmjs.org/crosspad-mcp-server/latest` (the package's latest version number) with only an `accept` and a `user-agent: crosspad-mcp-server/<version>` header: nothing about you, your machine or your project. The answer is cached in `update-check.json` beside `config.json`. Turn it off with `CROSSPAD_MCP_UPDATE_CHECK=0` in the server's environment; `CROSSPAD_MCP_DEBUG=1` prints a line to stderr when a check fails.
 
 ## Transport
 

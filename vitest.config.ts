@@ -4,6 +4,7 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.ts", "eval/**/*.test.ts"],
     environment: "node",
+    setupFiles: ["src/testing/no-network.ts"],
     restoreMocks: true,
   },
 });
