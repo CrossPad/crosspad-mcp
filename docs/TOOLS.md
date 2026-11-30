@@ -1371,7 +1371,7 @@ Real-time SWD trace of STM32G0B1 firmware variables over ST-Link: non-halting RA
 | `timeout` | number | no | — | — | call: max seconds to wait for the function to return (default 2). |
 | `confirm_token` | string | no | — | — | write/call: token from a previous confirmation_required result. Re-issue the identical call with it to proceed. Each token is good for exactly one call. |
 
-**Returns:** `tool`, `hint`, `action`, `ok`, `issues`, `symbols`, `device_state`, `actual_fs`, `sample_count`, `signals`, `series`, `stats`, `file_path`, `ui_url`, `key`, `results`, `r0`, `decoded`, `type`, `id`, `stderr_tail`
+**Returns:** `tool`, `hint`, `action`, `ok`, `issues`, `symbols`, `device_state`, `actual_fs`, `sample_count`, `signals`, `series`, `stats`, `file_path`, `ui_url`, `key`, `results`, `r0`, `decoded`, `stderr_tail`
 
 **Examples**
 

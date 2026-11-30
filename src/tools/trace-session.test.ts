@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { parseFrame, TraceSession, parseOneShot } from "./trace-session.js";
+import { parseFrame, TraceSession, parseOneShot, callResult } from "./trace-session.js";
 
 describe("parseFrame", () => {
   it("parses a sample frame", () => {
@@ -306,5 +306,12 @@ describe("TraceSession non-zero exit diagnostics (§11.6)", () => {
     injectProc(s, f);
     f.fireExit(0);
     expect(s.deviceState).toBe("exited");
+  });
+});
+
+describe("callResult", () => {
+  it("keeps the call's outcome and drops the tracer's protocol fields", () => {
+    expect(callResult({ type: "call_result", id: 7, ok: true, r0: 5, decoded: 1.5 } as never)).toEqual({ ok: true, r0: 5, decoded: 1.5 });
+    expect(callResult({ type: "call_result", id: 7, ok: false, error: "boom" } as never)).toEqual({ ok: false, error: "boom" });
   });
 });

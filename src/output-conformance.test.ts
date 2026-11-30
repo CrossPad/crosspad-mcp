@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
-import { findMismatches, withoutUndeclared, _resetConformanceLogForTest } from "./output-conformance.js";
+import { conformResult, findMismatches, withoutUndeclared, _resetConformanceLogForTest } from "./output-conformance.js";
 import { registerAll, type LegacyRegistrar } from "./registry.js";
 import { ToolsetManager } from "./toolsets.js";
 import type { ToolContext } from "./tool-context.js";
@@ -157,5 +157,74 @@ describe("the registration wrap", () => {
       expect(lines[0]).toContain("n (");
       await close();
     });
+  });
+
+  const confirmation = { success: false, outcome: "confirmation_required", confirmation: { token: "tok", expires_in_s: 120, summary: "flash it" }, tool: "crosspad_build", hint: "again", elicitation: { a: 1 }, extra: 1 };
+  it("a confirmation keeps its confirmation fields even when the schema lacks them; other undeclared keys go", async () => {
+    await withEnv(undefined, async () => {
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { client, close } = await connect(confirmation, z.object({ success: z.boolean() }));
+      const r = await call(client);
+      expect(r.structuredContent.confirmation).toEqual({ token: "tok", expires_in_s: 120, summary: "flash it" });
+      for (const k of ["outcome", "tool", "hint", "elicitation"]) expect(r.structuredContent[k], k).toBeDefined();
+      expect(r.structuredContent.extra).toBeUndefined();
+      const line = err.mock.calls.map((c) => String(c[0])).find((l) => l.includes("does not declare"))!;
+      expect(line).toContain("confirmation");
+      await close();
+    });
+  });
+  it("strict mode: the same confirmation throws", async () => {
+    await withEnv("1", async () => {
+      const { client, close } = await connect(confirmation, z.object({ success: z.boolean() }));
+      const r = await call(client);
+      expect(r.isError).toBe(true);
+      expect(r.content[0].text).toContain("confirmation");
+      await close();
+    });
+  });
+  it("the stderr key collapses array indexes: a longer array is not a new report", async () => {
+    await withEnv(undefined, async () => {
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      const arr = z.object({ items: z.array(z.object({ id: z.number() })) });
+      for (const n of [2, 3]) {
+        const { client, close } = await connect({ items: Array.from({ length: n }, (_, i) => ({ id: i, x: 1 })) }, arr);
+        await call(client);
+        await close();
+      }
+      const lines = err.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("does not declare"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("items[].x");
+      expect(lines[0]).not.toContain("items[0]");
+    });
+  });
+  it("an invalid result's stderr line says the client will refuse it", async () => {
+    await withEnv(undefined, async () => {
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { client, close } = await connect({ n: "5" }, z.object({ n: z.coerce.number() }));
+      await call(client);
+      expect(err.mock.calls.map((c) => String(c[0])).join("\n")).toContain("a validating client will refuse it");
+      await close();
+    });
+  });
+});
+
+describe("a schema that does not compile", () => {
+  const broken = { type: "object", properties: { a: { type: "string", pattern: "(" } } };
+  const result = () => ({ content: [], structuredContent: { a: "x" } }) as never;
+  afterEach(() => _resetConformanceLogForTest());
+  it("strict mode throws, naming the tool", () => {
+    process.env.CROSSPAD_MCP_STRICT_OUTPUT = "1";
+    expect(() => conformResult("crosspad_x", broken, result())).toThrow(/crosspad_x.*compile/);
+  });
+  it("otherwise the tool stays up: result as it is, one stderr line", () => {
+    const before = process.env.CROSSPAD_MCP_STRICT_OUTPUT;
+    delete process.env.CROSSPAD_MCP_STRICT_OUTPUT;
+    try {
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      const r = result();
+      expect(conformResult("crosspad_x", broken, r)).toBe(r);
+      conformResult("crosspad_x", broken, result());
+      expect(err.mock.calls.filter((c) => String(c[0]).includes("crosspad_x"))).toHaveLength(1);
+    } finally { if (before !== undefined) process.env.CROSSPAD_MCP_STRICT_OUTPUT = before; }
   });
 });

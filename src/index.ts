@@ -379,8 +379,6 @@ const O_Trace = {
   results: z.array(z.unknown()).optional().describe("write: one entry per target=value written."),
   r0: z.number().optional().describe("call: the function's return register."),
   decoded: z.unknown().optional().describe("call: r0 decoded as ret_type, when that is not u32."),
-  type: z.string().optional().describe("call: the tracer's frame type."),
-  id: z.number().optional().describe("call: the tracer's command id."),
   // §11.6: last few daemon stderr lines, surfaced when device_state is an
   // error / probe_lost / exited so the caller sees *why* without a re-run.
   stderr_tail: z.string().optional(),

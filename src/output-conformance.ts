@@ -6,6 +6,7 @@
 // (Ajv, 2020-12, `allErrors`), so "refused by a client" and "a mismatch here" are one thing.
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { CONFIRMATION_OUTPUT } from "./policy/confirm.js";
 
 export interface Mismatch { path: string; kind: "undeclared" | "invalid"; message: string }
 
@@ -118,33 +119,51 @@ function sayOnce(key: string, line: string): void {
   console.error(line);
 }
 
+/** The keys a confirmation result is made of: the token and the rest are never repaired away, whatever a schema says. */
+const CONFIRMATION_KEYS = new Set(Object.keys(CONFIRMATION_OUTPUT));
+
+/** Array indexes collapse, so `items[0].x` and `items[1].x` are one report. */
+const collapse = (paths: string[]): string => [...new Set(paths.map((p) => p.replace(/\[\d+\]/g, "[]")))].join(", ");
+
 /**
  * Check a result that is about to be sent. Nothing to check for an `input_required` protocol result,
  * an error (a client skips those) or a result without `structuredContent`.
- * `CROSSPAD_MCP_STRICT_OUTPUT=1` (the test suite) throws on any mismatch; otherwise undeclared keys
- * leave `structuredContent` (the text keeps them) with one stderr line per tool and key set, and an
- * invalid result is sent as it is with one stderr line.
+ * `CROSSPAD_MCP_STRICT_OUTPUT=1` (the test suite) throws on any mismatch, and on a schema that does not
+ * compile; otherwise undeclared keys leave `structuredContent` (the text keeps them) with one stderr line
+ * per tool and key set, and an invalid result is sent as it is with one stderr line.
+ * An undeclared key inside a nullable or union object (`anyOf`) is reported as invalid, never repaired:
+ * removal cannot be shown to fix it, and no schema has one. A confirmation's own keys are never removed.
  */
 export function conformResult<R extends CallToolResult>(toolName: string, advertisedSchema: unknown, result: R): R {
   if (!result || (result as { resultType?: string }).resultType === "input_required" || result.isError) return result;
   const sc = result.structuredContent;
   if (sc === undefined || sc === null || typeof sc !== "object" || advertisedSchema === undefined) return result;
+  const strict = process.env.CROSSPAD_MCP_STRICT_OUTPUT === "1";
   let mismatches: Mismatch[];
-  try { mismatches = findMismatches(advertisedSchema, sc); } catch { return result; }
+  try { mismatches = findMismatches(advertisedSchema, sc); } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    if (strict) throw new Error(`${toolName}: its advertised output schema does not compile: ${why}`);
+    sayOnce(`${toolName}\0compile`, `crosspad-mcp: ${toolName}: its advertised output schema does not compile (${why}) — results are not checked.`);
+    return result;
+  }
   if (mismatches.length === 0) return result;
-  if (process.env.CROSSPAD_MCP_STRICT_OUTPUT === "1") {
+  if (strict) {
     throw new Error(`${toolName} returned a result its advertised output schema refuses: ${mismatches.map((m) => `${m.path} (${m.kind}: ${m.message})`).join("; ")}`);
   }
+  const isConfirmation = (sc as Record<string, unknown>).outcome === "confirmation_required";
+  const protectedKey = (m: Mismatch) => isConfirmation && CONFIRMATION_KEYS.has(parsePath(m.path)[0]);
   const undeclared = mismatches.filter((m) => m.kind === "undeclared");
   const invalid = mismatches.filter((m) => m.kind === "invalid");
   if (undeclared.length) {
-    const names = undeclared.map((m) => m.path).join(", ");
-    sayOnce(`${toolName}\0u\0${names}`, `crosspad-mcp: ${toolName} returned fields its schema does not declare: ${names} — removed from structuredContent, still in the text. Please report this.`);
-    result.structuredContent = withoutUndeclared(sc as Record<string, unknown>, undeclared);
+    const names = collapse(undeclared.map((m) => m.path));
+    const removable = undeclared.filter((m) => !protectedKey(m));
+    const kept = undeclared.length - removable.length;
+    sayOnce(`${toolName}\0u\0${names}`, `crosspad-mcp: ${toolName} returned fields its schema does not declare: ${names} — ${kept ? "kept (a confirmation's own fields)" : "removed from structuredContent, still in the text"}${kept && removable.length ? "; the rest removed from structuredContent, still in the text" : ""}. Please report this.`);
+    if (removable.length) result.structuredContent = withoutUndeclared(sc as Record<string, unknown>, removable);
   }
   if (invalid.length) {
-    const names = invalid.map((m) => `${m.path} (${m.message})`).join(", ");
-    sayOnce(`${toolName}\0i\0${names}`, `crosspad-mcp: ${toolName} returned a result its schema refuses: ${names} — sent as it is. Please report this.`);
+    const names = collapse(invalid.map((m) => `${m.path} (${m.message})`));
+    sayOnce(`${toolName}\0i\0${names}`, `crosspad-mcp: ${toolName} returned a result its schema refuses: ${names} — sent as it is; a validating client will refuse it. Please report this.`);
   }
   return result;
 }
