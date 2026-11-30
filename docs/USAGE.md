@@ -116,8 +116,8 @@ left out is a protocol error.
 
 ## Results
 
-Every tool answers `{ "success": boolean, ...data, "error"?: string }` (structured
-content and a JSON text block; a failure also sets `isError`); its annotations mirror the tier.
+Every tool answers `{ "success": boolean, ...data, "error"?: string }` (structured content and a JSON text block; a failure also sets `isError`); its annotations mirror the tier.
+A field the advertised output schema lacks is dropped from the structured content, not refused by the client (the JSON text keeps it; stderr names it once).
 
 - **`next`**: at most two suggested calls (a flash after a firmware build, the
   smoke scenario after an ESP flash, `crosspad_usb_mode` for a board in the

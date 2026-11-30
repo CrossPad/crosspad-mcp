@@ -139,6 +139,16 @@ first item below.
   a `notice` field later releases use), which adds about 6 kB to `tools/list`.
 
 ### Fixed
+- **`crosspad_repo_status` and six other tools no longer return fields missing from their output
+  schema, which validating clients refused** (Claude Code, the MCP client library: error -32602, the
+  whole result lost). The schemas of `crosspad_repo_status` (`crosspad_pc_mode`, `submodule_sync`),
+  `crosspad_repo_diff` (`parent_repo`), `crosspad_search_symbols` (`query`, `kind_filter`, `results`,
+  `total_matches`), `crosspad_interface_implementations` (`interface`, `defined_in`),
+  `crosspad_capabilities` (`flags`), `crosspad_check` (`needs_reconfigure`, `exe_age_seconds`,
+  `submodule_changes`, `new_source_files`) and `crosspad_trace` (`results`, `r0`, `decoded`) now declare
+  what the code returns. A result with a field its schema lacks now loses that field from
+  `structuredContent` (the JSON text keeps it, stderr names it once) instead of being refused; the test
+  suite sets `CROSSPAD_MCP_STRICT_OUTPUT=1`, where such a result fails the test that produced it.
 - **`crosspad_console action=open` with `reset` is a stimulus**, so `--read-only` no longer allows a board reboot; `open` without `reset` stays a read.
 - **The Claude Code plugin starts its server.** Its `.mcp.json` ran
   `dist/index.js` from the plugin's checkout, which has no `dist/` (built

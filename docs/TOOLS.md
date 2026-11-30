@@ -154,7 +154,7 @@ Git status across all detected CrossPad repos in one call, returning each repo's
 
 No parameters.
 
-**Returns:** `repos`
+**Returns:** `repos`, `crosspad_pc_mode`, `submodule_sync`
 
 **Example**
 
@@ -755,7 +755,7 @@ Check whether the PC simulator build is current: detects a stale exe, new source
 |---|---|---|---|---|---|
 | `platform` | string | no | `pc` | `pc` | Platform — currently only 'pc' is supported here. |
 
-**Returns:** `needs_rebuild`, `reasons`, `exe_exists`, `exe_path`
+**Returns:** `needs_rebuild`, `reasons`, `exe_exists`, `exe_path`, `needs_reconfigure`, `exe_age_seconds`, `submodule_changes`, `new_source_files`
 
 **Example**
 
@@ -1026,7 +1026,7 @@ Search symbol DEFINITIONS (classes, functions, macros, enums, typedefs) across t
 | `context_lines` | integer | no | `0` | — | Surrounding lines per match (like grep -C). 0 = no context. |
 | `include_vendored` | boolean | no | `false` | — | Scan vendored/generated trees too (lvgl, managed_components, STM Drivers/Middlewares, build, …). Default false — these are almost always noise. |
 
-**Returns:** `matches`, `total`, `truncated`
+**Returns:** `query`, `kind_filter`, `results`, `total_matches`, `truncated`
 
 **Example**
 
@@ -1050,7 +1050,7 @@ List the crosspad-core interfaces (I*-prefixed classes in crosspad-core/include/
 
 No parameters.
 
-**Returns:** `interfaces`, `implementations`, `capabilities`, `platforms`
+**Returns:** `interfaces`, `interface`, `defined_in`, `implementations`, `flags`, `platforms`
 
 **Example**
 
@@ -1069,7 +1069,7 @@ Find the classes implementing a crosspad-core interface across the CrossPad repo
 |---|---|---|---|---|---|
 | `interface_name` | string | yes | — | — | Interface name — MUST start with 'I' and use the exact crosspad-core casing (e.g. 'IDisplay', 'IPadLogicHandler', 'IKeyValueStore'). Not 'Display', not 'iDisplay'. |
 
-**Returns:** `interfaces`, `implementations`, `capabilities`, `platforms`
+**Returns:** `interfaces`, `interface`, `defined_in`, `implementations`, `flags`, `platforms`
 
 **Example**
 
@@ -1086,7 +1086,7 @@ List the platform capability flags (Capability enum) and which capabilities each
 
 No parameters.
 
-**Returns:** `interfaces`, `implementations`, `capabilities`, `platforms`
+**Returns:** `interfaces`, `interface`, `defined_in`, `implementations`, `flags`, `platforms`
 
 **Example**
 
@@ -1131,7 +1131,7 @@ Show submodule drift in a parent repo (crosspad-pc or platform-idf): commits ahe
 | `submodule` | string | no | `both` | `crosspad-core`, `crosspad-gui`, `both` | Which submodule to inspect. |
 | `parent` | string | no | `crosspad-pc` | `crosspad-pc`, `platform-idf` | Parent repo containing the submodule. Defaults to crosspad-pc. |
 
-**Returns:** `parent`, `submodules`
+**Returns:** `parent_repo`, `submodules`
 
 **Example**
 
@@ -1371,7 +1371,7 @@ Real-time SWD trace of STM32G0B1 firmware variables over ST-Link: non-halting RA
 | `timeout` | number | no | — | — | call: max seconds to wait for the function to return (default 2). |
 | `confirm_token` | string | no | — | — | write/call: token from a previous confirmation_required result. Re-issue the identical call with it to proceed. Each token is good for exactly one call. |
 
-**Returns:** `tool`, `hint`, `action`, `ok`, `issues`, `symbols`, `device_state`, `actual_fs`, `sample_count`, `signals`, `series`, `stats`, `file_path`, `ui_url`, `key`, `stderr_tail`
+**Returns:** `tool`, `hint`, `action`, `ok`, `issues`, `symbols`, `device_state`, `actual_fs`, `sample_count`, `signals`, `series`, `stats`, `file_path`, `ui_url`, `key`, `results`, `r0`, `decoded`, `type`, `id`, `stderr_tail`
 
 **Examples**
 
