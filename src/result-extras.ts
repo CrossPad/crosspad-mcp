@@ -125,7 +125,7 @@ export function extendOutputSchema(tool: RegisteredTool): ExtendedSchema {
   const none = { schema: undefined, hints: false, docs: false, ownDocs: false };
   // No output schema: nothing validates a result, so `docs` may ride in it; the hints stay out.
   if (!schema) return { ...none, docs: true };
-  if (!schema || schema._zod?.def?.type !== "object" || typeof schema.extend !== "function") return none;
+  if (schema._zod?.def?.type !== "object" || typeof schema.extend !== "function") return none;
   const shape = schema.shape ?? {};
   const ownHints = "next" in shape || "notice" in shape;
   const hasDocs = "docs" in shape;
@@ -139,10 +139,4 @@ export function extendOutputSchema(tool: RegisteredTool): ExtendedSchema {
   } catch {
     return none;
   }
-}
-
-/** The tool's output schema with all the extras, or undefined when it keeps its own `next`/`notice` or cannot be extended. */
-export function extendedOutputSchema(tool: RegisteredTool): unknown | undefined {
-  const e = extendOutputSchema(tool);
-  return e.hints && e.docs ? e.schema : undefined;
 }

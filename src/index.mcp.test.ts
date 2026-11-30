@@ -283,6 +283,23 @@ describe("instructions and descriptions fit the clients", () => {
     expect(r.content.some((b: any) => b.type === "text" && /^Docs:/m.test(b.text))).toBe(false);
   });
 
+  it("every tool that spreads the confirmation fields still lets the wrap add docs: crosspad_trace's confirmation and error carry it", async () => {
+    const { tools, conf, bad } = await onEra("modern", async (c) => ({
+      tools: (await c.listTools()).tools,
+      conf: await c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE }) as any,
+      bad: await c.callTool({ name: "crosspad_trace", arguments: { action: "write", writes: ["@0x50000414:u16=0xFFFF"], confirm_token: "cfm_1_0000000000000000_" + "0".repeat(64) } }) as any,
+    }));
+    const gated = tools.filter((t) => { const p = (t.outputSchema as { properties?: Record<string, unknown> } | undefined)?.properties; return p?.outcome && p?.confirmation; }).map((t) => t.name);
+    expect(gated).toEqual(expect.arrayContaining(["crosspad_flash", "crosspad_trace"]));
+    const url = toolDocsUrl("crosspad_trace");
+    for (const r of [conf, bad]) {
+      expect(r.structuredContent.docs).toBe(url);
+      expect(JSON.parse(r.content[0].text).docs).toBe(url);
+      expect(r._meta?.["crosspad.app/docs"]).toBe(url);
+    }
+    expect(conf.structuredContent.outcome).toBe("confirmation_required");
+  });
+
   it("an inline screenshot is an image block, never base64 in text", async () => {
     const { encodePng } = await import("./utils/png.js");
     const data = Buffer.alloc(490 * 714 * 3, 7);

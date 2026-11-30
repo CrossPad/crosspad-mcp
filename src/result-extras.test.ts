@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/client";
 import { McpServer, InMemoryTransport } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { EXTRA_OUTPUT, withExtras } from "./result-extras.js";
+import { EXTRA_OUTPUT, extendOutputSchema, withExtras } from "./result-extras.js";
+import { CONFIRMATION_OUTPUT } from "./policy/confirm.js";
 import { DOCS_META_KEY, toolDocsUrl } from "./docs-links.js";
 import { registerAll, type LegacyRegistrar } from "./registry.js";
 import { ToolsetManager } from "./toolsets.js";
@@ -178,9 +179,11 @@ describe("a tool that declares next/notice or docs itself, or no schema at all",
 });
 
 describe("the confirmation gate's output fields", () => {
-  it("hold the shared docs field, so a tool spreading them has not claimed docs for itself", async () => {
-    const { CONFIRMATION_OUTPUT } = await import("./policy/confirm.js");
-    const { DOCS_FIELD } = await import("./result-extras.js");
-    expect(CONFIRMATION_OUTPUT.docs).toBe(DOCS_FIELD);
+  it("hold the shared docs field, so a tool spreading them has not claimed docs for itself", () => {
+    const fake = (shape: object) => ({ outputSchema: z.object({ success: z.boolean(), ...shape }) }) as never;
+    const e = extendOutputSchema(fake(CONFIRMATION_OUTPUT));
+    expect(e).toMatchObject({ ownDocs: false, docs: true, hints: true });
+    // a tool that really declares its own docs is classified as such
+    expect(extendOutputSchema(fake({ docs: z.array(z.string()) }))).toMatchObject({ ownDocs: true, docs: false });
   });
 });
