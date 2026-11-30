@@ -1,7 +1,7 @@
 import { describe, it, expect, afterAll } from "vitest";
 import {
   readFileSync, writeFileSync, existsSync, statSync, readdirSync, mkdtempSync, mkdirSync,
-  rmSync, realpathSync,
+  rmSync, realpathSync, chmodSync,
 } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -177,7 +177,8 @@ describe("skills as documents", () => {
 
   it("skills and docs state the tool count that the server has and no stale ones", () => {
     for (const f of [...skillTextFiles(), "docs/USAGE.md", "README.md"]) {
-      const t = read(f);
+      // Migration tables and "Net: ..." lines record what a count was in an older release.
+      const t = read(f).replace(/<details>[\s\S]*?<\/details>/g, "").replace(/^Net: .*$/gm, "");
       expect(t, f).not.toMatch(/\b(28|47|51) tools\b|12 visible|visible (at|when the server) start|only the `core` toolset/);
     }
     expect(read("skills/crosspad/SKILL.md")).toMatch(/52 tools/);
@@ -221,14 +222,28 @@ describe("setup.sh --client", () => {
   const cleanup: string[] = [];
   afterAll(() => { for (const d of cleanup) rmSync(d, { recursive: true, force: true }); });
 
-  function sandbox() {
+  function sandbox(withClaudeStub = false) {
     const home = realpathSync(mkdtempSync(join(tmpdir(), "cp-setup-")));
     cleanup.push(home);
+    const stubDir = join(home, "stub-bin");
+    if (withClaudeStub) {
+      mkdirSync(stubDir);
+      writeFileSync(join(stubDir, "claude"), [
+        "#!/bin/sh",
+        'echo "$@" >> "$HOME/claude-calls.log"',
+        'reg="$HOME/.claude-stub-registered"',
+        'case "$1 $2" in',
+        '  "mcp list") [ -f "$reg" ] && echo "crosspad: node x - connected"; exit 0 ;;',
+        '  "mcp get") [ -f "$reg" ] && { echo "crosspad: stdio node x"; exit 0; }; exit 1 ;;',
+        '  "mcp add") : > "$reg"; exit 0 ;;',
+        "esac",
+        "exit 0", ""].join("\n"), { mode: 0o755 });
+    }
     const entry = join(home, "srv", "dist", "index.js");
     mkdirSync(dirname(entry), { recursive: true });
     writeFileSync(entry, "// fake server entry\n");
     const env = {
-      PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+      PATH: `${withClaudeStub ? stubDir + ":" : ""}${dirname(process.execPath)}:/usr/bin:/bin`,
       HOME: home, CODEX_HOME: "", T3CODE_HOME: "", XDG_CONFIG_HOME: "", CROSSPAD_GIT_DIR: join(home, "GIT"),
       CROSSPAD_MCP_ENTRY: entry,
     } as Record<string, string>;
@@ -327,6 +342,67 @@ describe("setup.sh --client", () => {
     writeFileSync(cfg, "");
     expect(run(setup, "--client", "antigravity", "--yes").status).toBe(0);
     expect(JSON.parse(readFileSync(cfg, "utf8")).mcpServers.crosspad.command).toBe("node");
+  });
+
+  it("claude: registers once with a direct node command, then exits 1 and changes nothing", () => {
+    const { home, entry, run } = sandbox(true);
+    const first = run(setup, "--client", "claude", "--yes");
+    expect(first.status, first.stdout + first.stderr).toBe(0);
+    const log = readFileSync(join(home, "claude-calls.log"), "utf8");
+    expect(log).toContain(`mcp add crosspad -- node ${entry}`);
+    const before = log;
+    const second = run(setup, "--client", "claude", "--yes");
+    expect(second.status, second.stdout).toBe(1);
+    expect(second.stdout).toMatch(/already registered/);
+    expect(readFileSync(join(home, "claude-calls.log"), "utf8").includes("mcp add", before.length)).toBe(false);
+  });
+
+  it("claude --skills-only links into ~/.claude/skills and never calls claude", () => {
+    const { home, run } = sandbox(true);
+    const r = run(setup, "--client", "claude", "--skills-only", "--yes");
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(existsSync(join(home, ".claude/skills/crosspad/SKILL.md"))).toBe(true);
+    expect(existsSync(join(home, ".agents"))).toBe(false);
+    expect(existsSync(join(home, "claude-calls.log"))).toBe(false);
+  });
+
+  it("a JSON config keeps its file mode", () => {
+    const { home, run } = sandbox();
+    const cfg = join(home, clients.t3.file);
+    mkdirSync(dirname(cfg), { recursive: true });
+    writeFileSync(cfg, "{}\n", { mode: 0o600 });
+    chmodSync(cfg, 0o600);
+    expect(run(setup, "--client", "t3", "--yes").status).toBe(0);
+    expect(statSync(cfg).mode & 0o777).toBe(0o600);
+    expect(readdirSync(dirname(cfg))).toEqual(["settings.json"]);
+  });
+
+  describe("codex TOML that already names or inlines crosspad", () => {
+    const cases: Record<string, [string, number]> = {
+      "key under [mcp_servers]": ['[mcp_servers]\ncrosspad = { command = "x" }\n', 1],
+      "inline mcp_servers with crosspad": ['mcp_servers = { crosspad = { command = "x" } }\n', 1],
+      "dotted keys": ['mcp_servers.crosspad.command = "x"\n', 1],
+      "quoted table": ['[mcp_servers."crosspad"]\ncommand = "x"\n', 1],
+      "inline mcp_servers without it": ['mcp_servers = { other = { command = "x" } }\n', 2],
+    };
+    for (const [name, [toml, code]] of Object.entries(cases)) {
+      it(name, () => {
+        const { home, run } = sandbox();
+        const cfg = join(home, clients.codex.file);
+        mkdirSync(dirname(cfg), { recursive: true });
+        writeFileSync(cfg, toml);
+        const r = run(setup, "--client", "codex", "--yes");
+        expect(r.status, r.stdout).toBe(code);
+        expect(readFileSync(cfg, "utf8")).toBe(toml);
+      });
+    }
+    it("an unreadable config.toml is never appended to (exit 2, snippet printed)", () => {
+      const { home, run } = sandbox();
+      mkdirSync(join(home, clients.codex.file), { recursive: true }); // a directory where the file should be
+      const r = run(setup, "--client", "codex", "--yes");
+      expect(r.status).toBe(2);
+      expect(r.stdout).toMatch(/\[mcp_servers\.crosspad\]/);
+    });
   });
 
   it("rejects an unknown client", () => {

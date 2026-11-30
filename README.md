@@ -59,7 +59,7 @@ Open Claude Code in your platform-idf folder, then ask:
 
 That runs `crosspad_doctor`. Every failed check comes with a `fix`.
 
-Without the plugin: `claude mcp add crosspad -- npx -y crosspad-mcp-server`.
+Without the plugin: `bash skills/crosspad/scripts/setup.sh`, which registers `node <path-to>/dist/index.js`, not `npx` (an `npx` start can exceed Claude Code's stdio startup window). `claude mcp add crosspad -- npx -y crosspad-mcp-server` is acceptable for a quick try; the first start may download the package.
 That server assumes your repos live side by side under `~/GIT/` — if they
 don't, [set the paths](docs/USAGE.md#configuration) once. Use one of the two,
 never both: they would register the server twice.

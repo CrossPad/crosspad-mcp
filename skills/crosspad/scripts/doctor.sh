@@ -124,7 +124,7 @@ if (has(json(t3Cfg))) {
   if (codexHas) under.push(["Codex", tilde(codexCfg)]);
   if (claudeHas) under.push(["Claude Code", plugin ? "the Claude Code plugin" : manual[0]]);
   if (agyGlobal) under.push(["Antigravity", tilde(agyCfg)]);
-  for (const [, where] of under) dup("T3 Code", tilde(t3Cfg), where, "the T3 Code entry (configure the agent only)");
+  for (const [, where] of under) dup("T3 Code", tilde(t3Cfg), where, "the T3 Code entry");
 }
 '
 node -e "$DUP_CHECK" 2>/dev/null || true

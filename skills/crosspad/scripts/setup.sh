@@ -74,9 +74,10 @@ link_skills() {
       if [ "$cur" = "$src" ]; then echo "  skill $name: already linked"
       else echo "  skill $name: $dst is a link to $cur, not ours - left alone"; fi
     elif [ -e "$dst" ]; then
-      echo "  skill $name: $dst exists and is not ours - left alone"
+      if [ -e "$dst/.crosspad-mcp-copy" ]; then echo "  skill $name: already copied"
+      else echo "  skill $name: $dst exists and is not ours - left alone"; fi
     elif is_windows; then
-      cp -R "$src" "$dst" && echo "  skill $name: copied to $dst"
+      cp -R "$src" "$dst" && : > "$dst/.crosspad-mcp-copy" && echo "  skill $name: copied to $dst"
     else
       ln -s "$src" "$dst" && echo "  skill $name: linked $dst -> $src"
     fi
@@ -160,7 +161,19 @@ if (text.trim() !== "") {
 doc.mcpServers = Object.assign({}, doc.mcpServers, { crosspad: entry });
 const out = JSON.stringify(doc, null, indent) + (text === "" || /\n$/.test(text) ? "\n" : "");
 fs.mkdirSync(path.dirname(file), { recursive: true });
-fs.writeFileSync(file, out);
+// Temp file in the same directory, then rename: a crash or a full disk leaves
+// the original as it was. The mode of an existing file is kept.
+const tmp = file + ".crosspad-tmp";
+try {
+  let mode = 0o644;
+  try { mode = fs.statSync(file).mode & 0o7777; } catch {}
+  fs.writeFileSync(tmp, out, { mode });
+  fs.chmodSync(tmp, mode);
+  fs.renameSync(tmp, file);
+} catch (e) {
+  try { fs.unlinkSync(tmp); } catch {}
+  manual("could not write " + file + " (" + e.message + "); it is unchanged.");
+}
 console.log("  wrote mcpServers.crosspad to " + file);
 '
 
@@ -172,14 +185,40 @@ if (kv.length) b += "\n[mcp_servers.crosspad.env]\n" + kv.map((s) => s.slice(0, 
 process.stdout.write(b);
 '
 
+# Exit 0: no crosspad server and appending a table is valid; 1: one is there
+# (any of the TOML spellings); 2: the file cannot be read or has an inline
+# `mcp_servers = {...}` that an appended table would make invalid TOML.
+TOML_CHECK='
+const fs = require("fs");
+let t; try { t = fs.readFileSync(process.argv[1], "utf8"); } catch (e) { process.exit(e.code === "ENOENT" ? 0 : 2); }
+const q = "\"?crosspad\"?";
+let table = "";
+for (const raw of t.split(/\r?\n/)) {
+  const l = raw.replace(/^\s+/, "");
+  if (l === "" || l[0] === "#") continue;
+  const h = l.match(/^\[\[?\s*([^\]]*?)\s*\]\]?/);
+  if (h) { table = h[1].replace(/\s+/g, ""); if (new RegExp("^mcp_servers\\." + q + "(\\.|$)").test(table)) process.exit(1); continue; }
+  if (new RegExp("^mcp_servers\\." + q + "\\s*[.=]").test(l)) process.exit(1);
+  if (/^mcp_servers\s*=/.test(l)) process.exit(/\bcrosspad\b/.test(l) ? 1 : 2);
+  if (table === "mcp_servers" && new RegExp("^" + q + "\\s*[.=]").test(l)) process.exit(1);
+}
+process.exit(0);
+'
+
 write_toml() {
-  local cfg="$1" block
+  local cfg="$1" block rc
   block="$(node -e "$TOML_BLOCK" -- "$NODE_TARGET" ${ENV_KV[@]+"${ENV_KV[@]}"})"
-  if [ -f "$cfg" ] && grep -Eq '^[[:space:]]*(\[mcp_servers\.("?)crosspad\2([].]|$)|mcp_servers\.crosspad[. =])' "$cfg"; then
+  node -e "$TOML_CHECK" -- "$cfg"; rc=$?
+  if [ "$rc" = "1" ]; then
     echo "A crosspad server is already configured in $cfg. Setup would append:"
     echo "$block"
     echo "Not overwritten. Edit or remove the table yourself, then re-run."
     return 1
+  elif [ "$rc" != "0" ]; then
+    echo "Cannot tell whether $cfg can take a new table safely (unreadable, or mcp_servers is written inline)."
+    echo "Not changed. Add this by hand:"
+    echo "$block"
+    return 2
   fi
   mkdir -p "$(dirname "$cfg")" || return 2
   if [ -s "$cfg" ]; then
@@ -241,9 +280,10 @@ fi
 
 # Already registered?
 if claude mcp list 2>/dev/null | grep -qi crosspad; then
-  echo "crosspad MCP server already registered. Nothing to do."
-  echo "(Re-add with different env? Remove first: claude mcp remove crosspad)"
-  exit 0
+  echo "A crosspad MCP server is already registered with Claude Code:"
+  claude mcp get crosspad 2>/dev/null || claude mcp list 2>/dev/null | grep -i crosspad
+  echo "Not changed. (Re-add with different env? Remove first: claude mcp remove crosspad)"
+  exit 1
 fi
 
 collect_env

@@ -11,9 +11,16 @@ its section, ask the agent to run `crosspad_doctor`, done.
 | [Antigravity](#antigravity) | `bash scripts/setup.sh --client antigravity` | `~/.gemini/config/mcp_config.json` |
 | [T3 Code](#t3-code) | `bash scripts/setup.sh --client t3` | `~/.t3/userdata/settings.json` |
 
+**How to read the client notes below.** Statements marked "observed" were seen on
+real installs on 2026-11-30 (Claude Code 2.1.332, Codex CLI 0.156.1, Antigravity
+CLI `agy` 1.5.20, T3 Code 0.1.13) and may be stale for a newer version; "per its
+documentation" means taken from the client's docs, not tried here.
+
 `scripts/` is this skill's folder: `<path-to>/crosspad-mcp/skills/crosspad/scripts/`
 in a checkout of the repo. `setup.sh` can be run again safely: it never overwrites
-a `crosspad` entry that exists (it prints what it would have written and exits 1),
+a `crosspad` entry that exists (it prints what is there and exits 1, for Claude Code
+too), exits 2 when it cannot edit a config file without risking it (and prints the
+snippet to paste),
 leaves a skill folder that is not its own alone, and appends to your config
 instead of rewriting it. It never needs more than `bash` and `node`. Add
 `--skills-only` to link the skills and skip the server, `--yes` to accept the
@@ -100,7 +107,9 @@ with everyone who clones the repo. Claude Code expands `${VAR}` and
 `${VAR:-default}` in `command`, `args` and `env`, but **not nested**
 (`${A:-${B}/x}` comes out mangled), so keep it flat and put per-machine choices
 in local scope, which wins over the file. Re-run the `npm i --prefix` command to
-pick up a new release.
+pick up a new release. To point the server at repos that are not under `~/GIT/`,
+add `--env CROSSPAD_IDF_ROOT=<path>` (and the other `CROSSPAD_*_ROOT`) to
+`claude mcp add`; the variables are in "Environment variables" below.
 
 **Check it:** restart Claude Code, then ask it to run `crosspad_doctor`.
 
@@ -112,12 +121,12 @@ pick up a new release.
   second registration, link them: `bash scripts/setup.sh --client claude --skills-only`
   puts them in `~/.claude/skills`.
 - A flash or a bootloader request opens a form (accept / decline) in the
-  session. `claude -p` (headless) cancels forms, so there the agent falls back to
-  the token and `crosspad_confirm`. A decline is `CANCELLED_BY_USER`, and the
+  session. Observed on 2.1.332: `claude -p` (headless) cancels forms, so there the
+  agent falls back to the token and `crosspad_confirm`. A decline is `CANCELLED_BY_USER`, and the
   agent must not retry it.
-- Speaks the 2026-07-28 protocol with this server.
+- Observed on 2.1.332: speaks the 2026-07-28 protocol with this server.
 - `crosspad_devices` and `crosspad_doctor` carry the "always load" hint, which
-  Claude Code honours: they are in context from the first message.
+  Claude Code honoured when observed: they are in context from the first message.
 - **Developing crosspad-mcp itself:** register the checkout in local scope, so
   nothing user-specific lands in git:
 
@@ -165,14 +174,14 @@ up the CrossPad toolchain" should bring in the `crosspad` skill.
 
 **Quirks you will meet:**
 
-- Codex opens the session with the 2025 handshake. The server serves it, so
-  nothing to do, but it is the older path.
-- A flash or bootloader request shows a form (`true` / `false`). Decline it and
-  the agent is told `CANCELLED_BY_USER` and does not retry.
-- Codex does not honour the "always load" hint, so `crosspad_doctor` may not be
-  in the first tool list it shows: name it in the prompt.
-- Headless (`codex exec`), a tool call needed
-  `-c mcp_servers.crosspad.default_tools_approval_mode="approve"` to run at all.
+- Observed on 0.156.1: Codex opens the session with the 2025 handshake. The
+  server serves it, so nothing to do, but it is the older path.
+- Observed: a flash or bootloader request shows a form (`true` / `false`).
+  Decline it and the agent is told `CANCELLED_BY_USER` and does not retry.
+- Observed: Codex did not honour the "always load" hint, so `crosspad_doctor` may
+  not be in the first tool list it shows: name it in the prompt.
+- Observed: a headless `codex exec` run needed
+  `-c mcp_servers.crosspad.default_tools_approval_mode="approve"` to run a tool.
 
 ## Antigravity
 
@@ -212,23 +221,24 @@ for each of the four.
 
 **Quirks you will meet:**
 
-- **No confirmation form.** Antigravity cancels a form the moment it is shown, so
+- **No confirmation form** (observed on 1.5.20). Antigravity cancels a form the moment it is shown, so
   a flash or bootloader request comes back as
   `outcome: "confirmation_required"` with a one-time token. The agent then calls
   `crosspad_confirm` with it (once, within 120 s, for exactly that call). That is
   expected, not an error. The `CROSSPAD_MCP_CONFIRM` setting forces this path
   everywhere (see [Configuration](../../../docs/USAGE.md#configuration)).
-- **Tools are lazy.** Antigravity loads a server's tools on demand, so
+- **Tools are lazy** (observed on 1.5.20). Antigravity loads a server's tools on demand, so
   `crosspad_doctor` may not be in front of the agent until it asks. Per its
   documentation a tool can be made eager with `tools.<name>.eager` in its config.
-- **A tool cap with many servers.** Antigravity reportedly caps the tools it
-  offers at about 100. All 52 of ours count. If you run many servers, narrow
-  ours: start the server with `--toolsets core,sim` (add
+- **A tool cap with many servers.** A user report on Google's AI developer forum
+  mentions a cap of about 100 tools; Antigravity's documentation does not state
+  one and it was not measured here. All 52 of ours would count towards any cap.
+  If you run many servers, narrow ours: start the server with `--toolsets core,sim` (add
   `"--toolsets", "core,sim"` to `args`; `core` is always kept), or list the tools
   you want with `enabledTools` on the server entry (per its documentation; check
   the key against your version). `--read-only` removes every tool that writes.
-- Headless (`agy -p`), a tool call needed
-  `--settings '{"permissions":{"allow":["mcp(crosspad)"]}}'` to run.
+- Observed on 1.5.20: a headless `agy -p` run needed
+  `--settings '{"permissions":{"allow":["mcp(crosspad)"]}}'` to run a tool.
 - Older versions failed to load a skill whose frontmatter had an unquoted `: `
   in a value. The skills here are quoted; keep that if you write your own.
 
@@ -255,7 +265,7 @@ bash scripts/setup.sh --client codex          # or claude, or antigravity: the a
 
 To use T3 Code's own `mcpServers` anyway, `setup.sh --client t3` writes this into
 `~/.t3/userdata/settings.json` (`$T3CODE_HOME/userdata/settings.json`; a server
-name is lowercase letters, digits, `-`, `_`, at most 48 characters), refuses a file
+name is lowercase letters, digits, `-`, `_`, at most 48 characters, per its documentation, `docs/user/tools.md`), refuses a file
 it cannot edit without changing other lines, and links the skills:
 
 ```json
@@ -269,11 +279,13 @@ it cannot edit without changing other lines, and links the skills:
 If you do that, remove the entry from the agent's config, or the other way
 round. `bash scripts/doctor.sh` prints
 `DUPLICATE: crosspad-mcp is configured twice for T3 Code (...); remove the T3 Code entry`
-when it finds both.
+when it finds both. That check follows T3 Code's documentation (its servers come on
+top of the agent's own); layering was not measured here, since T3's own entry was
+not seen working on 0.1.13.
 
 **Check it:** in a T3 Code thread, ask the agent to run `crosspad_doctor`. If the
 tool is missing, the server is not reaching that agent: configure the agent
-itself. Without the GUI, `t3 serve`, `t3 project add` and
+itself. Without the GUI, observed on 0.1.13: `t3 serve`, `t3 project add` and
 `t3 thread start --provider claudeAgent|codex --wait` run a prompt headless.
 
 **Quirks you will meet:** the protocol, the confirmation form, what the agent sees

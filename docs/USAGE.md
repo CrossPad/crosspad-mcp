@@ -15,17 +15,22 @@ it explains what this thing is for before you meet 52 tools.
 ## Install
 
 ```bash
-claude mcp add crosspad -- npx -y crosspad-mcp-server
+bash skills/crosspad/scripts/setup.sh        # registers: node <path-to>/dist/index.js
 ```
 
-Or with custom repo paths:
+or by hand, with custom repo paths if they are not under `~/GIT/`:
 
 ```bash
 claude mcp add crosspad \
   --env CROSSPAD_IDF_ROOT=/path/to/platform-idf \
   --env CROSSPAD_PC_ROOT=/path/to/crosspad-pc \
-  -- npx -y crosspad-mcp-server
+  -- node /path/to/crosspad-mcp/dist/index.js
 ```
+
+The server is launched by its file, not by `npx`: an `npx` start can exceed Claude
+Code's stdio startup window and has crashed its MCP client on one machine.
+`claude mcp add crosspad -- npx -y crosspad-mcp-server` is fine for a quick try; the
+first start may download the package. The plugin below needs none of this.
 
 That's it. Restart Claude Code and the tools are available.
 
@@ -37,15 +42,15 @@ each. Node >= 20 is required.
 
 ### Alternative: `.mcp.json` in your project
 
-Add to your repo root — Claude Code picks it up automatically:
+Add to your repo root — Claude Code picks it up automatically (`npm i --prefix ~/.local/crosspad-mcp crosspad-mcp-server@latest` first; see [install.md](../skills/crosspad/reference/install.md)):
 
 ```json
 {
   "mcpServers": {
     "crosspad": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "crosspad-mcp-server"],
+      "command": "node",
+      "args": ["${HOME}/.local/crosspad-mcp/node_modules/crosspad-mcp-server/dist/index.js"],
       "env": {
         "CROSSPAD_IDF_ROOT": "/path/to/platform-idf",
         "CROSSPAD_PC_ROOT": "/path/to/crosspad-pc"
@@ -63,8 +68,8 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) o
 {
   "mcpServers": {
     "crosspad": {
-      "command": "npx",
-      "args": ["-y", "crosspad-mcp-server"],
+      "command": "node",
+      "args": ["/path/to/crosspad-mcp/dist/index.js"],
       "env": {
         "CROSSPAD_IDF_ROOT": "/path/to/platform-idf"
       }
@@ -381,7 +386,7 @@ Startup surface: `tools/list` returns every tool; `--toolsets a,b` or `CROSSPAD_
 </details>
 
 <details>
-<summary><b>v7 → v8</b> — platform/transport became an arg, not part of the tool name (30 → 28 in count)</summary>
+<summary><b>v7 → v8</b> — platform/transport became an arg, not part of the tool name (30 → 28 tools)</summary>
 
 | Old (v7) | New (v8) |
 |---|---|
@@ -409,7 +414,7 @@ Tools consolidated:
 | `crosspad_midi_note_on`, `crosspad_midi_note_off`, `crosspad_midi_cc`, `crosspad_midi_program_change` | `crosspad_midi` with `type` field |
 | `crosspad_log_pc`, `crosspad_log_idf` | `crosspad_log` with `target` field |
 
-Net: 42 tools → 30 tools + 1 resource (v7). Subsequent unification in v8 brought it to 28; v9 added `crosspad_trace` and `crosspad_audio_route` → 30.
+Net: 42 tools → 30 tools + 1 resource (v7). Subsequent unification in v8 → 28 tools; v9 added `crosspad_trace` and `crosspad_audio_route` → 30.
 
 </details>
 
