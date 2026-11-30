@@ -86,7 +86,8 @@ were not exercised on hardware. Repos not side by side under `~/GIT/`?
 - **Apps** from the [crosspad-apps](https://github.com/CrossPad/crosspad-apps) registry.
 
 52 tools in 8 toolsets, each with what it needs and its safety tier in the
-[tool reference](docs/USAGE.md#tools). A result can suggest the next call; long
+[tool reference](docs/USAGE.md#tools); every parameter and a valid call for
+each in [docs/TOOLS.md](docs/TOOLS.md). A result can suggest the next call; long
 jobs run as tasks to wait on or cancel. The skills teach the agent the project:
 `crosspad` (start here), `swd-tracer`, `before-after`, `crosspad-game-port`.
 
