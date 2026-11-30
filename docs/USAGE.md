@@ -34,7 +34,7 @@ left out is a protocol error.
 |---|---|---|---|
 | [`crosspad_devices`](TOOLS.md#crosspad_devices) | ESP HW | read | List the CrossPad boards connected over USB, via the crosspad-hil daemon, with each board's id, USB mode, port roles and kind. |
 | [`crosspad_doctor`](TOOLS.md#crosspad_doctor) | — | read | Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. |
-| [`crosspad_snapshot`](TOOLS.md#crosspad_snapshot) | ESP HW \| PC sim | read | One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, mem, ble and console counters. |
+| [`crosspad_snapshot`](TOOLS.md#crosspad_snapshot) | ESP HW \| PC sim | read | One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory (mem), BLE (ble) and console counters. |
 | [`crosspad_build`](TOOLS.md#crosspad_build) | PC \| ESP \| STM HW | by action | Build CrossPad firmware or the simulator for one platform ('pc', 'idf' or 'stm'), streaming progress and returning parsed errors and warnings. |
 | [`crosspad_flash`](TOOLS.md#crosspad_flash) | ESP HW \| STM HW | danger | Flash firmware to a CrossPad board (ESP over OTA or UART, STM32 over SWD or DFU) after a preflight and a confirmation. |
 | [`crosspad_repo_status`](TOOLS.md#crosspad_repo_status) | — | read | Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. |

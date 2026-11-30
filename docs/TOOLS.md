@@ -57,7 +57,7 @@ Runs every environment check; each failed check carries the command that fixes i
 
 **Needs:** ESP HW | PC sim · **Tier:** read · **Toolset:** core
 
-One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, mem, ble and console counters. The apps field is {running, available}; ui is {focus {ref,label}, group [{ref,label}], drawer, theme, app}. Refs `e<i>` are ENC_GROUP indices for crosspad_ui focus; any UI action invalidates them and the next snapshot re-mints them. diff_from=&lt;snapshot_id&gt; adds `changed`. target=sim maps the simulator's stats onto the same shape (ui is null).
+One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory (mem), BLE (ble) and console counters. The apps field is {running, available}; ui is {focus {ref,label}, group [{ref,label}], drawer, theme, app}. Refs `e<i>` are ENC_GROUP indices for crosspad_ui focus; any UI action invalidates them and the next snapshot re-mints them. diff_from=&lt;snapshot_id&gt; adds `changed`. target=sim maps the simulator's stats onto the same shape (ui is null).
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
