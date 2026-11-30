@@ -21,6 +21,7 @@ import { extendOutputSchema, withExtras } from "./result-extras.js";
 import { nextFor } from "./next-steps.js";
 import { pendingUpdateNotice, markNoticeSent } from "./update-check.js";
 import { DOCS_META_KEY, toolDocsUrl } from "./docs-links.js";
+import { advertisedOutputSchema, conformResult } from "./output-conformance.js";
 
 /** A v10 tool module's registration entry point, plus where the tool belongs. */
 export interface ToolRegistrar {
@@ -143,7 +144,8 @@ export async function loadV10Modules(): Promise<V10Modules> {
  * schema learns `docs` (and `next` / `notice` unless it declares those itself), and
  * its callback is wrapped so every result carries the tool's reference link in `_meta`
  * (an error or a confirmation also in `docs`) and a successful result the hints its rule
- * writes (src/next-steps.ts), where the tool has not claimed `next`/`notice`. Whatever the
+ * writes (src/next-steps.ts), where the tool has not claimed `next`/`notice`; then the result is
+ * compared with the advertised output schema (src/output-conformance.ts). Whatever the
  * tool throws passes through untouched.
  */
 function addResultExtras(name: string, tool: RegisteredTool): void {
@@ -167,7 +169,8 @@ function addResultExtras(name: string, tool: RegisteredTool): void {
       docsField: ext.docs,
     });
     if (hints && notice && (out.structuredContent as Record<string, unknown> | undefined)?.notice === notice) markNoticeSent();
-    return out;
+    // Last: the result as it is about to be sent, against the schema tools/list advertises for it.
+    return conformResult(name, advertisedOutputSchema(tool.outputSchema), out);
   };
   const wrapped = tool.inputSchema
     ? (args: unknown, ctx: unknown) => finish(inner(args, ctx), (args ?? {}) as Record<string, unknown>)
