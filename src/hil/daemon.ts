@@ -424,6 +424,11 @@ export function getHilDaemon(): HilDaemon {
   return singleton;
 }
 
+/** @internal test-only — the daemon getHilDaemon() hands out (null: a lazy real one again). */
+export function _setHilDaemonForTest(d: HilDaemon | null): void {
+  singleton = d;
+}
+
 /** @internal test-only */
 export function _resetHilDaemonForTest(): void {
   singleton = null;
