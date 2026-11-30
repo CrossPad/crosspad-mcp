@@ -465,8 +465,15 @@ describe("--http is loopback + bearer only (S1, spec §3.6/§4.3)", () => {
     expect(httpAllowedHosts([])).toEqual(["127.0.0.1", "localhost", "[::1]"]);
     expect(httpAllowedHosts([" Bench.Example.org ", "bench.example.org:443", "", "localhost", "other.example"]))
       .toEqual(["127.0.0.1", "localhost", "[::1]", "bench.example.org", "other.example"]);
-    expect(httpAllowedHosts(["https://Bench.Example.org:8443/mcp", "http://[::1]:3000/", "a b", "x/y"]))
-      .toEqual(["127.0.0.1", "localhost", "[::1]", "bench.example.org"]);
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(httpAllowedHosts(["https://Bench.Example.org:8443/mcp", "http://[::1]:3000/", "a b", "x/y"]))
+        .toEqual(["127.0.0.1", "localhost", "[::1]", "bench.example.org"]);
+      expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+        'crosspad-mcp: ignoring allowed host "a b": not a host name',
+        'crosspad-mcp: ignoring allowed host "x/y": not a host name',
+      ]);
+    } finally { warn.mockRestore(); }
   });
 
   it("parses --http-allowed-host twice and the env list", () => {
@@ -641,8 +648,9 @@ describe("HTTP transport: MCP round trips with the SDK client", () => {
   it("a modern client that declares elicitation gets the form over HTTP; an accept runs the write once", async () => {
     const srv = await listen();
     const asked: unknown[] = [];
+    const writesWhenAsked: number[] = [];
     const c = clientFor("modern", { elicitation: {} });
-    c.setRequestHandler("elicitation/create", async (r) => { asked.push(r); return { action: "accept", content: { confirm: true } }; });
+    c.setRequestHandler("elicitation/create", async (r) => { asked.push(r); writesWhenAsked.push(traceWriteSpy.mock.calls.length); return { action: "accept", content: { confirm: true } }; });
     const t = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${portOf(srv)}/mcp`), {
       requestInit: { headers: { authorization: `Bearer ${TOKEN}` } },
     } as never);
@@ -652,6 +660,7 @@ describe("HTTP transport: MCP round trips with the SDK client", () => {
       const res = await c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE }) as any;
       expect(c.getNegotiatedProtocolVersion()).toBe("2026-07-28");
       expect(asked).toHaveLength(1);
+      expect(writesWhenAsked).toEqual([0]); // the form came before the write
       expect(res.isError).toBeFalsy();
       expect(traceWriteSpy).toHaveBeenCalledTimes(1);
     } finally { await c.close(); }
