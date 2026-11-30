@@ -18,7 +18,13 @@ import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/
 import { decide, loadPolicy } from "./policy/policy.js";
 import { CONFIRMATION_OUTPUT, requireConfirmation } from "./policy/confirm.js";
 import { ToolsetManager, initialToolsets, hasReadOnlyFlag } from "./toolsets.js";
-import { registerAll, loadV10Modules } from "./registry.js";
+import { registerAll, loadV10Modules, type V10Modules } from "./registry.js";
+import { isSimulatorRunning as _isSimRunning } from "./utils/remote-client.js";
+import { getRepos as _getRepos } from "./config.js";
+import { getHead as _getHead } from "./utils/git.js";
+import { mapLimit as _mapLimit, DEFAULT_CONCURRENCY as _DEFAULT_CONCURRENCY } from "./utils/async.js";
+import fs from "fs";
+import path from "path";
 import type { ToolContext } from "./tool-context.js";
 import { getHilDaemon, HilError } from "./hil/daemon.js";
 import { benchGate } from "./tools/bench.js";
@@ -101,7 +107,37 @@ SHARED BENCH: several sessions share one CrossPad, and opening its CDC port or f
 SAFETY: flash, bootloader/DFU requests, trace write/call are "danger" tier. In the default strict policy the tool returns resultType="confirmation_required" with a confirm_token instead of acting; re-issue the identical call with confirm_token to proceed (120 s), or the client is asked directly when it supports elicitation. A declined confirmation returns error code CANCELLED_BY_USER — do not retry it on your own.
 `.trim();
 
-export const server = new McpServer(
+let traceBrowserOpener: (url: string) => boolean = openInBrowser;
+export function setTraceBrowserOpener(fn: (url: string) => boolean): void { traceBrowserOpener = fn; }
+
+/**
+ * What outlives one server instance: the tool context (policy, jobs, handles,
+ * the HIL daemon accessor — each a process-wide singleton behind it), the
+ * v10 modules found in this tree and the startup toolset choice.
+ */
+export interface SharedState {
+  ctx: ToolContext;
+  modules: V10Modules;
+  enabledToolsets: string[];
+  readOnly: boolean;
+}
+
+/** The one-time work: policy, toolset and read-only parsing, the v10 modules. */
+export async function loadShared(
+  argv: string[] = process.argv.slice(2),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<SharedState> {
+  const readOnly = hasReadOnlyFlag(argv);
+  const policy = loadPolicy({ env, readOnlyFlag: readOnly });
+  const ctx: ToolContext = { daemon: getHilDaemon, policy, jobs, handles };
+  return { ctx, modules: await loadV10Modules(), enabledToolsets: initialToolsets(argv, env), readOnly };
+}
+
+/** A fresh McpServer with every tool, resource and prompt registered on it. */
+export function createServer(shared: SharedState): McpServer {
+const toolContext = shared.ctx;
+const policy = toolContext.policy;
+const server = new McpServer(
   { name: "crosspad", version },
   { capabilities: { logging: {}, resources: {}, prompts: {} }, instructions: SERVER_INSTRUCTIONS }
 );
@@ -121,7 +157,7 @@ server.server.oninitialized = () => {
 // registerAll() file each one into its toolset (spec §3.1) without moving
 // 1 200 lines; the SDK's tools/list order is this file's order — stable,
 // which is what prompt caching needs.
-export const legacyTools = new Map<string, RegisteredTool>();
+const legacyTools = new Map<string, RegisteredTool>();
 function registerLegacy<
   OutputArgs extends ZodRawShapeCompat | AnySchema,
   InputArgs extends undefined | ZodRawShapeCompat | AnySchema = undefined,
@@ -262,7 +298,7 @@ const ErrorField = { error: z.string().optional() };
 // (warnings[] + tail[] + auto_reconfigured) and the early-exit error envelope
 // ({success:false, error}). Only `success` is required; everything else is
 // optional so the MCP outputSchema validator accepts every code path.
-export const O_Build = {
+const O_Build = {
   success: z.boolean(),
   duration_seconds: z.number().optional(),
   errors: z.array(z.string()).optional(),
@@ -687,8 +723,6 @@ registerLegacy(
 // §12.4 injectable browser opener — defaults to the real platform opener but is
 // overridable (setTraceBrowserOpener) so a unit test can assert auto-open is
 // called/skipped without launching a real browser. Returns true if it spawned.
-let traceBrowserOpener: (url: string) => boolean = openInBrowser;
-export function setTraceBrowserOpener(fn: (url: string) => boolean): void { traceBrowserOpener = fn; }
 
 const TraceAction = z.enum([
   "doctor", "config_set", "symbols", "start", "stop",
@@ -1503,10 +1537,6 @@ registerLegacy(
 // początek sesji bez tool call, dając LLM tani sygnał kontekstowy.
 // ═══════════════════════════════════════════════════════════════════════
 
-import { isSimulatorRunning as _isSimRunning } from "./utils/remote-client.js";
-import { getRepos as _getRepos } from "./config.js";
-import { getHead as _getHead } from "./utils/git.js";
-import { mapLimit as _mapLimit, DEFAULT_CONCURRENCY as _DEFAULT_CONCURRENCY } from "./utils/async.js";
 
 server.resource(
   "crosspad-workspace",
@@ -1614,9 +1644,6 @@ server.resource(
 // at server start (registries don't appear/disappear mid-session).
 // ═══════════════════════════════════════════════════════════════════════
 
-import fs from "fs";
-import path from "path";
-
 (() => {
   const repos = _getRepos();
   // Map repo name -> platform label for stable URIs.
@@ -1715,16 +1742,15 @@ server.registerResource(
 // than taking the server down with it.
 // ═══════════════════════════════════════════════════════════════════════
 
-const startupArgv = process.argv.slice(2);
-export const policy = loadPolicy({ env: process.env, readOnlyFlag: hasReadOnlyFlag(startupArgv) });
-export const toolContext: ToolContext = { daemon: getHilDaemon, policy, jobs, handles };
-export const toolsetManager = new ToolsetManager(server, policy);
-registerAll(server, toolContext, toolsetManager, legacyTools, await loadV10Modules());
-for (const ts of initialToolsets(startupArgv, process.env)) toolsetManager.enable(ts);
+const toolsetManager = new ToolsetManager(server, policy);
+registerAll(server, toolContext, toolsetManager, legacyTools, shared.modules);
+for (const ts of shared.enabledToolsets) toolsetManager.enable(ts);
 console.error(
   `crosspad-mcp v${version}: policy=${policy.mode} toolsets=${toolsetManager.enabled().join(",")}` +
     (toolsetManager.hiddenTools().length ? ` hidden=${toolsetManager.hiddenTools().length}` : ""),
 );
+return server;
+}
 
 // ═══════════════════════════════════════════════════════════════════════
 // START — stdio (default) or HTTP (--http <port>)
@@ -1834,6 +1860,8 @@ async function main() {
   // translation units; it must not outlive the server that spawned it.
   installClangdShutdownHook();
 
+  const shared = await loadShared(process.argv.slice(2), process.env);
+  const server = createServer(shared);
   const httpPort = parseHttpPort(process.argv.slice(2));
   if (httpPort !== null) {
     if (Number.isNaN(httpPort)) {

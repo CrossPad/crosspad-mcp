@@ -89,7 +89,7 @@ import { crosspadIdfBuild } from "./tools/idf-build.js";
 import { crosspadBuildCheck } from "./tools/build-check.js";
 import type { AddressInfo } from "net";
 import {
-  server, setTraceBrowserOpener,
+  createServer, loadShared, setTraceBrowserOpener,
   bearerMatches, resolveHttpToken, httpAllowedHosts, startHttpServer, exitWhenStdinEnds } from "./index.js";
 import { _setConfigPathForTest } from "./utils/userConfig.js";
 
@@ -100,8 +100,22 @@ const mockedRun = vi.mocked(crosspadRun);
 const mockedBuildCheck = vi.mocked(crosspadBuildCheck);
 
 let client: Client;
+let server: ReturnType<typeof createServer>;
+
+async function withClient<T>(srv: ReturnType<typeof createServer>, fn: (c: Client) => Promise<T>): Promise<T> {
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await srv.connect(st);
+  const c = new Client({ name: "factory-test", version: "0.0.0" });
+  await c.connect(ct);
+  try { return await fn(c); } finally { await c.close(); await srv.close(); }
+}
+const listToolNames = (srv: ReturnType<typeof createServer>) =>
+  withClient(srv, async (c) => (await c.listTools()).tools.map((t) => t.name));
+const callTool = (srv: ReturnType<typeof createServer>, name: string, args: Record<string, unknown>) =>
+  withClient(srv, (c) => c.callTool({ name, arguments: args })) as Promise<any>;
 
 beforeAll(async () => {
+  server = createServer(await loadShared([], process.env));
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   client = new Client({ name: "test-client", version: "0.0.0" });
@@ -111,6 +125,24 @@ beforeAll(async () => {
 afterAll(async () => {
   await client.close();
   await server.close();
+});
+
+describe("createServer factory", () => {
+  it("two servers from one SharedState list the same tools", async () => {
+    const shared = await loadShared([], {});
+    const a = await listToolNames(createServer(shared));
+    const b = await listToolNames(createServer(shared));
+    expect(b).toEqual(a);
+  });
+
+  it("a confirmation token minted through one instance is redeemable through another", async () => {
+    const shared = await loadShared(["--toolsets", "all"], {});
+    const first = await callTool(createServer(shared), "crosspad_trace", { action: "write", writes: ["@0x50000414:u16=0xFFFF"] });
+    const { token, summary } = first.structuredContent.confirmation;
+    expect(token).toBeTruthy();
+    const second = await callTool(createServer(shared), "crosspad_confirm", { token, summary });
+    expect(second.structuredContent.error?.code).not.toBe("UNKNOWN_TOKEN");
+  });
 });
 
 describe("crosspad_build via MCP API", () => {
