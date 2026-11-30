@@ -3,7 +3,7 @@ import path from "path";
 import { runCommandStream, type ExecResult } from "./exec.js";
 import { mapLimit, DEFAULT_CONCURRENCY } from "./async.js";
 
-/** Options every git helper takes: cancellation from `extra.signal`, and a timeout. */
+/** Options every git helper takes: cancellation from `extra.mcpReq.signal`, and a timeout. */
 export interface GitOpts {
   signal?: AbortSignal;
   timeoutMs?: number;

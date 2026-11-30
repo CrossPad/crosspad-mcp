@@ -7,7 +7,7 @@
 
 import { sendRemoteCommand, isSimulatorRunning } from "../utils/remote-client.js";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import { decide } from "../policy/policy.js";
@@ -364,7 +364,7 @@ export function registerMidiTool(server: McpServer, ctx: ToolContext): Registere
         const call = toMidiOp(args);
         const opArgs: Record<string, unknown> = { ...call.args };
         if (args.device !== undefined) opArgs.device = args.device;
-        const result = await ctx.daemon().request<unknown>(call.op, opArgs, { signal: extra.signal, timeoutMs: 30_000 });
+        const result = await ctx.daemon().request<unknown>(call.op, opArgs, { signal: extra.mcpReq.signal, timeoutMs: 30_000 });
         return jsonResponse({
           success: true,
           target: "device",

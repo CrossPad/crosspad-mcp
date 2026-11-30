@@ -13,7 +13,7 @@
 // policy, the "never run over local work" guard and the backups all live inside
 // AppManager, not in the CLI wrapper, so they apply either way.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { requireConfirmation, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
@@ -372,7 +372,7 @@ export function registerAppsTool(server: McpServer, ctx: ToolContext): Registere
         }
       }
       try {
-        return jsonResponse(await runApps(args, defaultDeps, streamLogger(server), extra.signal));
+        return jsonResponse(await runApps(args, defaultDeps, streamLogger(server), extra.mcpReq.signal));
       } catch (e) {
         return toolError(e);
       }

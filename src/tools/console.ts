@@ -2,9 +2,7 @@
 // open/read/expect/reset/snapshot/close map 1:1 onto console.* ops; the log file is
 // never inlined — results carry a resource_link to crosspad://device/{id}/console/log.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import { ReadResultSchema, ExpectResultSchema, DeviceSchema } from "../hil/schemas.js";
 import { HilError } from "../hil/daemon.js";
 import { consoleLogs } from "../hil/console-logs.js";
@@ -173,7 +171,7 @@ export function registerConsoleTool(server: McpServer, ctx: ToolContext): Regist
       if (decision === "confirm") {
         const c = await requireConfirmation(
           server,
-          extra as RequestHandlerExtra<ServerRequest, ServerNotification>,
+          extra as ServerContext,
           TOOL_NAME,
           argsRec,
           `crosspad_console ${args.action} on ${"handle" in args ? args.handle : args.device ?? "auto"}`,
@@ -182,7 +180,7 @@ export function registerConsoleTool(server: McpServer, ctx: ToolContext): Regist
         if (c.status === "declined") return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: "declined" } });
       }
       const daemon = ctx.daemon();
-      const signal = extra.signal;
+      const signal = extra.mcpReq.signal;
 
       try {
         if (args.action === "open") {

@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { jsonResponse } from "../tool-result.js";
 import type { ToolResult } from "../tool-result.js";
@@ -492,21 +492,21 @@ export function registerSymbolTool(server: McpServer, _ctx: ToolContext): Regist
       title: "Ask clangd about a C/C++ symbol",
       description:
         "Compiler-backed symbol intelligence via clangd over the project's compile_commands.json. Answers what a grep cannot: `references` (who actually calls this), `implementations` (what overrides this virtual), `hover` (resolved type plus the doc comment), `call_hierarchy` (incoming callers), `definition`, `document_symbols` (an outline of one file). Give it a `symbol` name — resolved through clangd's index — or an exact `file` + `line` (+ `character`), 1-based. `project` picks pc or idf; by default whichever was built most recently. Needs clangd installed and a build that emitted compile_commands.json (crosspad_build); both are reported as typed errors, never as a hang. The FIRST call on a cold tree can take a minute or two while the background index is built — platform-idf is ~1950 translation units — and later calls are fast. For a plain 'where is X declared' over every repo (including files this build does not compile), crosspad_search_symbols is cheaper.",
-      inputSchema: {
-        action: z.enum(SYMBOL_ACTIONS).default("definition").describe("What to ask clangd (default: definition)"),
-        symbol: z.string().min(1).optional().describe("Symbol name, optionally qualified: 'PadManager' or 'PadManager::handlePadPress'"),
-        file: z.string().optional().describe("Source file — absolute, or relative to the project root. Required for document_symbols"),
-        line: z.number().int().min(1).optional().describe("1-based line, when pointing at an exact position instead of naming a symbol"),
-        character: z.number().int().min(1).default(1).describe("1-based column within `line` (default 1)"),
-        project: z.enum(["pc", "idf"]).optional().describe("Which compilation database to index (default: the most recently built)"),
-        limit: z.number().int().min(1).max(200).default(30).describe("Maximum results (default 30)"),
-      },
-      outputSchema,
+      inputSchema: z.object({
+              action: z.enum(SYMBOL_ACTIONS).default("definition").describe("What to ask clangd (default: definition)"),
+              symbol: z.string().min(1).optional().describe("Symbol name, optionally qualified: 'PadManager' or 'PadManager::handlePadPress'"),
+              file: z.string().optional().describe("Source file — absolute, or relative to the project root. Required for document_symbols"),
+              line: z.number().int().min(1).optional().describe("1-based line, when pointing at an exact position instead of naming a symbol"),
+              character: z.number().int().min(1).default(1).describe("1-based column within `line` (default 1)"),
+              project: z.enum(["pc", "idf"]).optional().describe("Which compilation database to index (default: the most recently built)"),
+              limit: z.number().int().min(1).max(200).default(30).describe("Maximum results (default 30)"),
+            }),
+      outputSchema: z.object(outputSchema),
       annotations: annotationsFor(tierOf(TOOL, {})),
     },
     // `extra` carries the client's AbortSignal; dropping it is what made this
     // tool uncancellable for the minutes a cold index takes.
-    async (args: SymbolArgs, extra?: { signal?: AbortSignal }): Promise<ToolResult> =>
-      crosspadSymbol(args, undefined, undefined, extra?.signal),
+    async (args: SymbolArgs, ctx: ServerContext): Promise<ToolResult> =>
+      crosspadSymbol(args, undefined, undefined, ctx.mcpReq.signal),
   );
 }

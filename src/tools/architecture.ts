@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { getRepos, resolveCrosspadCore } from "../config.js";
 import { git, type GitOpts } from "../utils/git.js";
 import { mapLimit, DEFAULT_CONCURRENCY } from "../utils/async.js";
@@ -301,7 +301,7 @@ export function registerArchitectureTool(server: McpServer, _ctx: ToolContext): 
       outputSchema: O_Architecture,
       annotations: annotationsFor(tierOf(ARCHITECTURE_TOOL, {})),
     },
-    async (rawArgs, extra): Promise<ToolResult> => {
+    async (rawArgs, ctx): Promise<ToolResult> => {
       const parsed = ArchitectureInput.safeParse(rawArgs);
       if (!parsed.success) {
         return jsonResponse({
@@ -314,7 +314,7 @@ export function registerArchitectureTool(server: McpServer, _ctx: ToolContext): 
         });
       }
       try {
-        const outcome = await runArchitecture(parsed.data, { signal: extra?.signal });
+        const outcome = await runArchitecture(parsed.data, { signal: ctx.mcpReq.signal });
         if (!outcome.ok) {
           return jsonResponse({ success: false, action: parsed.data.action, error: { code: "INVALID_ARGS", message: outcome.message } });
         }

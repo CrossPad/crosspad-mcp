@@ -1,7 +1,7 @@
 // Shared MCP result envelope. jsonResponse/ok/err are the v9 helpers lifted
 // from index.ts unchanged; errorResult is the v10 {code,message,hint} shape
 // that every daemon-backed tool returns (spec §2.2 error objects).
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 
 export function jsonResponse(data: object): CallToolResult {
   // Emit structuredContent in addition to text content.

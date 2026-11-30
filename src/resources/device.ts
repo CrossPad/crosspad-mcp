@@ -2,7 +2,7 @@
 // crosspad://device/{id}/console/log. Same registerResource/ResourceTemplate
 // idiom as crosspad://symbols in src/index.ts.
 import fs from "fs";
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { consoleLogs } from "../hil/console-logs.js";
 

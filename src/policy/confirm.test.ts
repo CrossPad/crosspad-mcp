@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import {
   mintToken, verifyToken, consumeToken, resetSpentTokens, canonicalJson,
   requireConfirmation, enforce, confirmationDeclined, policyDenied, CONFIRM_TTL_S,

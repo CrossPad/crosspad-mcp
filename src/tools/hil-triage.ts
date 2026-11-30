@@ -10,9 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { CROSSPAD_HIL_ROOT as HIL_ROOT } from "../config.js";
 import { jsonResponse, errorResult, type ToolResult, ErrorSchema } from "../tool-result.js";
@@ -261,7 +259,7 @@ export function registerHilTriageTool(server: McpServer, ctx: ToolContext): Regi
       outputSchema: O_HilTriage,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async (rawArgs: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>): Promise<ToolResult> => {
+    async (rawArgs: unknown, extra: ServerContext): Promise<ToolResult> => {
       const parsed = InputSchema.safeParse(rawArgs);
       if (!parsed.success) {
         return jsonResponse({
@@ -319,7 +317,7 @@ export function registerHilTriageTool(server: McpServer, ctx: ToolContext): Regi
         const raw = await callTypeSafe(
           { state: buildState(doc, reportPath, args.console_lines), model: args.model, questions: buildQuestions() },
           apiKey,
-          extra.signal,
+          extra.mcpReq.signal,
         );
         const res = ResponseSchema.safeParse(raw);
         if (!res.success) {

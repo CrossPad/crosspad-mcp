@@ -81,9 +81,7 @@ vi.mock("./tools/trace-session.js", () => {
   };
 });
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { crosspadBuild, crosspadKill, crosspadRun } from "./tools/build.js";
 import { crosspadIdfBuild } from "./tools/idf-build.js";
 import { crosspadBuildCheck } from "./tools/build-check.js";
@@ -168,6 +166,12 @@ describe("flat static tool list", () => {
     expect(caps?.tools?.listChanged).toBeFalsy();
   });
 
+  it("parameter descriptions reach the listed JSON schema", async () => {
+    const tools = await withClient(createServer(await loadShared([], {})), async (c) => (await c.listTools()).tools);
+    const input = tools.find((t) => t.name === "crosspad_input")!.inputSchema as { properties: Record<string, { description?: string }> };
+    expect(input.properties.action.description?.length ?? 0).toBeGreaterThan(0);
+  });
+
   it("crosspad_confirm refuses a token for a tool the startup filter left out", async () => {
     const wide = await loadShared(["--toolsets", "all"], {});
     const { token, summary } = (await callTool(createServer(wide), "crosspad_trace",
@@ -183,8 +187,9 @@ describe("flat static tool list", () => {
     const names = await listToolNames(createServer(narrow));
     expect(names).not.toContain("crosspad_flash");
     expect(names).not.toContain("crosspad_confirm");
-    const res = await callTool(createServer(narrow), "crosspad_confirm", { token: "cfm_1_0000000000000000_" + "0".repeat(64), summary: "x" });
-    expect(res.isError).toBe(true);
+    // SDK v2 answers an unknown tool with a JSON-RPC error, where 1.x returned an isError result.
+    await expect(callTool(createServer(narrow), "crosspad_confirm", { token: "cfm_1_0000000000000000_" + "0".repeat(64), summary: "x" }))
+      .rejects.toThrow(/not found/);
   });
 });
 

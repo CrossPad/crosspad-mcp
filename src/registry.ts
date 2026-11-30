@@ -8,7 +8,7 @@
 // The v10 tool modules land across several plan tasks, so they are looked up by
 // specifier at startup rather than statically imported: a module that has not
 // been written yet is skipped, and the server still starts with everything else.
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { ToolsetManager, toolsetOf, toolsetOrder, toolOrder } from "./toolsets.js";
 import type { ToolContext } from "./tool-context.js";
 import { registerTaskTool } from "./tools/task.js";

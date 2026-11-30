@@ -2,9 +2,7 @@
 // raw escape hatch (cdc.transact). System verbs BOOTLOADER_REQUEST / STM_DFU are
 // danger tier: they only run after requireConfirmation().
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import { ReplySchema } from "../hil/schemas.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
@@ -211,7 +209,7 @@ export function registerCdcTool(server: McpServer, ctx: ToolContext): Registered
       if (decision === "confirm") {
         const c = await requireConfirmation(
           server,
-          extra as RequestHandlerExtra<ServerRequest, ServerNotification>,
+          extra as ServerContext,
           TOOL_NAME,
           argsRec,
           summarize(args),
@@ -224,7 +222,7 @@ export function registerCdcTool(server: McpServer, ctx: ToolContext): Registered
         if ("raw" in call) {
           const opArgs: Record<string, unknown> = { ...call.raw };
           if (args.device !== undefined) opArgs.device = args.device;
-          const reply = ReplySchema.parse(await ctx.daemon().request("cdc.transact", opArgs, { signal: extra.signal, timeoutMs: (call.raw.timeout_s ?? 2) * 1000 + 5000 }));
+          const reply = ReplySchema.parse(await ctx.daemon().request("cdc.transact", opArgs, { signal: extra.mcpReq.signal, timeoutMs: (call.raw.timeout_s ?? 2) * 1000 + 5000 }));
           // more_lines: the reply's own continuation lines (" bt:", " exc:", RESET_LOG " #n");
           // absent from a daemon older than crosspad-hil#20.
           return jsonResponse({ success: true, device: args.device, line: reply.line, parsed: reply.parsed, rtt_ms: reply.rtt_ms, more_lines: reply.more_lines, extra_lines: reply.extra_lines, ts: Date.now() });
@@ -234,7 +232,7 @@ export function registerCdcTool(server: McpServer, ctx: ToolContext): Registered
         opArgs.verb = call.verb;
         opArgs.args = call.args;
         const waitS = typeof (call.args as { wait_s?: number }).wait_s === "number" ? (call.args as { wait_s: number }).wait_s : 15;
-        const result = await ctx.daemon().request<unknown>("cdc.verb", opArgs, { signal: extra.signal, timeoutMs: waitS * 1000 + 10_000 });
+        const result = await ctx.daemon().request<unknown>("cdc.verb", opArgs, { signal: extra.mcpReq.signal, timeoutMs: waitS * 1000 + 10_000 });
         return jsonResponse({ success: true, device: args.device, verb: call.verb, result, ts: Date.now() });
       } catch (e) {
         return toolError(e);

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import { McpServer, InMemoryTransport } from "@modelcontextprotocol/server";
+import type { RegisteredTool } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { registerAll, loadV10Registrars, loadV10Modules, V10_MODULES, type ToolRegistrar, type LegacyRegistrar } from "./registry.js";
 import { ToolsetManager, TOOLSETS } from "./toolsets.js";
@@ -13,7 +13,7 @@ const ctx: ToolContext = { policy, daemon: () => { throw new Error("none"); }, j
 function stub(server: McpServer, name: string): RegisteredTool {
   return server.registerTool(
     name,
-    { description: name, inputSchema: { x: z.string().optional() } },
+    { description: name, inputSchema: z.object({ x: z.string().optional() }) },
     async () => ({ content: [{ type: "text", text: name }] }),
   );
 }

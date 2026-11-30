@@ -3,9 +3,7 @@
 // back/start_app/stop_app are one verb each; every action ends with a fresh
 // snapshot (refs are re-minted there) unless return_snapshot=false.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import { HilError } from "../hil/daemon.js";
 import { SnapshotSchema } from "../hil/schemas.js";
 import type { ToolContext } from "../tool-context.js";
@@ -107,7 +105,7 @@ export function registerUiTool(server: McpServer, ctx: ToolContext): RegisteredT
       if (decision === "confirm") {
         const c = await requireConfirmation(
           server,
-          extra as RequestHandlerExtra<ServerRequest, ServerNotification>,
+          extra as ServerContext,
           TOOL_NAME,
           argsRec,
           `crosspad_ui ${args.action} on ${args.device ?? "the only CrossPad"}`,
@@ -116,7 +114,7 @@ export function registerUiTool(server: McpServer, ctx: ToolContext): RegisteredT
         if (c.status === "declined") return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: "declined by the user" } });
       }
       const daemon = ctx.daemon();
-      const signal = extra.signal;
+      const signal = extra.mcpReq.signal;
       const verb = async <T = unknown>(name: string, vargs: Record<string, unknown>, timeoutMs = 15_000): Promise<T> => {
         const opArgs: Record<string, unknown> = {};
         if (args.device !== undefined) opArgs.device = args.device;

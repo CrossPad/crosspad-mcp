@@ -12,7 +12,7 @@
 // parameter. Paths that touch the board outside the daemon (idf.py, the
 // ST-Link) ask `bench.check` first — `benchGate()` below.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { HilError } from "../hil/daemon.js";
 import type { DaemonRequester } from "../hil/select.js";
 import type { ToolContext } from "../tool-context.js";
@@ -137,7 +137,7 @@ export function registerBenchClaimTool(server: McpServer, ctx: ToolContext): Reg
         if (args.ttl_min !== undefined) opArgs.ttl_s = Math.round(args.ttl_min * 60);
         if (args.device) opArgs.device = args.device;
         if (args.force) opArgs.bench_force = true;
-        const r = await daemon.request<Record<string, unknown>>("bench.claim", opArgs, { signal: extra.signal });
+        const r = await daemon.request<Record<string, unknown>>("bench.claim", opArgs, { signal: extra.mcpReq.signal });
         (daemon as HolderSlot).benchHolder = args.holder;
         const hint = r.granted
           ? "You hold the board. Release it with crosspad_bench_release firmware_left='<what is on the board now>' when you are done."
@@ -186,7 +186,7 @@ export function registerBenchReleaseTool(server: McpServer, ctx: ToolContext): R
         const opArgs: Record<string, unknown> = { holder, firmware_left: args.firmware_left };
         if (args.device) opArgs.device = args.device;
         if (args.force) opArgs.bench_force = true;
-        const r = await daemon.request<Record<string, unknown>>("bench.release", opArgs, { signal: extra.signal });
+        const r = await daemon.request<Record<string, unknown>>("bench.release", opArgs, { signal: extra.mcpReq.signal });
         return jsonResponse({ success: true, holder, ...r, ts: Date.now() });
       } catch (e) {
         return toolError(e);
@@ -222,7 +222,7 @@ export function registerBenchStatusTool(server: McpServer, ctx: ToolContext): Re
         const opArgs: Record<string, unknown> = {};
         if (args.device) opArgs.device = args.device;
         if (args.history !== undefined) opArgs.history = args.history;
-        const r = await daemon.request<Record<string, unknown>>("bench.status", opArgs, { signal: extra.signal });
+        const r = await daemon.request<Record<string, unknown>>("bench.status", opArgs, { signal: extra.mcpReq.signal });
         return jsonResponse({
           success: true, ...r, session_holder: (daemon as HolderSlot).benchHolder ?? null, ts: Date.now(),
         });

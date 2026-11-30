@@ -145,7 +145,7 @@ describe("findSubmodulePath / getSubmodulePin / getHead", () => {
 describe("no synchronous subprocess on the request path", () => {
   // spec §3.7 / v10 global constraint: these modules are reached from a tool
   // handler, so a blocking execSync in any of them stalls the whole server and
-  // cannot honour extra.signal.
+  // cannot honour extra.mcpReq.signal.
   const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const CONVERTED = [
     "utils/git.ts",

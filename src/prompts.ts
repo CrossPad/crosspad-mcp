@@ -4,7 +4,7 @@
 // every step, the state check that proves it worked — because on this hardware
 // "the command returned OK" is not evidence: `OK` is not the ack of *your*
 // command under traffic, and the board re-enumerates on reset. Spec §3.4.
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 export interface PromptSpec {

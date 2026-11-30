@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import { McpServer, InMemoryTransport } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { TOOLSETS, ToolsetManager, parseToolsets, hasReadOnlyFlag, toolsetOf } from "./toolsets.js";
 import type { Policy } from "./policy/policy.js";
@@ -15,7 +14,7 @@ function stubAll(server: McpServer, manager: ToolsetManager): void {
     for (const name of names) {
       manager.register(name, toolset, () => server.registerTool(
         name,
-        { description: `stub ${name}`, inputSchema: { action: z.string().optional() } },
+        { description: `stub ${name}`, inputSchema: z.object({ action: z.string().optional() }) },
         async () => ({ content: [{ type: "text", text: name }] }),
       ));
     }
@@ -86,11 +85,9 @@ describe("ToolsetManager", () => {
     expect(m.hiddenTools()).toContain("crosspad_flash");
     expect(m.hiddenTools()).toContain("crosspad_commit");
     expect(m.toolFor("crosspad_flash")).toBeUndefined();
-    // calling a hidden tool is an error, not a silent no-op. (The SDK 1.29
-    // client surfaces "tool not found" as isError rather than rejecting.)
-    const denied = await c.client.callTool({ name: "crosspad_flash", arguments: {} });
-    expect(denied.isError).toBe(true);
-    expect(JSON.stringify(denied.content)).toContain("not found");
+    // calling a hidden tool is an error, not a silent no-op. (SDK v2 rejects with
+    // a JSON-RPC "tool not found" error; 1.x returned it as an isError result.)
+    await expect(c.client.callTool({ name: "crosspad_flash", arguments: {} })).rejects.toThrow(/not found/);
   });
 
   it("order is deterministic across two servers", async () => {

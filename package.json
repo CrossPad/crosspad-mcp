@@ -34,7 +34,7 @@
   },
   "license": "GPL-3.0-or-later",
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
     "build": "tsc",
@@ -46,11 +46,13 @@
     "typecheck:eval": "tsc -p tsconfig.eval.json --noEmit"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
     "ws": "^8.21.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
     "@types/node": "^22.0.0",
     "@types/ws": "^8.18.1",
     "typescript": "^5.7.0",
@@ -58,9 +60,6 @@
   },
   "overrides": {
     "hono": "^4.12.21",
-    "ip-address": "^10.1.1",
-    "postcss": "^8.5.10",
-    "qs": "^6.15.2",
-    "fast-uri": "^3.1.2"
+    "postcss": "^8.5.10"
   }
 }

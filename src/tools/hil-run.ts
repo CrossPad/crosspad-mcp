@@ -6,9 +6,7 @@
 // minutes, so they run as jobs and the report comes back with its artifacts as
 // links rather than inlined. Spec §3.1 (toolset `hil`), §3.2.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { ScenarioInfoSchema } from "../hil/schemas.js";
 import { jsonResponse, errorResult, type ToolResult, ErrorSchema } from "../tool-result.js";
@@ -99,7 +97,7 @@ export function registerHilRunTool(server: McpServer, ctx: ToolContext): Registe
     },
     async (
       rawArgs: unknown,
-      extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+      extra: ServerContext,
     ): Promise<ToolResult> => {
       const parsed = InputSchema.safeParse(rawArgs);
       if (!parsed.success) {
@@ -113,7 +111,7 @@ export function registerHilRunTool(server: McpServer, ctx: ToolContext): Registe
         });
       }
       const args = parsed.data;
-      const signal = extra.signal;
+      const signal = extra.mcpReq.signal;
       const daemon = ctx.daemon();
 
       // The policy engine decides for every call, not only the ones this file

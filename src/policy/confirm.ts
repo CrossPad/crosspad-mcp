@@ -13,9 +13,7 @@ import { z } from "zod";
 // board, or a server restart invalidates it. It is also good for exactly one
 // call: see `consumeToken`.
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { CallToolResult, ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, CallToolResult, ServerContext } from "@modelcontextprotocol/server";
 import { jsonResponse, errorResult } from "../response.js";
 import { decide, type Policy, type PolicyMode } from "./policy.js";
 
@@ -249,7 +247,7 @@ function logElicitation(tool: string, note: ElicitationNote): void {
 
 export async function requireConfirmation(
   server: McpServer,
-  extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+  extra: ServerContext,
   tool: string,
   args: Record<string, unknown>,
   summary: string,
@@ -338,7 +336,7 @@ export function policyDenied(tool: string, mode: PolicyMode): CallToolResult {
  */
 export async function enforce(
   server: McpServer,
-  extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+  extra: ServerContext,
   policy: Policy,
   tool: string,
   args: Record<string, unknown>,

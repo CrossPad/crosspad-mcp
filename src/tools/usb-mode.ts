@@ -5,7 +5,7 @@
 // SysEx (0x1B) plus a re-enumeration wait, both owned by usbmode.py; this tool
 // only names the device and reports which ports came back.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { DeviceSchema, type Device } from "../hil/schemas.js";
 import { HilError } from "../hil/daemon.js";
 import { listHilDevices, pickDevice } from "../hil/select.js";
@@ -111,7 +111,7 @@ export function registerUsbModeTool(server: McpServer, ctx: ToolContext): Regist
       }
       try {
         if (args.action === "get") {
-          const devices = await listHilDevices(ctx.daemon(), extra.signal);
+          const devices = await listHilDevices(ctx.daemon(), extra.mcpReq.signal);
           const d = pickDevice(devices, args.device);
           return jsonResponse({ success: true, action: "get", device: d.id, mode: d.usb_mode, ports: usbModeRow(d), ts: Date.now() });
         }
@@ -121,7 +121,7 @@ export function registerUsbModeTool(server: McpServer, ctx: ToolContext): Regist
         const opArgs: Record<string, unknown> = { mode: args.mode, wait: args.wait ?? true };
         if (args.device !== undefined) opArgs.device = args.device;
         const refreshed = DeviceSchema.parse(
-          await ctx.daemon().request<unknown>("usbmode.set", opArgs, { signal: extra.signal, timeoutMs: 45_000 }),
+          await ctx.daemon().request<unknown>("usbmode.set", opArgs, { signal: extra.mcpReq.signal, timeoutMs: 45_000 }),
         );
         return jsonResponse({
           success: true,

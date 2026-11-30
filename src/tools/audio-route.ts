@@ -14,7 +14,7 @@
  */
 
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { HilError } from "../hil/daemon.js";
 import { listHilDevices, pickDevice, type DaemonRequester } from "../hil/select.js";
 import type { ToolContext } from "../tool-context.js";
@@ -238,7 +238,7 @@ export function registerAudioRouteTool(server: McpServer, ctx: ToolContext): Reg
       }
       const daemon = ctx.daemon();
       if (args.action === "query") {
-        return jsonResponse({ ...(await crosspadAudioRouteQuery(daemon, args.device, extra.signal)) });
+        return jsonResponse({ ...(await crosspadAudioRouteQuery(daemon, args.device, extra.mcpReq.signal)) });
       }
       return jsonResponse({
         ...(await crosspadAudioRouteSet(daemon, args.device, {
@@ -248,7 +248,7 @@ export function registerAudioRouteTool(server: McpServer, ctx: ToolContext): Reg
           dac_output: args.dac_output,
           volume: args.volume,
           mute: args.mute,
-        }, extra.signal)),
+        }, extra.mcpReq.signal)),
       });
     },
   );

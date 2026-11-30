@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { fakeServer, fakeExtra } from "../testing/fake-server.js";
 import { requireConfirmation, resetPending, resetSpentTokens, CONFIRM_TTL_S, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
 import { registerConfirmTool, TOOL_NAME } from "./confirm-tool.js";
@@ -21,10 +21,10 @@ function ctx(): ToolContext {
 function registerDanger(server: McpServer, ran: Array<Record<string, unknown>>): RegisteredTool {
   return server.registerTool("crosspad_fake_flash", {
     description: "fake",
-    inputSchema: { file: z.string(), confirm_token: z.string().optional() },
-    outputSchema: { success: z.boolean(), flashed: z.string().optional(), ...CONFIRMATION_OUTPUT },
-  }, async (args: any, extra: any) => {
-    const c = await requireConfirmation(server, extra, "crosspad_fake_flash", args,
+    inputSchema: z.object({ file: z.string(), confirm_token: z.string().optional() }),
+    outputSchema: z.object({ success: z.boolean(), flashed: z.string().optional(), ...CONFIRMATION_OUTPUT }),
+  }, async (args: any, ctx: any) => {
+    const c = await requireConfirmation(server, ctx, "crosspad_fake_flash", args,
       `Flash ${args.file} to dev_a002`, "dev_a002");
     if (c.status === "token") return c.result as any;
     if (c.status === "declined") return { content: [], structuredContent: { success: false } } as any;

@@ -5,7 +5,7 @@
 // it, cached for KNOWLEDGE_TTL_MS because the payloads cannot change while the
 // daemon process lives — so a daemon restart has to clear the cache, or the
 // scenario catalog the restart was meant to refresh stays stale for an hour.
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { ScenarioInfoSchema } from "../hil/schemas.js";
 

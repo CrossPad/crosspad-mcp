@@ -1,7 +1,7 @@
 // Toolsets: the grouping of tools and the startup filter. Every tool is listed
 // from the start (a server's tool set must not vary per connection); --toolsets /
 // CROSSPAD_TOOLSETS and --read-only only narrow it before the first tools/list.
-import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { RegisteredTool } from "@modelcontextprotocol/server";
 import { decide, type Policy } from "./policy/policy.js";
 
 // Key order is the tools/list order; tool order within a set is fixed too.

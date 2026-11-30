@@ -2,9 +2,7 @@
 // fallback for clients without the tasks capability (spec §3.1/§3.5). Same
 // registry, same handles, same states as the SDK task path.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { jsonResponse, errorResult, type ToolResult } from "../tool-result.js";
 import { decide } from "../policy/policy.js";
@@ -84,7 +82,7 @@ export function registerTaskTool(server: McpServer, ctx: ToolContext): Registere
       if (decision === "confirm") {
         const c = await requireConfirmation(
           server,
-          extra as RequestHandlerExtra<ServerRequest, ServerNotification>,
+          extra as ServerContext,
           TOOL,
           argRec,
           `${TOOL} ${input.action}${input.action === "list" ? "" : " " + input.task}`,

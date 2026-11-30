@@ -3,7 +3,7 @@
 // remote `stats` command mapped onto the same Snapshot shape (ui is null there
 // until the sim grows ENC_GROUP — spec §11).
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { SnapshotSchema, type Snapshot } from "../hil/schemas.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
@@ -193,7 +193,7 @@ export function registerSnapshotTool(server: McpServer, ctx: ToolContext): Regis
       try {
         const snap = args.target === "sim"
           ? await takeSimSnapshot(ctx, args.diff_from)
-          : await takeDeviceSnapshot(ctx, args.device, args.include, args.diff_from, extra.signal);
+          : await takeDeviceSnapshot(ctx, args.device, args.include, args.diff_from, extra.mcpReq.signal);
         return jsonResponse({ success: true, ...snap });
       } catch (e) {
         return codedError(e);

@@ -343,7 +343,7 @@ describe("crosspad_symbol cancellation", () => {
     expect(seen).toEqual([ac.signal, ac.signal]);
   });
 
-  it("the registered callback forwards extra.signal", async () => {
+  it("the registered callback forwards extra.mcpReq.signal", async () => {
     // The registration used to be `async (args) => crosspadSymbol(args)`, which
     // silently threw `extra` — and with it the only handle a client has on a
     // call that runs for minutes.
@@ -366,7 +366,7 @@ describe("crosspad_symbol cancellation", () => {
       const h = fs2();
       register(h.server, {} as ToolContext);
       const ac = new AbortController();
-      await h.tools.get("crosspad_symbol")!.cb({ symbol: "PadManager" }, { ...fakeExtra(), signal: ac.signal });
+      await h.tools.get("crosspad_symbol")!.cb({ symbol: "PadManager" }, { mcpReq: { ...fakeExtra().mcpReq, signal: ac.signal } });
       expect(seen).toBe(ac.signal);
     } finally {
       vi.doUnmock("../utils/clangd.js");

@@ -6,9 +6,7 @@
 // (a capture taken without resuming it is silent), and the path worth recording
 // is the DAC→ADC loop, not the built-in mics. Spec §3.2, §5.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { jsonResponse, errorResult, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
@@ -105,7 +103,7 @@ export function registerCaptureTool(server: McpServer, ctx: ToolContext): Regist
       outputSchema: O_Capture,
       annotations: annotationsFor(tierOf(CAPTURE, { action: "start" })),
     },
-    async (rawArgs: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>): Promise<ToolResult> => {
+    async (rawArgs: unknown, extra: ServerContext): Promise<ToolResult> => {
       const parsed = CaptureInput.safeParse(rawArgs);
       if (!parsed.success) {
         return jsonResponse({
@@ -118,7 +116,7 @@ export function registerCaptureTool(server: McpServer, ctx: ToolContext): Regist
         });
       }
       const args = parsed.data;
-      const signal = extra.signal;
+      const signal = extra.mcpReq.signal;
       const daemon = ctx.daemon();
 
       try {
@@ -197,18 +195,18 @@ export function registerAnalyzeTool(server: McpServer, ctx: ToolContext): Regist
       title: "Analyse a recording",
       description:
         "Offline analysis of a WAV — touches no hardware. onset: did the hits land, and when (pass the times you played as `expected`)? click: are there glitches in the render? silence: is this path dead? multitone: does the loopback reproduce the tones? velocity: does loudness track velocity monotonically? psd: spectral content and sidebands. Pair it with crosspad_capture to check that what you played actually came out.",
-      inputSchema: {
-        kind: z.enum(KINDS).describe("What question to ask of the recording"),
-        wav: z.string().describe("Path to the WAV, as returned by crosspad_capture stop"),
-        expected: z.unknown().optional().describe("onset/velocity: what you played — the schedule (ms) or the velocity list"),
-        options: z.record(z.string(), z.unknown()).optional().describe("Kind-specific thresholds, e.g. {tolerance_ms: 40}"),
-      },
-      outputSchema: O_Analyze,
+      inputSchema: z.object({
+              kind: z.enum(KINDS).describe("What question to ask of the recording"),
+              wav: z.string().describe("Path to the WAV, as returned by crosspad_capture stop"),
+              expected: z.unknown().optional().describe("onset/velocity: what you played — the schedule (ms) or the velocity list"),
+              options: z.record(z.string(), z.unknown()).optional().describe("Kind-specific thresholds, e.g. {tolerance_ms: 40}"),
+            }),
+      outputSchema: z.object(O_Analyze),
       annotations: annotationsFor(tierOf(ANALYZE, {})),
     },
     async (
       args: { kind: string; wav: string; expected?: unknown; options?: Record<string, unknown> },
-      extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+      extra: ServerContext,
     ): Promise<ToolResult> => {
       try {
         // Spec §4.3: `wav` names a file this host reads and reports on.
@@ -221,7 +219,7 @@ export function registerAnalyzeTool(server: McpServer, ctx: ToolContext): Regist
             ...(args.expected !== undefined ? { expected: args.expected } : {}),
             ...(args.options ? { options: args.options } : {}),
           },
-          { signal: extra.signal, timeoutMs: 120_000 },
+          { signal: extra.mcpReq.signal, timeoutMs: 120_000 },
         );
         return jsonResponse({ success: true, kind: args.kind, wav: args.wav, verdict: r, ts: Date.now() });
       } catch (e) {

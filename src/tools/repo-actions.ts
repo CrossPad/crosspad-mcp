@@ -11,7 +11,7 @@ import path from "path";
 import { getRepos, CROSSPAD_PC_ROOT, CROSSPAD_IDF_ROOT, findVendoredCopies, VendoredCopy } from "../config.js";
 import { runArgvStream } from "../utils/exec.js";
 
-/** Cancellation for the mutating repo operations (from the tool's extra.signal). */
+/** Cancellation for the mutating repo operations (from the tool's extra.mcpReq.signal). */
 export interface RepoActionOpts {
   signal?: AbortSignal;
 }

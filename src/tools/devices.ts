@@ -2,7 +2,7 @@
 // Output is a superset of v9 (port / vid / pid / is_crosspad / kind) on top of the
 // contract's Device dict, so existing prompts that read `devices[].port` keep working.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { DeviceSchema, type Device } from "../hil/schemas.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
@@ -64,8 +64,8 @@ export function registerDevicesTool(server: McpServer, ctx: ToolContext): Regist
     {
       description:
         "[ESP HW] List connected CrossPads as seen by the crosspad-hil daemon: id (dev_xxxx, stable per USB serial), usb_mode (default|audio|bootloader|unknown), and every port role (cdc, console=STM VCP, esp_midi, stm_midi, uac2, bootloader). `kind` keeps the v9 meaning: 'esp-native' (rev <2.0) or 'stm-bridge' (rev 2.0, STM32 composite CDC+MIDI). `selected` is set when exactly one device would be chosen implicitly by every other tool.",
-      inputSchema: {},
-      outputSchema: O_DevicesV10,
+      inputSchema: z.object({}),
+      outputSchema: z.object(O_DevicesV10),
       annotations: annotationsFor(tierOf(TOOL_NAME, {})),
     },
     async (_args, extra): Promise<ToolResult> => {
@@ -73,7 +73,7 @@ export function registerDevicesTool(server: McpServer, ctx: ToolContext): Regist
         return jsonResponse({ success: false, error: { code: "HIDDEN", message: `${TOOL_NAME} is hidden by policy` } });
       }
       try {
-        const raw = await ctx.daemon().request<{ devices: unknown[] }>("devices.list", {}, { signal: extra.signal });
+        const raw = await ctx.daemon().request<{ devices: unknown[] }>("devices.list", {}, { signal: extra.mcpReq.signal });
         const devices = raw.devices.map((d) => toV10DeviceRow(DeviceSchema.parse(d)));
         const selected = selectedId(devices);
         return jsonResponse({

@@ -8,7 +8,7 @@
 // prompt shows the token's summary. One token, one call, 120 s, bound to the
 // exact arguments it was issued for.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { peekPending, takePending } from "../policy/confirm.js";
@@ -35,13 +35,13 @@ export function registerConfirmTool(server: McpServer, ctx: ToolContext,
         "first: this tool is marked destructive, so the client shows its own permission prompt " +
         "with the summary, and approving that prompt is the confirmation. The token is good once, " +
         "for 120 s, for exactly the arguments it was issued for; it returns the action's own result.",
-      inputSchema: {
-        token: z.string().regex(/^cfm_\d+_[0-9a-f]{16}_[0-9a-f]{64}$/)
-          .describe("confirmation.token from the confirmation_required result"),
-        summary: z.string().min(1)
-          .describe("confirmation.summary from the same result, word for word: the permission " +
-                    "prompt shows it to the person approving, and it must match the action"),
-      },
+      inputSchema: z.object({
+              token: z.string().regex(/^cfm_\d+_[0-9a-f]{16}_[0-9a-f]{64}$/)
+                .describe("confirmation.token from the confirmation_required result"),
+              summary: z.string().min(1)
+                .describe("confirmation.summary from the same result, word for word: the permission " +
+                          "prompt shows it to the person approving, and it must match the action"),
+            }),
       annotations: {
         title: "Confirm a CrossPad danger-tier action",
         readOnlyHint: false,

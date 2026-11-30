@@ -9,7 +9,7 @@ import fs from "fs";
 import { createHash } from "crypto";
 import path from "path";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { HilError } from "../hil/daemon.js";
 import { BootResultSchema, type BootResult, type Device } from "../hil/schemas.js";
 import { listHilDevices, pickDevice, roleOfPort, type DaemonRequester } from "../hil/select.js";
@@ -536,7 +536,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
         } else {
           let deviceError: HilError | undefined;
           try {
-            device = pickDevice(await listHilDevices(daemon, extra.signal), args.device);
+            device = pickDevice(await listHilDevices(daemon, extra.mcpReq.signal), args.device);
           } catch (e) {
             deviceError = e instanceof HilError ? e : new HilError("NO_DEVICE", e instanceof Error ? e.message : String(e));
           }
@@ -572,7 +572,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
         // the STM methods never pass through a daemon op, so this is their check.
         try {
           const how = args.target === "stm" ? args.method : args.transport;
-          await benchGate(daemon, `crosspad_flash ${args.target} ${how}`, device?.id, extra.signal);
+          await benchGate(daemon, `crosspad_flash ${args.target} ${how}`, device?.id, extra.mcpReq.signal);
         } catch (e) {
           if (!(e instanceof HilError)) throw e;
           return jsonResponse({ success: false, preflight, error: e.toJSON() });

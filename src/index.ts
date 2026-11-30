@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 import { installClangdShutdownHook } from "./utils/clangd.js";
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
+import type { RegisteredTool, CallToolResult, ToolAnnotations, LoggingLevel, ServerContext } from "@modelcontextprotocol/server";
 import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "http";
 import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import { z } from "zod";
@@ -12,9 +13,6 @@ import { z } from "zod";
 // release unreviewable); registerLegacy() captures them so registerAll() can
 // file each into its toolset.
 import { jsonResponse, ok, err } from "./response.js";
-import type { RegisteredTool, ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { AnySchema, ZodRawShapeCompat } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { decide, loadPolicy } from "./policy/policy.js";
 import { CONFIRMATION_OUTPUT, requireConfirmation } from "./policy/confirm.js";
 import type { LegacyRegistrar } from "./registry.js";
@@ -70,8 +68,6 @@ import { getDashboard, openInBrowser, buildUiUrl } from "./tools/trace-webui.js"
 import { writeCsv } from "./tools/trace-export.js";
 
 import type { OnLine } from "./utils/exec.js";
-import type { LoggingLevel } from "@modelcontextprotocol/sdk/types.js";
-
 // Server instructions — MCP clients prepend these to the LLM system prompt.
 // This is the *primary* mechanism by which a Claude session "knows" to pick
 // crosspad_* tools when working inside any CrossPad repo. CLAUDE.md and memory
@@ -132,23 +128,18 @@ export async function loadShared(
   return { ctx, modules: await loadV10Modules(), enabledToolsets: parseToolsets(argv, env), readOnly };
 }
 
-/**
- * McpServer declares tools.listChanged: true when its first tool is registered.
- * The list is fixed for the connection, so declare it false: capabilities merge
- * (public registerCapabilities), and a later value wins. Call after registerAll()
- * and before connect().
- */
-function declareStaticToolList(server: McpServer): void {
-  server.server.registerCapabilities({ tools: { listChanged: false } });
-}
-
 /** A fresh McpServer with every tool, resource and prompt registered on it. */
 export function createServer(shared: SharedState): McpServer {
+  return buildServer(shared).server;
+}
+
+/** createServer plus the one-line startup summary, which main() prints once per process. */
+function buildServer(shared: SharedState): { server: McpServer; startupLine: string } {
 const toolContext = shared.ctx;
 const policy = toolContext.policy;
 const server = new McpServer(
   { name: "crosspad", version },
-  { capabilities: { logging: {}, resources: {}, prompts: {} }, instructions: SERVER_INSTRUCTIONS }
+  { capabilities: { logging: {}, tools: { listChanged: false }, resources: {}, prompts: {} }, instructions: SERVER_INSTRUCTIONS }
 );
 
 // Which client this is and what it says it can do: the confirmation path depends
@@ -166,9 +157,10 @@ server.server.oninitialized = () => {
 // registerAll() file each one into its toolset (spec §3.1) without moving
 // 1 200 lines, and register them in TOOLSETS order.
 const legacyTools = new Map<string, LegacyRegistrar>();
+type ZodRawShape = Record<string, z.ZodType>;
 function registerLegacy<
-  OutputArgs extends ZodRawShapeCompat | AnySchema,
-  InputArgs extends undefined | ZodRawShapeCompat | AnySchema = undefined,
+  InputArgs extends ZodRawShape,
+  OutputArgs extends ZodRawShape,
 >(
   name: string,
   config: {
@@ -179,11 +171,11 @@ function registerLegacy<
     annotations?: ToolAnnotations;
     _meta?: Record<string, unknown>;
   },
-  cb: ToolCallback<InputArgs>,
+  cb: (args: z.infer<z.ZodObject<InputArgs>>, ctx: ServerContext) => CallToolResult | Promise<CallToolResult>,
 ): { update: RegisteredTool["update"] } {
   // Deferred: registerAll() registers every tool in one pass, in TOOLSETS order.
   let tool: RegisteredTool | undefined;
-  legacyTools.set(name, (srv) => (tool = srv.registerTool<OutputArgs, InputArgs>(name, config, cb)));
+  legacyTools.set(name, (srv) => (tool = srv.registerTool<InputArgs, OutputArgs>(name, config, cb as never)));
   // update() only means something once the tool exists (handlers run after that).
   return { update: (u) => tool?.update(u) };
 }
@@ -204,16 +196,16 @@ function makeStreamLogger(logger: string): OnLine {
  * Lines remain on the logging channel for diagnostics; progress is the
  * spec-compliant signal for "still working."
  */
-function makeProgressLogger(logger: string, extra: any): OnLine {
+function makeProgressLogger(logger: string, extra: ServerContext): OnLine {
   const stream = makeStreamLogger(logger);
-  const token = extra?._meta?.progressToken as string | number | undefined;
+  const token = extra.mcpReq._meta?.progressToken as string | number | undefined;
   if (token === undefined || token === null) return stream;
   let counter = 0;
   return (s, line) => {
     stream(s, line);
     counter++;
-    extra
-      .sendNotification({
+    extra.mcpReq
+      .notify({
         method: "notifications/progress",
         params: { progressToken: token, progress: counter, message: line.slice(0, 200) },
       })
@@ -581,22 +573,22 @@ registerLegacy(
     outputSchema: O_Build,
     annotations: ANN_DESTRUCTIVE,
   },
-  async ({ platform, mode, build_type, board }, extra: any) => {
+  async ({ platform, mode, build_type, board }, extra: ServerContext) => {
     if (platform === "pc") {
       if (mode === "fullclean") return err("mode='fullclean' is IDF-only. PC supports: incremental, clean, reconfigure.");
       const onLine = makeProgressLogger("build-pc", extra);
-      return jsonResponse(await crosspadBuild(mode as "incremental" | "clean" | "reconfigure", onLine, build_type, extra.signal));
+      return jsonResponse(await crosspadBuild(mode as "incremental" | "clean" | "reconfigure", onLine, build_type, extra.mcpReq.signal));
     }
     if (platform === "stm") {
       if (mode === "fullclean") return err("mode='fullclean' is IDF-only. STM supports: incremental, clean, reconfigure.");
       const onLine = makeProgressLogger("build-stm", extra);
-      return jsonResponse(await crosspadStmBuild(mode as "incremental" | "clean" | "reconfigure", onLine, build_type, extra.signal));
+      return jsonResponse(await crosspadStmBuild(mode as "incremental" | "clean" | "reconfigure", onLine, build_type, extra.mcpReq.signal));
     }
     // idf
     if (mode === "reconfigure") return err("mode='reconfigure' is PC/STM-only. IDF supports: incremental, clean, fullclean.");
     const idfMode = mode === "incremental" ? "build" : mode;
     const onLine = makeProgressLogger("build-idf", extra);
-    return jsonResponse(await crosspadIdfBuild(idfMode as "build" | "fullclean" | "clean", onLine, extra.signal, board));
+    return jsonResponse(await crosspadIdfBuild(idfMode as "build" | "fullclean" | "clean", onLine, extra.mcpReq.signal, board));
   }
 );
 
@@ -673,7 +665,7 @@ registerLegacy(
     outputSchema: O_BuildCheck,
     annotations: ANN_READ_ONLY,
   },
-  async (_args: unknown, extra: any) => jsonResponse({ success: true, exe_path: _BIN_EXE, ...(await crosspadBuildCheck({ signal: extra?.signal })) })
+  async (_args: unknown, extra: ServerContext) => jsonResponse({ success: true, exe_path: _BIN_EXE, ...(await crosspadBuildCheck({ signal: extra.mcpReq.signal })) })
 );
 
 registerLegacy(
@@ -698,19 +690,19 @@ registerLegacy(
     outputSchema: O_Log,
     annotations: ANN_READ_ONLY,
   },
-  async ({ target, port, timeout_seconds, max_lines, filter, reset_to_boot }, extra: any) => {
+  async ({ target, port, timeout_seconds, max_lines, filter, reset_to_boot }, extra: ServerContext) => {
     if (target === "pc") {
       if (port) return err("Field 'port' is not used when target='pc'.");
       if (filter) return err("Field 'filter' is not used when target='pc'.");
       const onLine = makeProgressLogger("log-pc", extra);
       return jsonResponse({
-        ...(await crosspadLog(timeout_seconds ?? 5, max_lines ?? 200, onLine, extra.signal)),
+        ...(await crosspadLog(timeout_seconds ?? 5, max_lines ?? 200, onLine, extra.mcpReq.signal)),
       });
     }
     // target === "idf"
     const onLine = makeProgressLogger("log-idf", extra);
     return jsonResponse({
-      ...(await crosspadIdfMonitor(port, timeout_seconds ?? 10, max_lines ?? 500, filter, onLine, extra.signal, reset_to_boot ?? false)),
+      ...(await crosspadIdfMonitor(port, timeout_seconds ?? 10, max_lines ?? 500, filter, onLine, extra.mcpReq.signal, reset_to_boot ?? false)),
     });
   }
 );
@@ -772,7 +764,7 @@ function summarizeTrace(a: Record<string, unknown>): string {
 /** crosspad_trace actions that attach to the board over SWD. */
 const TRACE_BOARD_ACTIONS = new Set(["start", "write", "call", "device_state"]);
 
-async function gateTrace(rawArgs: Record<string, unknown>, extra: any): Promise<CallToolResult | null> {
+async function gateTrace(rawArgs: Record<string, unknown>, extra: ServerContext): Promise<CallToolResult | null> {
   const action = String(rawArgs.action);
   const decision = decide(policy, "crosspad_trace", rawArgs);
   if (decision === "allow") return null;
@@ -838,14 +830,14 @@ registerLegacy(
     // see that, even though most actions here only read.
     annotations: ANN_DESTRUCTIVE_OPEN,
   },
-  async (rawTraceArgs: any, extra: any) => {
+  async (rawTraceArgs: any, extra: ServerContext) => {
     const blocked = await gateTrace(rawTraceArgs as Record<string, unknown>, extra);
     if (blocked) return blocked;
     if (TRACE_BOARD_ACTIONS.has(String(rawTraceArgs.action))) {
       // The ST-Link session is outside the crosspad-hil daemon, so it asks the
       // bench lease itself: another session may be mid-test or mid-DFU.
       try {
-        await benchGate(getHilDaemon(), `crosspad_trace ${rawTraceArgs.action}`, undefined, extra?.signal);
+        await benchGate(getHilDaemon(), `crosspad_trace ${rawTraceArgs.action}`, undefined, extra.mcpReq.signal);
       } catch (e) {
         if (!(e instanceof HilError)) throw e;
         return err(`${e.code}: ${e.message}${e.hint ? ` — ${e.hint}` : ""}`, { action: rawTraceArgs.action });
@@ -866,7 +858,7 @@ registerLegacy(
         return ok({ action, key, file_path: "~/.config/crosspad-mcp/config.json" });
       }
       case "symbols": {
-        const r = await listSymbols(query, undefined, extra.signal);
+        const r = await listSymbols(query, undefined, extra.mcpReq.signal);
         if (!r.success) return err(r.error ?? "symbol resolution failed", { action });
         return ok({ action, symbols: r.symbols });
       }
@@ -996,7 +988,7 @@ registerLegacy(
         return ok({ action, file_path: csvPath });
       }
       case "device_state": {
-        const r = await getDeviceState(extra.signal);
+        const r = await getDeviceState(extra.mcpReq.signal);
         if (!r.success) return err(r.error ?? "device_state read failed", { action });
         // Pack regs/decoded into `stats` (a schema field) so they survive
         // outputSchema validation — O_Trace has no top-level regs/decoded keys.
@@ -1067,9 +1059,9 @@ registerLegacy(
     outputSchema: O_Test,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   },
-  async ({ filter, list_only, labels }, extra: any) => {
+  async ({ filter, list_only, labels }, extra: ServerContext) => {
     const onLine = makeProgressLogger("test", extra);
-    return jsonResponse((await crosspadTest(filter, list_only, onLine, extra.signal, labels)));
+    return jsonResponse((await crosspadTest(filter, list_only, onLine, extra.mcpReq.signal, labels)));
   }
 );
 
@@ -1274,7 +1266,7 @@ const settingsGetTool = registerLegacy(
     const live = settingsCategories();
     if (live.join(" ") !== publishedSettingsCategories.join(" ")) {
       publishedSettingsCategories = live;
-      settingsGetTool.update({ paramsSchema: settingsCategoryParams(live) });
+      settingsGetTool.update({ paramsSchema: z.object(settingsCategoryParams(live)) });
     }
     return jsonResponse(await crosspadSettingsGet(category, port));
   }
@@ -1309,7 +1301,7 @@ registerLegacy(
     outputSchema: O_RepoStatus,
     annotations: ANN_READ_ONLY,
   },
-  async (_args: unknown, extra: any) => jsonResponse({ success: true, ...(await crosspadReposStatus({ signal: extra?.signal })) })
+  async (_args: unknown, extra: ServerContext) => jsonResponse({ success: true, ...(await crosspadReposStatus({ signal: extra.mcpReq.signal })) })
 );
 
 registerLegacy(
@@ -1325,8 +1317,8 @@ registerLegacy(
     outputSchema: O_RepoDiff,
     annotations: ANN_READ_ONLY,
   },
-  async ({ submodule, parent }, extra: any) =>
-    jsonResponse({ success: true, ...(await crosspadDiffCore(submodule, parent, { signal: extra?.signal })) })
+  async ({ submodule, parent }, extra: ServerContext) =>
+    jsonResponse({ success: true, ...(await crosspadDiffCore(submodule, parent, { signal: extra.mcpReq.signal })) })
 );
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1345,8 +1337,8 @@ registerLegacy(
     outputSchema: O_SubmoduleUpdate,
     annotations: ANN_DESTRUCTIVE_OPEN,
   },
-  async ({ submodule, repo, branch }, extra: any) =>
-    jsonResponse(await crosspadSubmoduleUpdate(submodule, repo, branch, { signal: extra?.signal }))
+  async ({ submodule, repo, branch }, extra: ServerContext) =>
+    jsonResponse(await crosspadSubmoduleUpdate(submodule, repo, branch, { signal: extra.mcpReq.signal }))
 );
 
 registerLegacy(
@@ -1362,8 +1354,8 @@ registerLegacy(
     outputSchema: O_Commit,
     annotations: ANN_DESTRUCTIVE,
   },
-  async ({ repo, message, files }, extra: any) =>
-    jsonResponse(await crosspadCommit(repo, message, files, { signal: extra?.signal }))
+  async ({ repo, message, files }, extra: ServerContext) =>
+    jsonResponse(await crosspadCommit(repo, message, files, { signal: extra.mcpReq.signal }))
 );
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1388,8 +1380,8 @@ registerLegacy(
     outputSchema: O_SearchSymbols,
     annotations: ANN_READ_ONLY,
   },
-  async ({ query, kind, repos, max_results, context_lines, include_vendored }, extra: any) =>
-    jsonResponse({ success: true, ...(await crosspadSearchSymbols(query, kind, repos, max_results, context_lines, include_vendored, { signal: extra?.signal })) })
+  async ({ query, kind, repos, max_results, context_lines, include_vendored }, extra: ServerContext) =>
+    jsonResponse({ success: true, ...(await crosspadSearchSymbols(query, kind, repos, max_results, context_lines, include_vendored, { signal: extra.mcpReq.signal })) })
 );
 
 registerLegacy(
@@ -1400,7 +1392,7 @@ registerLegacy(
     outputSchema: O_Architecture,
     annotations: ANN_READ_ONLY,
   },
-  async (_args: unknown, extra: any) => jsonResponse({ success: true, ...(await crosspadInterfaces("list", { signal: extra?.signal })) })
+  async (_args: unknown, extra: ServerContext) => jsonResponse({ success: true, ...(await crosspadInterfaces("list", { signal: extra.mcpReq.signal })) })
 );
 
 registerLegacy(
@@ -1427,7 +1419,7 @@ registerLegacy(
     outputSchema: O_Architecture,
     annotations: ANN_READ_ONLY,
   },
-  async (_args: unknown, extra: any) => jsonResponse({ success: true, ...(await crosspadInterfaces("capabilities", { signal: extra?.signal })) })
+  async (_args: unknown, extra: ServerContext) => jsonResponse({ success: true, ...(await crosspadInterfaces("capabilities", { signal: extra.mcpReq.signal })) })
 );
 
 registerLegacy(
@@ -1440,8 +1432,8 @@ registerLegacy(
     outputSchema: O_AppsSource,
     annotations: ANN_READ_ONLY,
   },
-  async ({ platform }, extra: any) =>
-    jsonResponse({ success: true, apps: await crosspadApps(platform, { signal: extra?.signal }) })
+  async ({ platform }, extra: ServerContext) =>
+    jsonResponse({ success: true, apps: await crosspadApps(platform, { signal: extra.mcpReq.signal }) })
 );
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1476,9 +1468,9 @@ registerLegacy(
     outputSchema: O_AppAction,
     annotations: ANN_DESTRUCTIVE_OPEN,
   },
-  async ({ platform, app_name, ref, force }, extra: any) => {
+  async ({ platform, app_name, ref, force }, extra: ServerContext) => {
     const onLine = makeProgressLogger("apps-install", extra);
-    return jsonResponse((await crosspadAppInstall(app_name, platform, ref, force, onLine, extra.signal)));
+    return jsonResponse((await crosspadAppInstall(app_name, platform, ref, force, onLine, extra.mcpReq.signal)));
   }
 );
 
@@ -1493,9 +1485,9 @@ registerLegacy(
     outputSchema: O_AppAction,
     annotations: ANN_DESTRUCTIVE,
   },
-  async ({ platform, app_name }, extra: any) => {
+  async ({ platform, app_name }, extra: ServerContext) => {
     const onLine = makeProgressLogger("apps-remove", extra);
-    return jsonResponse((await crosspadAppRemove(app_name, platform, onLine, extra.signal)));
+    return jsonResponse((await crosspadAppRemove(app_name, platform, onLine, extra.mcpReq.signal)));
   }
 );
 
@@ -1514,7 +1506,7 @@ registerLegacy(
     outputSchema: O_AppAction,
     annotations: ANN_DESTRUCTIVE_OPEN,
   },
-  async ({ platform, app_name, update_all }, extra: any) => {
+  async ({ platform, app_name, update_all }, extra: ServerContext) => {
     if (!app_name && !update_all) {
       return err("Specify `app_name` to update a single app, OR set `update_all=true` to update every installed app.");
     }
@@ -1522,7 +1514,7 @@ registerLegacy(
       return err("`app_name` and `update_all=true` are mutually exclusive — pick one.");
     }
     const onLine = makeProgressLogger("apps-update", extra);
-    return jsonResponse((await crosspadAppUpdate(platform, app_name, update_all, onLine, extra.signal)));
+    return jsonResponse((await crosspadAppUpdate(platform, app_name, update_all, onLine, extra.mcpReq.signal)));
   }
 );
 
@@ -1534,9 +1526,9 @@ registerLegacy(
     outputSchema: O_AppAction,
     annotations: ANN_DESTRUCTIVE,
   },
-  async ({ platform }, extra: any) => {
+  async ({ platform }, extra: ServerContext) => {
     const onLine = makeProgressLogger("apps-sync", extra);
-    return jsonResponse((await crosspadAppSync(platform, onLine, extra.signal)));
+    return jsonResponse((await crosspadAppSync(platform, onLine, extra.mcpReq.signal)));
   }
 );
 
@@ -1548,7 +1540,7 @@ registerLegacy(
 // ═══════════════════════════════════════════════════════════════════════
 
 
-server.resource(
+server.registerResource(
   "crosspad-workspace",
   "crosspad://workspace",
   {
@@ -1610,7 +1602,7 @@ server.resource(
 // device state, achieved Fs, signals, and the dashboard URL.
 // ═══════════════════════════════════════════════════════════════════════
 
-server.resource(
+server.registerResource(
   "crosspad-trace",
   "crosspad://trace",
   {
@@ -1669,7 +1661,7 @@ server.resource(
     const registryPath = path.join(root, "app-registry.json");
     if (fs.existsSync(registryPath)) {
       const uri = `crosspad://apps/registry/${platform}`;
-      server.resource(
+      server.registerResource(
         `crosspad-apps-registry-${platform}`,
         uri,
         {
@@ -1691,7 +1683,7 @@ server.resource(
     const manifestPath = path.join(root, "apps.json");
     if (fs.existsSync(manifestPath)) {
       const uri = `crosspad://apps/installed/${platform}`;
-      server.resource(
+      server.registerResource(
         `crosspad-apps-installed-${platform}`,
         uri,
         {
@@ -1754,12 +1746,10 @@ server.registerResource(
 
 const toolsetManager = new ToolsetManager(policy, shared.enabledToolsets);
 registerAll(server, toolContext, toolsetManager, legacyTools, shared.modules);
-declareStaticToolList(server);
-console.error(
+const startupLine =
   `crosspad-mcp v${version}: policy=${policy.mode} toolsets=${toolsetManager.enabled().join(",")}` +
-    (toolsetManager.hiddenTools().length ? ` hidden=${toolsetManager.hiddenTools().length}` : ""),
-);
-return server;
+  (toolsetManager.hiddenTools().length ? ` hidden=${toolsetManager.hiddenTools().length}` : "");
+return { server, startupLine };
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1871,14 +1861,16 @@ async function main() {
   installClangdShutdownHook();
 
   const shared = await loadShared(process.argv.slice(2), process.env);
-  const server = createServer(shared);
   const httpPort = parseHttpPort(process.argv.slice(2));
   if (httpPort !== null) {
     if (Number.isNaN(httpPort)) {
       console.error("Invalid --http port (must be 1..65535)");
       process.exit(1);
     }
-    const { StreamableHTTPServerTransport } = await import("@modelcontextprotocol/sdk/server/streamableHttp.js");
+    const built = buildServer(shared);
+    console.error(built.startupLine);
+    const server = built.server;
+    const { NodeStreamableHTTPServerTransport: StreamableHTTPServerTransport } = await import("@modelcontextprotocol/node");
 
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
@@ -1901,9 +1893,19 @@ async function main() {
     return;
   }
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  exitWhenStdinEnds(process.stdin, () => void shutdownStdioServer(server));
+  let startupPrinted = false;
+  const stdio = serveStdio(() => {
+    const built = buildServer(shared);
+    // serveStdio calls the factory more than once (a discarded discover probe, then the connection).
+    if (!startupPrinted) {
+      startupPrinted = true;
+      console.error(built.startupLine);
+    }
+    return built.server;
+  }, {
+    onerror: (e) => console.error("crosspad-mcp: transport error:", e),
+  });
+  exitWhenStdinEnds(process.stdin, () => void shutdownStdioServer(stdio));
 }
 
 /**
@@ -1930,7 +1932,7 @@ export function exitWhenStdinEnds(stream: NodeJS.ReadableStream, onEnd: () => vo
   };
 }
 
-async function shutdownStdioServer(server: McpServer): Promise<void> {
+async function shutdownStdioServer(server: { close(): Promise<void> }): Promise<void> {
   try {
     await server.close();
   } catch {

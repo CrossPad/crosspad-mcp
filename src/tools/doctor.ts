@@ -5,7 +5,7 @@ import path from "path";
 import { createRequire } from "module";
 import { findClangd } from "../utils/clangd.js";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { DoctorCheckSchema, type DoctorCheck } from "../hil/schemas.js";
 import { ALSA_SEQ_BUDGET, type DaemonStats } from "../hil/daemon.js";
 import { requireConfirmation, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
@@ -332,7 +332,7 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
         if (action === "restart_daemon") {
           const d = ctx.daemon();
           let before: DaemonStats | null = null;
-          try { before = await d.stats({ signal: extra.signal }); } catch { before = null; }
+          try { before = await d.stats({ signal: extra.mcpReq.signal }); } catch { before = null; }
           const dropped = before?.handles_total ?? 0;
           // Restarting is cheap and reversible, except for what the daemon is
           // holding: a console session or a running task dies with it.
@@ -356,7 +356,7 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
           // while one daemon process lives. This restart is that change.
           knowledgeCache.clear();
           let after: DaemonStats | null = null;
-          try { after = await d.stats({ signal: extra.signal }); } catch { after = null; }
+          try { after = await d.stats({ signal: extra.mcpReq.signal }); } catch { after = null; }
           return jsonResponse({
             success: true, action, dropped_handles: dropped,
             ...(after ? { daemon: after as unknown as Record<string, unknown> } : {}),
@@ -365,10 +365,10 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
         const checks = await runDoctorChecks(
           probe,
           async () => {
-            const r = await ctx.daemon().request<{ checks: DoctorCheck[] }>("devices.doctor", {}, { signal: extra.signal, timeoutMs: 30_000 });
+            const r = await ctx.daemon().request<{ checks: DoctorCheck[] }>("devices.doctor", {}, { signal: extra.mcpReq.signal, timeoutMs: 30_000 });
             return r.checks;
           },
-          () => ctx.daemon().stats({ signal: extra.signal }),
+          () => ctx.daemon().stats({ signal: extra.mcpReq.signal }),
         );
         return jsonResponse({ success: true, action, ok: checks.every((c) => c.ok), checks });
       } catch (e) {
