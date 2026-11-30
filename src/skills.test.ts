@@ -60,6 +60,12 @@ describe("crosspad skill", () => {
     }
   });
 
+  it("setup.sh expands an empty array in one form everywhere (unquoted outside, as bash 3.2 wants)", () => {
+    const text = readFileSync(resolve(root, dir, "scripts", "setup.sh"), "utf8");
+    expect(text.match(/\$\{[A-Z_]+\[@\]\+"\$\{[A-Z_]+\[@\]\}"\}/g)).toHaveLength(4);
+    expect(text).not.toMatch(/"\$\{[A-Z_]+\[@\]\+/);
+  });
+
   it("ships executable doctor.sh and setup.sh", () => {
     for (const f of ["doctor.sh", "setup.sh"]) {
       const p = resolve(root, dir, "scripts", f);

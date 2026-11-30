@@ -537,6 +537,12 @@ describe("--http is loopback + bearer only (S1, spec §3.6/§4.3)", () => {
       .toEqual(["a.example", "b.example", "c.example", "d.example"]);
     expect(parseAllowedHosts([], {})).toEqual([]);
   });
+
+  it("a trailing --http-allowed-host with no value (or another flag after it) is an error, not ignored", () => {
+    expect(() => parseAllowedHosts(["--http", "3000", "--http-allowed-host"], {})).toThrow(/needs a host name/);
+    expect(() => parseAllowedHosts(["--http-allowed-host", "--read-only"], {})).toThrow(/needs a host name/);
+    expect(() => parseAllowedHosts(["--http-allowed-host="], {})).toThrow(/needs a host name/);
+  });
 });
 
 // ── the HTTP transport, against real listeners ──────────────────────────────
@@ -1085,6 +1091,7 @@ describe("both protocol eras", () => {
       expect(asked).toHaveLength(1);
       expect(res.isError).toBe(true);
       expect(JSON.stringify(res.structuredContent)).toContain("declined by the user");
+      expect(res.structuredContent.error).toMatch(/^CANCELLED_BY_USER:/);
     } finally { delete process.env.CROSSPAD_MCP_ELICIT_MIN_MS; }
   });
 

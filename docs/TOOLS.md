@@ -167,13 +167,13 @@ Branch, HEAD, dirty files and submodule sync of every detected CrossPad repo.
 
 **Needs:** — · **Tier:** by action · **Toolset:** core
 
-Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). Handles are task_&lt;n&gt;; results are kept 1 h after completion. For clients without the MCP tasks capability, and for any handle another tool returned.
+Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). Handles are task_&lt;n&gt;; results are kept 1 h after completion. Tasks belong to the server process: over HTTP every caller with the token sees and can cancel every task. For clients without the MCP tasks capability, and for any handle another tool returned.
 
 **Asks first:** no confirmation. Tier by `action`: stimulus: `cancel`; read: `status`, `wait`, `list`.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
-| `action` | string | yes | — | `status`, `wait`, `cancel`, `list` | status: one task; wait: block until it finishes; cancel: stop it; list: every task this session |
+| `action` | string | yes | — | `status`, `wait`, `cancel`, `list` | status: one task; wait: block until it finishes; cancel: stop it; list: every task of this server process |
 | `task` | string | no | — | — | Task handle (task_&lt;n&gt;). Required for status, wait and cancel; ignored by list |
 | `timeout_ms` | integer | no | `30000` | — | wait only: how long to block before returning the current status (max 600000) |
 
@@ -199,7 +199,7 @@ Run the action a crosspad_* tool answered with outcome="confirmation_required" (
 | `token` | string | yes | — | — | confirmation.token from the confirmation_required result |
 | `summary` | string | yes | — | — | confirmation.summary from the same result, word for word: the permission prompt shows it to the person approving, and it must match the action |
 
-**Returns:** text only
+**Returns:** the confirmed action's own result, as the call it stands for would have answered (a flash: its task or its report).
 
 **Example**
 
@@ -899,9 +899,9 @@ Build and run the Catch2 test suite of crosspad-pc: configures cmake with BUILD_
 **Example**
 
 ```json
-{ "name": "crosspad_test_run", "arguments": { "filter": "[core]" } }
+{ "name": "crosspad_test_run", "arguments": { "filter": "[settings]" } }
 ```
-Builds and runs the Catch2 cases tagged [core] of crosspad-pc.
+Builds and runs the Catch2 cases tagged [settings] of crosspad-pc.
 
 ### `crosspad_log`
 

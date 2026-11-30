@@ -344,7 +344,7 @@ for kv in ${ENV_KV[@]+"${ENV_KV[@]}"}; do ENV_ARGS+=(--env "$kv"); done
 resolve_target || exit 1
 
 echo "Registering crosspad MCP server (via node, not npx)..."
-claude mcp add crosspad "${ENV_ARGS[@]+"${ENV_ARGS[@]}"}" -- node "$NODE_TARGET"
+claude mcp add crosspad ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} -- node "$NODE_TARGET"
 
 # Offer to fix other repos' .mcp.json if any use the crash-prone npx pattern
 echo

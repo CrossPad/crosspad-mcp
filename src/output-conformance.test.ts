@@ -173,6 +173,19 @@ describe("the registration wrap", () => {
       await close();
     });
   });
+  it("only a top-level confirmation key is protected: an undeclared key inside one is removed like any other", async () => {
+    await withEnv(undefined, async () => {
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { client, close } = await connect(confirmation, z.object({ success: z.boolean(), outcome: z.string(), confirmation: z.object({ token: z.string() }) }));
+      const r = await call(client);
+      expect(r.structuredContent.confirmation).toEqual({ token: "tok" });
+      expect(r.structuredContent.tool).toBe("crosspad_build");
+      const line = err.mock.calls.map((c) => String(c[0])).find((l) => l.includes("does not declare"))!;
+      expect(line).toContain("a confirmation's own fields");
+      expect(line).toContain("a validating client will refuse the result");
+      await close();
+    });
+  });
   it("strict mode: the same confirmation throws", async () => {
     await withEnv("1", async () => {
       const { client, close } = await connect(confirmation, z.object({ success: z.boolean() }));

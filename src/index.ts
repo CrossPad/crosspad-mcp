@@ -101,7 +101,6 @@ export interface SharedState {
   ctx: ToolContext;
   modules: V10Modules;
   enabledToolsets: string[];
-  readOnly: boolean;
 }
 
 /** The one-time work: policy, toolset and read-only parsing, the v10 modules. */
@@ -113,7 +112,7 @@ export async function loadShared(
   const policy = loadPolicy({ env, readOnlyFlag: readOnly });
   for (const line of unsupportedConfirmRules(policy)) console.error(line);
   const ctx: ToolContext = { daemon: getHilDaemon, policy, jobs, handles };
-  return { ctx, modules: await loadV10Modules(), enabledToolsets: parseToolsets(argv, env), readOnly };
+  return { ctx, modules: await loadV10Modules(), enabledToolsets: parseToolsets(argv, env) };
 }
 
 /** A fresh McpServer with every tool, resource and prompt registered on it. */
@@ -142,8 +141,8 @@ const server = new McpServer(
 setServerEra(server, era);
 
 // Which client this is and what it says it can do: the confirmation path depends
-// on it (Claude Code declares elicitation and declines every form unseen; Codex
-// shows it), so it is logged once per connection for the diagnosis.
+// on it (older Claude Code releases and Antigravity CLI declare elicitation and decline every form
+// unseen; Claude Code 2.1.332 and Codex show it), so it is logged once per connection for the diagnosis.
 server.server.oninitialized = () => {
   try {
     const info = server.server.getClientVersion();
@@ -767,7 +766,7 @@ async function gateTrace(rawArgs: Record<string, unknown>, extra: ServerContext)
   );
   if (c.status === "approved") return null;
   if (c.status === "declined") {
-    return err(`crosspad_trace ${action} was declined by the user — do not retry without asking again.`, { action });
+    return err(`CANCELLED_BY_USER: crosspad_trace ${action} was declined by the user — do not retry without asking again.`, { action });
   }
   if (c.status === "token" || c.status === "input_required") return c.result;
   return confirmationUnresolved("crosspad_trace");
@@ -1777,16 +1776,20 @@ export function httpAllowedHosts(extra: string[]): string[] {
   return out;
 }
 
-/** Repeatable `--http-allowed-host <name>` / `=<name>` and comma-separated CROSSPAD_MCP_ALLOWED_HOSTS. */
+/** Repeatable `--http-allowed-host <name>` / `=<name>` and comma-separated CROSSPAD_MCP_ALLOWED_HOSTS. A flag with no value throws. */
 export function parseAllowedHosts(argv: string[], env: NodeJS.ProcessEnv): string[] {
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--http-allowed-host") {
       const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--")) { out.push(next); i++; }
+      if (next === undefined || next.startsWith("--")) throw new Error("--http-allowed-host needs a host name");
+      out.push(next);
+      i++;
     } else if (a.startsWith("--http-allowed-host=")) {
-      out.push(a.slice("--http-allowed-host=".length));
+      const value = a.slice("--http-allowed-host=".length);
+      if (value.trim() === "") throw new Error("--http-allowed-host needs a host name");
+      out.push(value);
     }
   }
   out.push(...(env.CROSSPAD_MCP_ALLOWED_HOSTS ?? "").split(","));
@@ -1881,7 +1884,13 @@ async function main() {
       process.exit(1);
     }
     const argv = process.argv.slice(2);
-    const extraHosts = parseAllowedHosts(argv, process.env);
+    let extraHosts: string[];
+    try {
+      extraHosts = parseAllowedHosts(argv, process.env);
+    } catch (e) {
+      console.error(`crosspad-mcp: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
     const allowed = httpAllowedHosts(extraHosts);
     const { token, generated } = resolveHttpToken();
     const probe = buildServer(shared, "modern"); // only for the startup line; requests build their own

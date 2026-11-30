@@ -278,7 +278,7 @@ repositories on the machine they run on, so:
   `Origin` that is not one (MCP clients send none; browsers always do). No CORS
   headers.
 - No sessions: both protocol eras, each request by a fresh server instance.
-- One process per person: the lease holder, trace session and pending confirmations live in it.
+- One process per person: the lease holder, trace session, tasks and pending confirmations live in it, so every caller with the token sees and can cancel every task.
 
 For a remote client, put a TLS-terminating proxy or tunnel in front and name
 its public host with `--http-allowed-host` (with Caddy:
@@ -293,7 +293,9 @@ claude mcp add --transport http crosspad <url> --header "Authorization: Bearer $
 # Antigravity, mcp_config.json (observed 2026-11-30):
 #   { "mcpServers": { "crosspad": { "serverUrl": "<url>", "headers": { "Authorization": "Bearer <token>" } } } }
 # Codex CLI, ~/.codex/config.toml (per its documentation, not tried here):
-#   [mcp_servers.crosspad]  url = "<url>"  bearer_token_env_var = "CROSSPAD_MCP_TOKEN"
+#   [mcp_servers.crosspad]
+#   url = "<url>"
+#   bearer_token_env_var = "CROSSPAD_MCP_TOKEN"
 # T3 Code: configure the agent it runs.
 ```
 

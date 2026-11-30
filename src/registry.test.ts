@@ -152,6 +152,7 @@ describe("registerAll: result extras", () => {
         { inputSchema: z.object({}), outputSchema: z.object({ success: z.boolean() }) },
         async () => result({ success: true })));
       legacy.set("crosspad_log", (s) => stub(s, "crosspad_log"));
+      legacy.set("crosspad_kill", (s) => stub(s, "crosspad_kill")); // the hint names it, so it must be listed
     });
     const tools = (await client.listTools()).tools;
     for (const n of ["crosspad_build", "crosspad_run"]) {
@@ -168,14 +169,26 @@ describe("registerAll: result extras", () => {
   });
 
   it("a strict output schema is extended too, so a result with next is not rejected", async () => {
-    const { client, close } = await connected((legacy) => {
+    const { client, close } = await connected((legacy, extras) => {
       legacy.set("crosspad_build", (s) => s.registerTool("crosspad_build",
         { inputSchema: { platform: z.string() }, outputSchema: z.strictObject({ success: z.boolean() }) },
         async () => result({ success: true })));
+      extras.push({ name: "crosspad_flash", toolset: "core", register: (s) => stub(s, "crosspad_flash") });
     });
     const r = await client.callTool({ name: "crosspad_build", arguments: { platform: "idf" } });
     expect(r.isError).toBeFalsy();
     expect(sc(r)!.next).toBeDefined();
+    await close();
+  });
+
+  it("a hint that names a tool this server does not list is dropped", async () => {
+    const { client, close } = await connected((legacy) => {
+      legacy.set("crosspad_build", (s) => s.registerTool("crosspad_build",
+        { inputSchema: { platform: z.string() }, outputSchema: { success: z.boolean() } },
+        async () => result({ success: true })));
+    });
+    const r = await client.callTool({ name: "crosspad_build", arguments: { platform: "idf" } });
+    expect(sc(r)!.next).toBeUndefined();
     await close();
   });
 

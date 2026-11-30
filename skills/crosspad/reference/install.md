@@ -107,7 +107,9 @@ with everyone who clones the repo. Claude Code expands `${VAR}` and
 `${VAR:-default}` in `command`, `args` and `env`, but **not nested**
 (`${A:-${B}/x}` comes out mangled), so keep it flat and put per-machine choices
 in local scope, which wins over the file. Re-run the `npm i --prefix` command to
-pick up a new release. To point the server at repos that are not under `~/GIT/`,
+pick up a new release. (The Claude Code plugin keeps its own copy under the same
+prefix and re-pins it to the plugin's version at every start, so for a plugin
+install update the plugin, not the prefix.) To point the server at repos that are not under `~/GIT/`,
 add `--env CROSSPAD_IDF_ROOT=<path>` (and the other `CROSSPAD_*_ROOT`) to
 `claude mcp add`; every variable is in [Configuration](../../../docs/USAGE.md#configuration).
 
@@ -182,6 +184,8 @@ up the CrossPad toolchain" should bring in the `crosspad` skill.
   not be in the first tool list it shows: name it in the prompt.
 - Observed: a headless `codex exec` run needed
   `-c mcp_servers.crosspad.default_tools_approval_mode="approve"` to run a tool.
+  That setting also approves `crosspad_confirm`, so nobody is asked before a
+  flash; use it only where no flash can happen.
 
 ## Antigravity
 

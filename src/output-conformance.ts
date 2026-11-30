@@ -130,9 +130,9 @@ const collapse = (paths: string[]): string => [...new Set(paths.map((p) => p.rep
  * an error (a client skips those) or a result without `structuredContent`.
  * `CROSSPAD_MCP_STRICT_OUTPUT=1` (the test suite) throws on any mismatch, and on a schema that does not
  * compile; otherwise undeclared keys leave `structuredContent` (the text keeps them) with one stderr line
- * per tool and key set, and an invalid result is sent as it is with one stderr line.
+ * per tool and key set, and an invalid result is passed on unchanged with one stderr line (the SDK then answers what its own zod check refuses with an "Output validation error" error result; a validating client refuses the rest).
  * An undeclared key inside a nullable or union object (`anyOf`) is reported as invalid, never repaired:
- * removal cannot be shown to fix it, and no schema has one. A confirmation's own keys are never removed.
+ * removal cannot be shown to fix it, and no schema has one. A confirmation's own top-level keys (not keys nested inside them) are never removed.
  */
 export function conformResult<R extends CallToolResult>(toolName: string, advertisedSchema: unknown, result: R): R {
   if (!result || (result as { resultType?: string }).resultType === "input_required" || result.isError) return result;
@@ -151,19 +151,22 @@ export function conformResult<R extends CallToolResult>(toolName: string, advert
     throw new Error(`${toolName} returned a result its advertised output schema refuses: ${mismatches.map((m) => `${m.path} (${m.kind}: ${m.message})`).join("; ")}`);
   }
   const isConfirmation = (sc as Record<string, unknown>).outcome === "confirmation_required";
-  const protectedKey = (m: Mismatch) => isConfirmation && CONFIRMATION_KEYS.has(parsePath(m.path)[0]);
+  const protectedKey = (m: Mismatch) => {
+    const segs = parsePath(m.path);
+    return isConfirmation && segs.length === 1 && CONFIRMATION_KEYS.has(segs[0]);
+  };
   const undeclared = mismatches.filter((m) => m.kind === "undeclared");
   const invalid = mismatches.filter((m) => m.kind === "invalid");
   if (undeclared.length) {
     const names = collapse(undeclared.map((m) => m.path));
     const removable = undeclared.filter((m) => !protectedKey(m));
     const kept = undeclared.length - removable.length;
-    sayOnce(`${toolName}\0u\0${names}`, `crosspad-mcp: ${toolName} returned fields its schema does not declare: ${names} — ${kept ? "kept (a confirmation's own fields)" : "removed from structuredContent, still in the text"}${kept && removable.length ? "; the rest removed from structuredContent, still in the text" : ""}. Please report this.`);
+    sayOnce(`${toolName}\0u\0${names}`, `crosspad-mcp: ${toolName} returned fields its schema does not declare: ${names} — ${kept ? "kept (a confirmation's own fields; a validating client will refuse the result)" : "removed from structuredContent, still in the text"}${kept && removable.length ? "; the rest removed from structuredContent, still in the text" : ""}. Please report this.`);
     if (removable.length) result.structuredContent = withoutUndeclared(sc as Record<string, unknown>, removable);
   }
   if (invalid.length) {
     const names = collapse(invalid.map((m) => `${m.path} (${m.message})`));
-    sayOnce(`${toolName}\0i\0${names}`, `crosspad-mcp: ${toolName} returned a result its schema refuses: ${names} — sent as it is; a validating client will refuse it. Please report this.`);
+    sayOnce(`${toolName}\0i\0${names}`, `crosspad-mcp: ${toolName} returned a result its schema refuses: ${names} — passed on as it is: the SDK's own check answers it with an "Output validation error" error result when the server's schema refuses it too, and otherwise a validating client will refuse it. Please report this.`);
   }
   return result;
 }

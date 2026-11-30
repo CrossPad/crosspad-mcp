@@ -1,9 +1,9 @@
 // src/tools/crosspad_confirm — run the action a confirmation_required result
 // stands for, by its token.
 //
-// Why a tool of its own: Claude Code declares MCP elicitation and answers every
-// form with "decline" at once, without showing it, so a danger-tier call could
-// never be approved there. A tool marked destructive goes through the client's
+// Why a tool of its own: some clients (older Claude Code releases, Antigravity CLI,
+// headless runs) declare MCP elicitation and answer every form with "decline" at
+// once, without showing it, so a danger-tier call could never be approved there. A tool marked destructive goes through the client's
 // own permission prompt instead -- the person approves crosspad_confirm, and the
 // prompt shows the token's summary. One token, one call, 120 s, bound to the
 // exact arguments it was issued for.

@@ -17,7 +17,7 @@ const TaskId = z.string().regex(/^task_\d+$/, "task handle looks like task_<n>")
 // bare discriminatedUnion here would list `crosspad_task` with no parameters at
 // all. The shape is advertised; the union below still does the real validation.
 const InputShape = {
-  action: z.enum(["status", "wait", "cancel", "list"]).describe("status: one task; wait: block until it finishes; cancel: stop it; list: every task this session"),
+  action: z.enum(["status", "wait", "cancel", "list"]).describe("status: one task; wait: block until it finishes; cancel: stop it; list: every task of this server process"),
   task: TaskId.optional().describe("Task handle (task_<n>). Required for status, wait and cancel; ignored by list"),
   timeout_ms: z.number().int().min(0).max(600_000).default(30_000).describe("wait only: how long to block before returning the current status (max 600000)"),
 };
@@ -61,7 +61,7 @@ export function registerTaskTool(server: McpServer, ctx: ToolContext): Registere
   return server.registerTool(
     TOOL,
     {
-      description: "Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). Handles are task_<n>; results are kept 1 h after completion. For clients without the MCP tasks capability, and for any handle another tool returned.",
+      description: "Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). Handles are task_<n>; results are kept 1 h after completion. Tasks belong to the server process: over HTTP every caller with the token sees and can cancel every task. For clients without the MCP tasks capability, and for any handle another tool returned.",
       inputSchema: InputShape,
       outputSchema: OutputSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },

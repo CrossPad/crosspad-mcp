@@ -257,4 +257,21 @@ describe("size", () => {
     for (const t of CONFIRM_RULE_TOOLS) expect(intro, t).toContain(`\`${t}\``);
     expect(intro).not.toContain("a policy rule can add a confirmation to any tool");
   });
+
+  it("the Codex HTTP example in USAGE.md is valid TOML: a table header alone on its line, one key per line", () => {
+    const usage = read("docs/USAGE.md");
+    const start = usage.indexOf("# Codex CLI, ~/.codex/config.toml");
+    const block = usage.slice(usage.indexOf("\n", start) + 1).split("\n").filter((l) => l.startsWith("#   "));
+    const toml = block.slice(0, 3).map((l) => l.slice(4));
+    expect(toml[0]).toMatch(/^\[[A-Za-z0-9_.-]+\]$/);
+    for (const line of toml.slice(1)) expect(line).toMatch(/^[A-Za-z0-9_-]+ = "[^"]*"$/);
+    expect(toml.map((l) => l.split(" = ")[0])).toEqual(["[mcp_servers.crosspad]", "url", "bearer_token_env_var"]);
+  });
+
+  it("crosspad_confirm's Returns names the confirmed action's own result, not text only", () => {
+    const tools = read("docs/TOOLS.md");
+    const section = tools.slice(tools.indexOf("### `crosspad_confirm`")).split("\n### ")[0];
+    expect(section).toContain("**Returns:** the confirmed action's own result");
+    expect(section).not.toContain("text only");
+  });
 });

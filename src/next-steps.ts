@@ -55,14 +55,22 @@ export const NEXT_STEPS: Record<string, NextFn> = {
   crosspad_trace: traceNext,
 };
 
-/** At most two hints of at most 160 characters; none when the tool has no rule or its rule throws. */
-export function nextFor(tool: string, args: Record<string, unknown>, out: Record<string, unknown>): string[] {
+/** At most two hints of at most 160 characters, naming only tools `available` says are listed; none when the tool has no rule or its rule throws. */
+export function nextFor(
+  tool: string,
+  args: Record<string, unknown>,
+  out: Record<string, unknown>,
+  available: (tool: string) => boolean = () => true,
+): string[] {
   const rule = NEXT_STEPS[tool];
   if (!rule) return [];
   try {
     const steps = rule(args ?? {}, out ?? {});
     if (!Array.isArray(steps)) return [];
-    return steps.filter((s): s is string => typeof s === "string" && s.length > 0 && s.length <= MAX_LEN).slice(0, MAX_STEPS);
+    return steps.filter((s): s is string => typeof s === "string" && s.length > 0 && s.length <= MAX_LEN)
+      // A hint naming a tool this server instance does not list (--toolsets, --read-only) is a dead end.
+      .filter((s) => (s.match(/\bcrosspad_[a-z_]+/g) ?? []).every(available))
+      .slice(0, MAX_STEPS);
   } catch {
     return [];
   }

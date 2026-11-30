@@ -148,7 +148,7 @@ export async function loadV10Modules(): Promise<V10Modules> {
  * compared with the advertised output schema (src/output-conformance.ts). Whatever the
  * tool throws passes through untouched.
  */
-function addResultExtras(name: string, tool: RegisteredTool): void {
+function addResultExtras(name: string, tool: RegisteredTool, available: (tool: string) => boolean): void {
   // tools/list carries the tool's reference link in `_meta`, beside whatever the tool set (alwaysLoad).
   const docs = toolDocsUrl(name);
   tool.update({ _meta: { ...tool._meta, [DOCS_META_KEY]: tool._meta?.[DOCS_META_KEY] ?? docs } });
@@ -163,7 +163,7 @@ function addResultExtras(name: string, tool: RegisteredTool): void {
     const notice = pendingUpdateNotice() ?? undefined;
     const hints = ext.hints;
     const out = withExtras(result, {
-      next: hints && sc ? nextFor(name, args, sc) : undefined,
+      next: hints && sc ? nextFor(name, args, sc, available) : undefined,
       notice: hints ? notice : undefined,
       docs,
       docsField: ext.docs,
@@ -222,7 +222,7 @@ export function registerAll(
     seen.add(r.name);
     manager.register(r.name, r.toolset, () => {
       const tool = r.register(server, ctx);
-      addResultExtras(r.name, tool);
+      addResultExtras(r.name, tool, (n) => manager.toolFor(n) !== undefined || n === r.name);
       return tool;
     });
   }

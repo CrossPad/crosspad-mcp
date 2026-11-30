@@ -139,6 +139,7 @@ first item below.
   a `notice` field later releases use), which adds about 6 kB to `tools/list`.
 
 ### Fixed
+- **Smaller truths.** The flash confirmation lists its details one fact a line (Version, File, the full SHA-256, Device or Probe, Transport, each warning), so a client that cuts a long line no longer hides the version; an STM32 approval is bound to the ST-Link it named; a `next` hint never names a tool the server does not list; a raw `crosspad_cdc` line with a CR or LF is refused; `crosspad_trace` declines read `CANCELLED_BY_USER`; a trailing `--http-allowed-host` with no value is a start-up error; the `crosspad_test_run` example names a tag that exists; the Codex HTTP example is valid TOML.
 - **A confirmation request from `crosspad_flash`, `crosspad_hil_run`, `crosspad_doctor` and `crosspad_apps` is no longer an `isError` result.** It is a
   question, as `crosspad_cdc` already answered it; a model read the flagged one as a failed flash.
 - **A `confirm: true` policy rule on a tool that does not ask was silently ignored.** The docs now name the eleven tools that act on one
@@ -168,9 +169,10 @@ first item below.
   configured checkout only: an opened project's `.venv` is never run). npm
   runs from its own `npm-cli.js` without a shell, so an `npm.cmd` in the
   project cannot stand in for it on Windows.
-- **Danger-tier confirmations work in Claude Code.** Claude Code declares MCP
-  elicitation and answers every form with `decline` at once, without showing
-  it: `crosspad_flash` and `crosspad_trace write` came back "declined by the
+- **Danger-tier confirmations work in clients that cancel the form unseen.** Older
+  Claude Code releases and the 2025 handshake (Claude Code 2.1.332 shows the form on
+  the 2026-07-28 one), and today Antigravity CLI and headless runs, declare MCP
+  elicitation and answer every form with `decline` at once, without showing it: `crosspad_flash` and `crosspad_trace write` came back "declined by the
   user" although nobody had seen a thing. A decline faster than a person can
   read (500 ms, `CROSSPAD_MCP_ELICIT_MIN_MS`) is no longer an answer: the call
   returns `confirmation_required` with a one-time token, and the new

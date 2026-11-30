@@ -8,8 +8,10 @@ import { z } from "zod";
 //  2. Otherwise → {outcome:"confirmation_required", confirmation:{token,…}},
 //     nothing performed. The model calls `crosspad_confirm(token)`, a destructive
 //     tool of its own, so the client's own permission prompt is where the person
-//     approves (Claude Code shows one; it does not render elicitation forms -- it
-//     declares the capability and answers "decline" at once). Re-issuing the
+//     approves (the clients that declare elicitation and answer "decline" at
+//     once without showing it: older Claude Code releases, and Antigravity CLI and
+//     headless runs today; Claude Code 2.1.332 shows the form on the 2026-07-28
+//     handshake). Re-issuing the
 //     identical call with confirm_token still works too.
 // The token is an HMAC-SHA256 over (tool, canonical args, device, issuedAt,
 // nonce) with a per-process random secret, so any argument change, a different

@@ -77,7 +77,7 @@ export const TOOL_EXAMPLES: Record<string, ToolExample[]> = {
   crosspad_stats: [{ note: "Reads pad state, heap, apps and the active pad logic of the running simulator.", arguments: { view: "stats" } }],
   crosspad_settings_get: [{ note: "Reads the display settings of the running simulator.", arguments: { category: "display" } }],
   crosspad_settings_set: [{ note: "Sets the LCD brightness to 80 on the running simulator and returns the value it now holds.", arguments: { key: "lcd_brightness", value: 80 } }],
-  crosspad_test_run: [{ note: "Builds and runs the Catch2 cases tagged [core] of crosspad-pc.", arguments: { filter: "[core]" } }],
+  crosspad_test_run: [{ note: "Builds and runs the Catch2 cases tagged [settings] of crosspad-pc.", arguments: { filter: "[settings]" } }],
   crosspad_log: [{ note: "Runs the simulator for five seconds and returns up to 100 lines of its output.", arguments: { target: "pc", timeout_seconds: 5, max_lines: 100 } }],
 
   // code

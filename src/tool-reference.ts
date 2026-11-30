@@ -233,7 +233,10 @@ function section(tool: ReferenceTool, examples: Record<string, ToolExample[]>): 
   out.push(...parameterTable(tool.inputSchema), "");
   const fields = Object.keys((tool.outputSchema?.properties ?? {}) as object).filter((f) => !SHARED_FIELDS.has(f));
   const declared = tool.outputSchema !== undefined && Object.keys((tool.outputSchema.properties ?? {}) as object).length > 0;
-  out.push(`**Returns:** ${fields.length ? ticks(fields) : declared ? "the shared result fields only." : "text only"}`, "");
+  const returns = tool.name === "crosspad_confirm"
+    ? "the confirmed action's own result, as the call it stands for would have answered (a flash: its task or its report)."
+    : fields.length ? ticks(fields) : declared ? "the shared result fields only." : "text only";
+  out.push(`**Returns:** ${returns}`, "");
   const list = examples[tool.name] ?? [];
   if (list.length > 0) {
     out.push(list.length === 1 ? "**Example**" : "**Examples**", "");

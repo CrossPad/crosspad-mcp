@@ -482,27 +482,42 @@ export function flashRiskMarker(pf: FlashPreflight): string {
  * the ST-Link serial are passed in.
  */
 export function summarizeFlash(args: FlashArgs, pf: FlashPreflight, sha: string | null, probe: string): string {
-  const shaText = sha ? ` (sha256 ${sha.slice(0, 12)}…)` : "";
-  const name = fileName(pf.firmware_path);
   const shaShort = sha ? ` (sha256 ${sha.slice(0, 12)})` : "";
+  const name = fileName(pf.firmware_path);
   const lead = flashRiskMarker(pf) + "Flash ";
-  const warn = pf.warnings.length ? `Warnings (${pf.warnings.length}): ${pf.warnings.join(" | ")}\n` : "";
+  // One fact a line: a client that cuts a long line at the terminal width hides what is past it.
+  const facts = (...rest: Array<string | null>): string[] => rest.filter((l): l is string => l !== null);
+  const common = (version: string | null) => facts(
+    version ? `Version: ${version}` : null,
+    `File: ${pf.firmware_path}`,
+    `SHA-256: ${sha ?? "unreadable"}`,
+  );
+  const warnings = pf.warnings.map((w) => `Warning: ${w}`);
   if (args.target === "stm") {
-    const via = args.method === "swd" ? `ST-Link ${probe || "(first probe found)"}` : "DFU";
     const head = args.method === "swd"
       ? headline(lead, name, shaShort + ` to the STM32 over SWD (${probe ? "probe " + clipMiddle(probe, 10) : "first probe found"})?`)
       : headline(lead, name, shaShort + " to the STM32 over DFU?");
-    return withHeadline(head,
-      `${warn}Flash STM32 firmware ${pf.firmware_path}${shaText} over ${String(args.method).toUpperCase()} via ${via} — the USB console, CDC and MIDI vanish until it completes.`);
+    return withHeadline(head, [
+      ...common(null),
+      ...(args.method === "swd" ? [`Probe: ${probe || "(first probe found)"}`] : []),
+      `Transport: ${String(args.method).toUpperCase()}`,
+      ...warnings,
+      "The USB console, CDC and MIDI vanish until it completes.",
+    ].join("\n"));
   }
-  const rev = pf.build_board_rev ? ` (board rev ${pf.build_board_rev})` : "";
-  const ver = pf.firmware_version ? ` version "${pf.firmware_version}"` : "";
-  const stale = pf.stale ? " ⚠ this binary is older than the newest source file" : "";
+  const stale = pf.stale ? "⚠ this binary is older than the newest source file" : null;
   const target = clip(pf.device ?? "the only CrossPad", 24);
   return withHeadline(
     headline(lead, name, shaShort + ` to ${target} over ${String(args.transport).toUpperCase()}?`),
-    `${warn}Flash ${pf.firmware_path}${shaText}${ver}${rev} to ${pf.device ?? "the only CrossPad"} over ${String(args.transport).toUpperCase()}` +
-    `${pf.port ? ` (${pf.port}, role ${pf.port_role})` : ""}. This overwrites the running firmware.${stale}`);
+    [
+      ...common(pf.firmware_version),
+      `Device: ${pf.device ?? "the only CrossPad"}${pf.port ? ` (${pf.port}, role ${pf.port_role})` : ""}`,
+      `Transport: ${String(args.transport).toUpperCase()}`,
+      ...facts(pf.build_board_rev ? `Board revision: ${pf.build_board_rev}` : null),
+      ...warnings,
+      "This overwrites the running firmware.",
+      ...facts(stale),
+    ].join("\n"));
 }
 
 /** Drain a FlashResult-style onLine stream into the job's progress channel. */
@@ -615,9 +630,11 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
         // The approval covers these bytes, not just this path: the image's hash is
         // bound into the token, and checked again right before anything is written.
         const imageSha = fileSha(preflight.firmware_path);
+        // An STM32 flash goes over the ST-Link the summary names, so the approval is bound to that probe too.
+        const probeSerial = args.target === "stm" ? resolveConfigValue("probe_serial", "CROSSPAD_PROBE_SERIAL", process.env.CROSSPAD_PROBE_SERIAL, "") : "";
         const c = await requireConfirmation(
-          server, extra, TOOL_NAME, confirmArgs, summarizeFlash(args, preflight, imageSha, resolveConfigValue("probe_serial", "CROSSPAD_PROBE_SERIAL", process.env.CROSSPAD_PROBE_SERIAL, "")),
-          `${preflight.device ?? ""}#sha256:${imageSha ?? "unreadable"}`,
+          server, extra, TOOL_NAME, confirmArgs, summarizeFlash(args, preflight, imageSha, probeSerial),
+          `${preflight.device ?? ""}#sha256:${imageSha ?? "unreadable"}${args.target === "stm" ? `#probe:${probeSerial}` : ""}`,
         );
         if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return confirmationWith(c.result, { preflight }) as ToolResult;

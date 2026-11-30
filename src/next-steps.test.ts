@@ -256,4 +256,11 @@ describe("withExtras", () => {
     expect(EXTRA_OUTPUT.next.safeParse(["x".repeat(241)]).success).toBe(false);
     expect(EXTRA_OUTPUT.notice.safeParse("x".repeat(401)).success).toBe(false);
   });
+
+  it("drops a hint that names a tool this server does not list", () => {
+    const out = { success: true, devices: [{ id: "dev_a001", usb_mode: "audio" }] };
+    expect(nextFor("crosspad_devices", {}, out)).toHaveLength(1);
+    expect(nextFor("crosspad_devices", {}, out, (t) => t !== "crosspad_usb_mode")).toEqual([]);
+    expect(nextFor("crosspad_devices", {}, { success: true, devices: [] }, (t) => t === "crosspad_doctor")).toHaveLength(1);
+  });
 });

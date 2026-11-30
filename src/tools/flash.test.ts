@@ -323,7 +323,7 @@ describe("crosspad_flash", () => {
       const call = (extra: Record<string, unknown> = {}) =>
         fs.tools.get(TOOL_NAME)!.cb({ target: "esp", transport: "ota", firmware_path: bin, ...extra }, fakeExtra());
       const first = (await call()).structuredContent as Record<string, any>;
-      expect(first.confirmation.summary).toMatch(/sha256 [0-9a-f]{12}…/);
+      expect(first.confirmation.summary).toMatch(/\nSHA-256: [0-9a-f]{64}\n/);
       nodefs.writeFileSync(bin, "image two, swapped in after the approval");
       const after = (await call({ confirm_token: first.confirmation.token })).structuredContent as Record<string, any>;
       expect(after.outcome).toBe("confirmation_required");
@@ -353,6 +353,23 @@ describe("crosspad_flash", () => {
     expect(sc.outcome).toBe("confirmation_required");
     expect(sc.preflight.device).toBe("dev_b7c1");
     expect(d.calls.filter((c) => c.op === "ota.flash")).toHaveLength(0);
+  });
+
+  it("an STM32 approval is bound to the ST-Link it named: another probe asks again", async () => {
+    const d = fakeDaemon({ "devices.list": () => ({ devices: [DEV] }) });
+    registerFlashTool(fs.server, ctxFor(d));
+    const call = (extra: Record<string, unknown> = {}) =>
+      fs.tools.get(TOOL_NAME)!.cb({ target: "stm", method: "swd", ...extra }, fakeExtra());
+    vi.stubEnv("CROSSPAD_PROBE_SERIAL", "PROBE-A");
+    try {
+      const first = (await call()).structuredContent as Record<string, any>;
+      expect(first.outcome).toBe("confirmation_required");
+      expect(first.confirmation.summary).toContain("PROBE-A");
+      vi.stubEnv("CROSSPAD_PROBE_SERIAL", "PROBE-B");
+      const again = (await call({ confirm_token: first.confirmation.token })).structuredContent as Record<string, any>;
+      expect(again.outcome).toBe("confirmation_required");
+      expect(again.confirmation.summary).toContain("PROBE-B");
+    } finally { vi.unstubAllEnvs(); }
   });
 
   // ── 2026-07-28: the form is what flash answers with, not a token with a preflight ──
@@ -436,7 +453,7 @@ describe("summarizeFlash (pure): the headline and the marker", () => {
   it("esp ota and uart, no warnings: no marker, file and board in the line", () => {
     expect(head(esp())).toBe("Flash CrossPad.bin (sha256 3fa9c1a2b3c4) to dev_a001 over OTA?");
     expect(head(esp({}, { transport: "uart" }))).toBe("Flash CrossPad.bin (sha256 3fa9c1a2b3c4) to dev_a001 over UART?");
-    expect(esp()).not.toContain("Warnings (");
+    expect(esp()).not.toContain("Warning");
   });
   it("stm swd with a probe, without, and dfu", () => {
     const stm = (method: string, probe: string, over: Partial<FlashPreflight> = {}) =>
@@ -450,15 +467,36 @@ describe("summarizeFlash (pure): the headline and the marker", () => {
   it("1 and 3 warnings, stale, forced: counted in the marker, texts at the top of the details", () => {
     const w1 = esp({ warnings: ["w one"] });
     expect(head(w1)).toBe("⚠ 1 warn — Flash CrossPad.bin (sha256 3fa9c1a2b3c4) to dev_a001 over OTA?");
-    expect(w1.split("\n\n")[1].startsWith("Warnings (1): w one\n")).toBe(true);
+    expect(w1.split("\n\n")[1].split("\n")).toContain("Warning: w one");
     const w3 = esp({ warnings: ["a", "b", "c"] });
     expect(head(w3)).toMatch(/^⚠ 3 warn — Flash /);
     const stale = esp({ stale: true, warnings: ["The firmware is older than x."] });
     expect(head(stale)).toMatch(/^⚠ 1 warn — /);
     const forced = esp({ forced: 1, warnings: ["forced past BOARD_REV: mismatch", "other"] });
     expect(head(forced)).toMatch(/^⚠ FORCED 1, 1 warn — Flash /);
-    expect(forced.split("\n\n")[1]).toContain("forced past BOARD_REV: mismatch | other");
+    expect(forced.split("\n\n")[1].split("\n")).toEqual(expect.arrayContaining(["Warning: forced past BOARD_REV: mismatch", "Warning: other"]));
     expect(head(esp({ forced: 2, warnings: ["forced past A: x", "forced past B: y"] }))).toMatch(/^⚠ FORCED 2 — Flash /);
+  });
+  it("the details are short lines, one fact each, in a fixed order (esp ota, esp uart, stm swd, stm dfu)", () => {
+    const lines = (s: string) => s.split("\n\n")[1].split("\n");
+    const kinds = (ls: string[]) => ls.map((l) => l.split(":")[0]);
+    const ota = lines(esp());
+    expect(ota.slice(0, 5)).toEqual([
+      "Version: v20", "File: /b/build_v2/CrossPad.bin", `SHA-256: ${SHA}`, "Device: dev_a001", "Transport: OTA"]);
+    expect(ota[ota.length - 1]).toBe("This overwrites the running firmware.");
+    const uart = lines(esp({ port: "/dev/ttyACM0", port_role: "bootloader" }, { transport: "uart" }));
+    expect(uart[3]).toBe("Device: dev_a001 (/dev/ttyACM0, role bootloader)");
+    expect(uart[4]).toBe("Transport: UART");
+    const warned = lines(esp({ forced: 1, warnings: ["forced past BOARD_REV: x", "older than y"], stale: true }));
+    expect(kinds(warned)).toEqual(["Version", "File", "SHA-256", "Device", "Transport", "Board revision", "Warning", "Warning", "This overwrites the running firmware.".split(":")[0], "⚠ this binary is older than the newest source file".split(":")[0]]);
+    const stm = (method: string, probe: string, over: Partial<FlashPreflight> = {}) =>
+      lines(summarizeFlash({ target: "stm", method } as any, pf({ target: "stm", firmware_path: "/x/CrossPad_STM32_r20.elf", device: null, firmware_version: null, ...over }), SHA, probe));
+    expect(stm("swd", "066B12345678")).toEqual([
+      "File: /x/CrossPad_STM32_r20.elf", `SHA-256: ${SHA}`, "Probe: 066B12345678", "Transport: SWD", "The USB console, CDC and MIDI vanish until it completes."]);
+    expect(stm("swd", "")[2]).toBe("Probe: (first probe found)");
+    expect(stm("dfu", "", { warnings: ["w"], forced: 1 })).toEqual([
+      "File: /x/CrossPad_STM32_r20.elf", `SHA-256: ${SHA}`, "Transport: DFU", "Warning: w", "The USB console, CDC and MIDI vanish until it completes."]);
+    for (const l of [...ota, ...uart, ...warned]) expect(l.length).toBeLessThan(120);
   });
   it("the forced count comes from the field, not from the warning text", () => {
     const lookalike = esp({ warnings: ["forced past this edge case, says a plain warning"] });

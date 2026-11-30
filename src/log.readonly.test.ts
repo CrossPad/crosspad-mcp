@@ -8,6 +8,8 @@ vi.mock("./tools/idf-monitor.js", () => ({
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer, loadShared } from "./index.js";
 import { crosspadIdfMonitor } from "./tools/idf-monitor.js";
+import { _setHilDaemonForTest } from "./hil/daemon.js";
+import { fakeDaemon } from "./testing/fake-daemon.js";
 
 const spy = vi.mocked(crosspadIdfMonitor);
 
@@ -56,5 +58,24 @@ describe("what --read-only lists", () => {
       for (const kept of ["crosspad_log", "crosspad_doctor", "crosspad_console", "crosspad_task"]) expect(names).toContain(kept);
       for (const hidden of ["crosspad_cdc", "crosspad_usb_mode", "crosspad_audio_route", "crosspad_ui", "crosspad_hil_run", "crosspad_flash", "crosspad_confirm"]) expect(names).not.toContain(hidden);
     } finally { await c.close(); await srv.close(); }
+  });
+});
+
+describe("next hints under --read-only", () => {
+  it("names no tool that is not listed (the audio-profile hint points at crosspad_usb_mode)", async () => {
+    const audio = { id: "dev_a001", serial: "S", usb_mode: "audio", board_rev: "v2", ports: { cdc: null, console: null, esp_midi: null, stm_midi: null, uac2: null, bootloader: null } };
+    for (const [argv, expectHint] of [[[], true], [["--read-only"], false]] as const) {
+      _setHilDaemonForTest(fakeDaemon({ "devices.list": () => ({ devices: [audio] }) }));
+      const srv = createServer(await loadShared([...argv], { CROSSPAD_MCP_POLICY_FILE: "/nonexistent/policy.json" }));
+      const [ct, st] = InMemoryTransport.createLinkedPair();
+      await srv.connect(st);
+      const c = new Client({ name: "next", version: "0.0.0" });
+      await c.connect(ct);
+      try {
+        const res = (await c.callTool({ name: "crosspad_devices", arguments: {} })) as any;
+        expect(res.structuredContent.success).toBe(true);
+        expect(JSON.stringify(res.structuredContent.next ?? []).includes("crosspad_usb_mode")).toBe(expectHint);
+      } finally { await c.close(); await srv.close(); }
+    }
   });
 });
