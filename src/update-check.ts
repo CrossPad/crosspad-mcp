@@ -10,10 +10,9 @@ import fs from "fs";
 import path from "path";
 import { createRequire } from "module";
 import { fileURLToPath } from "url";
-import type { SharedState } from "./index.js";
 import { userConfigPath } from "./utils/userConfig.js";
 
-export type InstallKind = "plugin" | "npm" | "checkout";
+export type InstallKind = "plugin" | "npx" | "npm" | "checkout";
 
 export interface UpdateInfo {
   current: string;
@@ -43,13 +42,23 @@ function packageDir(entryFile: string): string {
   return path.dirname(path.dirname(entryFile));
 }
 
+/** npm's npx cache keeps a package at `.../_npx/<hash>/node_modules/<pkg>`: match the segment, not the letters. */
+export function inNpxCache(dir: string): boolean {
+  return real(dir).split(/[\\/]/).includes("_npx");
+}
+
 export function installKind(entryFile: string, env: NodeJS.ProcessEnv): InstallKind {
   if (env.CROSSPAD_MCP_INSTALL === "plugin") return "plugin";
+  if (inNpxCache(packageDir(entryFile))) return "npx";
   if (fs.existsSync(path.join(packageDir(entryFile), ".git"))) return "checkout";
   return "npm";
 }
 
-const quote = (p: string): string => `"${p}"`;
+/** A path as one shell word: single quotes for a POSIX path, double quotes for a Windows one (drive letter or backslashes). */
+export function quote(p: string): string {
+  if (/^[A-Za-z]:|\\/.test(p)) return `"${p.replace(/"/g, "")}"`;
+  return `'${p.replace(/'/g, `'\\''`)}'`;
+}
 
 function real(p: string): string {
   try { return fs.realpathSync(p); } catch { return p; }
@@ -65,9 +74,23 @@ function isGlobalNodeModules(nodeModules: string, execPath: string): boolean {
   return candidates.some((c) => real(c) === here);
 }
 
+const HOW_MAX = 600; // the doctor's output schema
+
 export function updateInstructions(kind: InstallKind, entryFile: string, execPath: string = process.execPath): string {
+  const how = instructionsFor(kind, entryFile, execPath);
+  // A path so long that the text would fail the schema: say what to do without it.
+  if (how.length <= HOW_MAX) return how;
+  return kind === "checkout"
+    ? "in the directory this server was checked out in run git pull && npm ci && npm run build, then restart the MCP connection"
+    : "npm install crosspad-mcp-server@latest in the directory that holds this server's node_modules, then restart the MCP connection";
+}
+
+function instructionsFor(kind: InstallKind, entryFile: string, execPath: string): string {
   if (kind === "plugin") {
     return "update the crosspad plugin from the marketplace it was installed from (the plugin installs the matching server on its next start), then restart the MCP connection";
+  }
+  if (kind === "npx") {
+    return "restart the MCP connection with `npx -y crosspad-mcp-server@latest` as the server command (a fixed install started by `node` starts quicker: skills/crosspad/reference/install.md)";
   }
   const dir = packageDir(entryFile);
   if (kind === "checkout") {
@@ -153,9 +176,11 @@ export async function checkForUpdate(o: CheckOptions): Promise<UpdateInfo | null
 
   const cached = readCache(o.cacheFile);
   const age = cached ? now - Date.parse(cached.checked_at) : NaN;
+  // What an earlier successful check found survives a failed one: an offline machine still knows.
+  const known = cached?.latest ?? null;
   // A cache from the future (the clock moved back) is stale, not fresh forever.
   if (cached && age >= 0 && age < (cached.ok ? interval : Math.min(RETRY_MS, interval))) {
-    latest = cached.ok ? cached.latest : null;
+    latest = known;
     checkedAt = cached.checked_at;
   } else {
     let ok = false;
@@ -164,6 +189,7 @@ export async function checkForUpdate(o: CheckOptions): Promise<UpdateInfo | null
       if (typeof v === "string" && ANY.test(v.trim())) { latest = v.trim(); ok = true; }
       else o.onFail?.(new Error("not a version"));
     } catch (e) { /* offline, timeout, bad body: remembered below */ o.onFail?.(e); }
+    if (!ok) latest = known;
     writeCache(o.cacheFile, { checked_at: checkedAt, latest, ok });
   }
 
@@ -171,6 +197,23 @@ export async function checkForUpdate(o: CheckOptions): Promise<UpdateInfo | null
   const entry = o.entryFile ?? fileURLToPath(import.meta.url);
   const kind = installKind(entry, o.env ?? process.env);
   return { current: o.current, latest, checked_at: checkedAt, how: updateInstructions(kind, entry) };
+}
+
+const BODY_MAX = 64 * 1024;
+
+async function readCapped(res: Response): Promise<string> {
+  const reader = res.body?.getReader();
+  if (!reader) return "";
+  const dec = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + dec.decode();
+    size += value.byteLength;
+    if (size > BODY_MAX) { await reader.cancel().catch(() => {}); throw new Error("registry answer too large"); }
+    text += dec.decode(value, { stream: true });
+  }
 }
 
 /** One GET for the package's latest version: no query, no cookies, only an accept and a user-agent naming this server. */
@@ -181,7 +224,9 @@ export async function fetchLatestFromRegistry(currentVersion: string): Promise<s
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (res.status !== 200) throw new Error(`registry answered ${res.status}`);
-  const body = (await res.json()) as { version?: unknown };
+  if (Number(res.headers.get("content-length") ?? 0) > BODY_MAX) throw new Error("registry answer too large");
+  const text = await readCapped(res);
+  const body = JSON.parse(text) as { version?: unknown };
   if (typeof body?.version !== "string") throw new Error("no version in the registry answer");
   return body.version;
 }
@@ -227,6 +272,12 @@ export interface StartDeps {
   entryFile?: string;
 }
 
+/** CI counts as set unless it is empty, "0" or "false" (any case). */
+function ciSet(env: NodeJS.ProcessEnv): boolean {
+  const v = (env.CI ?? "").trim().toLowerCase();
+  return v !== "" && v !== "0" && v !== "false";
+}
+
 function underTestRunner(env: NodeJS.ProcessEnv): boolean {
   return [env, process.env].some((e) => !!e.VITEST || e.NODE_ENV === "test");
 }
@@ -236,10 +287,10 @@ function underTestRunner(env: NodeJS.ProcessEnv): boolean {
  * the real request is also never made under a test runner or with CI set.
  * Nothing it does can throw or reject into the caller.
  */
-export function startUpdateCheck(_shared: SharedState, env: NodeJS.ProcessEnv, deps: StartDeps = {}): void {
+export function startUpdateCheck(env: NodeJS.ProcessEnv, deps: StartDeps = {}): void {
   try {
     if (env.CROSSPAD_MCP_UPDATE_CHECK === "0") return;
-    if (!deps.fetchLatest && (underTestRunner(env) || env.CI)) return;
+    if (!deps.fetchLatest && (underTestRunner(env) || ciSet(env))) return;
     const current = deps.current ?? (createRequire(import.meta.url)("../package.json") as { version: string }).version;
     const entryFile = deps.entryFile ?? fileURLToPath(import.meta.url);
     const run = checkForUpdate({

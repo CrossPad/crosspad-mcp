@@ -451,7 +451,7 @@ Each repo path is individually configurable via env vars. If not set, falls back
 | `CROSSPAD_REMOTE_PORT` | `19840` | TCP port for simulator remote control |
 | `CROSSPAD_REMOTE_HOST` | `127.0.0.1` | TCP host for simulator remote control |
 | `CROSSPAD_MCP_CONFIRM` | unset | Danger-tier confirmation. Unset: a form where the client shows one, a decline answered in under `CROSSPAD_MCP_ELICIT_MIN_MS` (500) is not a person's and falls back to the `crosspad_confirm` token. `form`: every decline or cancel is a decline, whatever its speed (no token is offered after one); a client without elicitation still gets the token. `token`: never ask a form, always the token |
-| `CROSSPAD_MCP_UPDATE_CHECK` | unset (on) | `0` turns the daily update check off, see [Updating](#updating). It is also off under a test runner and when `CI` is set |
+| `CROSSPAD_MCP_UPDATE_CHECK` | unset (on) | `0` turns the daily update check off, see [Updating](#updating). It is also off under a test runner and when `CI` is set (not empty, `0` or `false`) |
 
 Repos are discovered dynamically — only repos that exist on disk appear in tool results. No flat directory structure is assumed when env vars are set.
 
@@ -462,7 +462,8 @@ The server checks once a day whether a newer `crosspad-mcp-server` is on npm, in
 | Installed as | Update with |
 |---|---|
 | The Claude Code plugin | Update the crosspad plugin from the marketplace it was installed from; the plugin installs the matching server on its next start |
-| npm in a prefix (`npm i --prefix ~/.local/crosspad-mcp ...`) | `npm install --prefix "<prefix>" crosspad-mcp-server@latest` |
+| `npx` (an `npx` cache directory) | Restart the MCP connection with `npx -y crosspad-mcp-server@latest` as the server command; a fixed install started by `node` starts quicker ([install guide](../skills/crosspad/reference/install.md)) |
+| npm in a prefix (`npm i --prefix ~/.local/crosspad-mcp ...`) | `npm install --prefix '<prefix>' crosspad-mcp-server@latest` |
 | npm global | `npm install -g crosspad-mcp-server@latest` |
 | A git checkout | `git pull && npm ci && npm run build` in the checkout |
 

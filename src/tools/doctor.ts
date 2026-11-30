@@ -49,7 +49,7 @@ export const O_Doctor = {
   checks: z.array(DoctorCheckSchema).optional(),
   daemon: z.record(z.string(), z.unknown()).optional(),
   dropped_handles: z.number().int().optional(),
-  update: z.object({ current: z.string(), latest: z.string(), checked_at: z.string(), how: z.string() }).optional(),
+  update: z.object({ current: z.string(), latest: z.string(), checked_at: z.string(), how: z.string().max(600) }).optional(),
   error: ErrorSchema.optional(),
   details: z.record(z.string(), z.unknown()).optional(),
 };

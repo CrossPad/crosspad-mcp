@@ -1838,7 +1838,7 @@ async function main() {
   installClangdShutdownHook();
 
   const shared = await loadShared(process.argv.slice(2), process.env);
-  startUpdateCheck(shared, process.env); // detached: never awaited, never throws
+  startUpdateCheck(process.env); // detached: never awaited, never throws
   const httpPort = parseHttpPort(process.argv.slice(2));
   if (httpPort !== null) {
     if (Number.isNaN(httpPort)) {

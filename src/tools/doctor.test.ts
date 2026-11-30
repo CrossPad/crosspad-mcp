@@ -1,12 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { runDoctorChecks, compareVersions, registerDoctorTool, type DoctorProbe } from "./doctor.js";
+import { O_Doctor, runDoctorChecks, compareVersions, registerDoctorTool, type DoctorProbe } from "./doctor.js";
 import { fakeDaemon } from "../testing/fake-daemon.js";
 import { fakeServer, fakeExtra } from "../testing/fake-server.js";
 import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
 import { HilError } from "../hil/daemon.js";
 import type { ToolContext } from "../tool-context.js";
-import { _setUpdateForTest } from "../update-check.js";
+import { _setUpdateForTest, updateInstructions } from "../update-check.js";
 
 const NOW = 1_700_000_000_000;
 
@@ -238,6 +238,11 @@ describe("update in the result", () => {
     registerDoctorTool(fs.server, ctx, probe());
     return fs.tools.get("crosspad_doctor")!.cb({}, fakeExtra());
   };
+
+  it("an instruction for a 300-character path validates against the output schema", async () => {
+    const how = updateInstructions("npm", "/" + "d".repeat(300) + "/node_modules/crosspad-mcp-server/dist/index.js", "/usr/bin/node");
+    expect(O_Doctor.update.safeParse({ ...info, how }).success).toBe(true);
+  });
 
   it("shows the update every time while one is known, and omits it otherwise", async () => {
     expect((await run()).structuredContent.update).toBeUndefined();

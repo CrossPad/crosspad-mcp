@@ -3,10 +3,9 @@ import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  _setUpdateForTest, checkForUpdate, fetchLatestFromRegistry, installKind, isNewer, markNoticeSent,
+  _setUpdateForTest, checkForUpdate, fetchLatestFromRegistry, inNpxCache, installKind, isNewer, quote, markNoticeSent,
   pendingUpdateNotice, startUpdateCheck, updateInstructions,
 } from "./update-check.js";
-import type { SharedState } from "./index.js";
 
 const NOW = Date.parse("2026-11-30T12:00:00Z");
 const HOUR = 3_600_000;
@@ -144,7 +143,7 @@ describe("installKind / updateInstructions", () => {
   it("npm in a prefix names that prefix, quoted", () => {
     const entry = layout("my prefix/node_modules/crosspad-mcp-server");
     const how = updateInstructions("npm", entry, "/usr/bin/node");
-    expect(how).toBe(`npm install --prefix "${path.join(tmp, "my prefix")}" crosspad-mcp-server@latest, then restart the MCP connection`);
+    expect(how).toBe(`npm install --prefix '${path.join(tmp, "my prefix")}' crosspad-mcp-server@latest, then restart the MCP connection`);
   });
 
   it("npm in the global prefix of the running node says -g", () => {
@@ -156,7 +155,7 @@ describe("installKind / updateInstructions", () => {
 
   it("checkout and plugin texts", () => {
     const co = layout("my co", true);
-    expect(updateInstructions("checkout", co)).toBe(`in "${path.join(tmp, "my co")}" run git pull && npm ci && npm run build, then restart the MCP connection`);
+    expect(updateInstructions("checkout", co)).toBe(`in '${path.join(tmp, "my co")}' run git pull && npm ci && npm run build, then restart the MCP connection`);
     expect(updateInstructions("plugin", co)).toMatch(/^update the crosspad plugin from the marketplace.*restart the MCP connection$/);
   });
 });
@@ -184,12 +183,11 @@ describe("the notice", () => {
 });
 
 describe("startUpdateCheck", () => {
-  const shared = {} as SharedState;
   const deps = (fetchLatest: () => Promise<string>) => ({ current: "11.0.0", cacheFile, now: () => NOW, fetchLatest });
 
   it("CROSSPAD_MCP_UPDATE_CHECK=0 does nothing", async () => {
     const f = vi.fn(async () => "11.1.0");
-    startUpdateCheck(shared, { CROSSPAD_MCP_UPDATE_CHECK: "0" }, deps(f));
+    startUpdateCheck({ CROSSPAD_MCP_UPDATE_CHECK: "0" }, deps(f));
     await new Promise((r) => setTimeout(r, 20));
     expect(f).not.toHaveBeenCalled();
     expect(fs.existsSync(cacheFile)).toBe(false);
@@ -197,8 +195,8 @@ describe("startUpdateCheck", () => {
 
   it("without an injected fetch it does nothing under a test runner or CI (no real request)", async () => {
     const spy = vi.spyOn(globalThis, "fetch");
-    startUpdateCheck(shared, {});
-    startUpdateCheck(shared, { CI: "true", VITEST: "" });
+    startUpdateCheck({});
+    startUpdateCheck({ CI: "true", VITEST: "" });
     await new Promise((r) => setTimeout(r, 20));
     expect(spy).not.toHaveBeenCalled();
   });
@@ -208,7 +206,7 @@ describe("startUpdateCheck", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     let release!: (v: string) => void;
     const f = () => new Promise<string>((r) => { release = r; });
-    startUpdateCheck(shared, {}, { ...deps(f), entryFile: layout("x/node_modules/crosspad-mcp-server") });
+    startUpdateCheck({}, { ...deps(f), entryFile: layout("x/node_modules/crosspad-mcp-server") });
     expect(pendingUpdateNotice()).toBeNull(); // returned without waiting
     release("11.1.0");
     await vi.waitFor(() => expect(pendingUpdateNotice()).toContain("11.1.0 is available"));
@@ -218,7 +216,7 @@ describe("startUpdateCheck", () => {
 
   it("CROSSPAD_MCP_DEBUG names a failed check on stderr, one line", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    startUpdateCheck(shared, { CROSSPAD_MCP_DEBUG: "1" }, deps(async () => { throw new Error("ENOTFOUND"); }));
+    startUpdateCheck({ CROSSPAD_MCP_DEBUG: "1" }, deps(async () => { throw new Error("ENOTFOUND"); }));
     await vi.waitFor(() => expect(err).toHaveBeenCalledTimes(1));
     expect(err.mock.calls[0][0]).toBe("crosspad-mcp: update check failed: ENOTFOUND");
   });
@@ -226,7 +224,7 @@ describe("startUpdateCheck", () => {
   it("a failing check is silent and leaks no rejection", async () => {
     const out = vi.spyOn(process.stdout, "write");
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    startUpdateCheck(shared, {}, deps(async () => { throw new Error("boom"); }));
+    startUpdateCheck({}, deps(async () => { throw new Error("boom"); }));
     await new Promise((r) => setTimeout(r, 30));
     expect(pendingUpdateNotice()).toBeNull();
     expect(err).not.toHaveBeenCalled();
@@ -255,5 +253,97 @@ describe("fetchLatestFromRegistry", () => {
   it.each([[404, "{}"], [200, "<html>not json</html>"], [200, "{}"], [200, '{"version":5}']])("status %s body %s fails", async (s, b) => {
     vi.stubGlobal("fetch", answer(s as number, b as string));
     await expect(fetchLatestFromRegistry("11.0.0")).rejects.toThrow();
+  });
+});
+
+describe("a known update survives an offline re-check", () => {
+  const stale = () => writeCache({ checked_at: new Date(NOW - 25 * HOUR).toISOString(), latest: "11.1.0", ok: true });
+  const fail = vi.fn(async (): Promise<string> => { throw new Error("offline"); });
+
+  it("reports it after a failed fetch, keeps latest in the cache and does not retry within the hour", async () => {
+    stale();
+    fail.mockClear();
+    expect((await checkForUpdate(opts(fail)))?.latest).toBe("11.1.0");
+    expect(JSON.parse(fs.readFileSync(cacheFile, "utf8"))).toMatchObject({ ok: false, latest: "11.1.0" });
+    expect((await checkForUpdate(opts(fail, { now: () => NOW + 30 * 60_000 })))?.latest).toBe("11.1.0");
+    expect(fail).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports nothing once current has caught up", async () => {
+    stale();
+    await checkForUpdate(opts(fail));
+    expect(await checkForUpdate(opts(fail, { current: "11.1.0" }))).toBeNull();
+  });
+
+  it("never had a success: nothing; an old-shape cache still reads", async () => {
+    expect(await checkForUpdate(opts(fail))).toBeNull();
+    expect(JSON.parse(fs.readFileSync(cacheFile, "utf8")).latest).toBeNull();
+    writeCache({ checked_at: new Date(NOW - HOUR).toISOString(), latest: null, ok: false });
+    expect(await checkForUpdate(opts(fail))).toBeNull();
+  });
+});
+
+describe("npx installs", () => {
+  it("are told by the _npx path segment, after the plugin marker and before checkout", () => {
+    expect(installKind(layout("cache/_npx/ab12cd/node_modules/crosspad-mcp-server"), {})).toBe("npx");
+    expect(installKind(layout("cache/_npx/ab12cd/node_modules/crosspad-mcp-server"), { CROSSPAD_MCP_INSTALL: "plugin" })).toBe("plugin");
+    expect(installKind(layout("cache2/_npx/ab12cd/node_modules/crosspad-mcp-server", true), {})).toBe("npx");
+  });
+  it("a directory that merely contains the letters is not one", () => {
+    expect(installKind(layout("my_npx_cache/node_modules/crosspad-mcp-server"), {})).toBe("npm");
+    expect(installKind(layout("x_npx/ab/node_modules/crosspad-mcp-server"), {})).toBe("npm");
+  });
+  it("says what to run", () => {
+    const how = updateInstructions("npx", layout("c/_npx/h/node_modules/crosspad-mcp-server"));
+    expect(how).toContain("npx -y crosspad-mcp-server@latest");
+    expect(how).toContain("skills/crosspad/reference/install.md");
+    expect(how).not.toContain(tmp);
+  });
+});
+
+describe("quoting and length of the instruction", () => {
+  const how = (rel: string) => updateInstructions("npm", layout(rel), "/usr/bin/node");
+  it("single-quotes a POSIX path and escapes an apostrophe", () => {
+    expect(how("it's here/node_modules/crosspad-mcp-server")).toContain(`--prefix '${path.join(tmp, "it").replace(/'/g, "'\\''")}'\\''s here' `);
+  });
+  it("keeps $(...), a double quote and a backtick inside single quotes", () => {
+    const h = how('a $(touch x) "q" `b`/node_modules/crosspad-mcp-server');
+    expect(h).toContain("'" + path.join(tmp, 'a $(touch x) "q" `b`') + "'");
+  });
+  it("double-quotes a Windows-style path", () => {
+    expect(quote("C:\\Users\\me\\my prefix")).toBe('"C:\\Users\\me\\my prefix"');
+  });
+  it("matches the _npx segment on both separators only", () => {
+    expect(inNpxCache("C:\\Users\\me\\AppData\\npm-cache\\_npx\\ab12\\node_modules\\crosspad-mcp-server")).toBe(true);
+    expect(inNpxCache("/home/me/.npm/_npx/ab12/node_modules/crosspad-mcp-server")).toBe(true);
+    expect(inNpxCache("C:\\Users\\me\\my_npx\\node_modules\\crosspad-mcp-server")).toBe(false);
+  });
+  it("a path of 4000 characters still gives text within the schema limit", () => {
+    const h = updateInstructions("npm", "/" + "d".repeat(4000) + "/node_modules/crosspad-mcp-server/dist/index.js", "/usr/bin/node");
+    expect(h.length).toBeLessThanOrEqual(600);
+  });
+});
+
+describe("CI and the response cap", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each(["", "0", "false", "FALSE"])("CI=%j counts as unset", async (ci) => {
+    // an unset CI under the test runner is still stopped by the runner check: only the fetch spy is asserted
+    const spy = vi.spyOn(globalThis, "fetch");
+    startUpdateCheck({ CI: ci });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(spy).not.toHaveBeenCalled();
+  });
+  it("refuses a body over 64 kB, announced or streamed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200, headers: { "content-length": "70000" } })));
+    await expect(fetchLatestFromRegistry("11.0.0")).rejects.toThrow(/too large/);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ version: "11.1.0", pad: "x".repeat(70000) }), { status: 200 })));
+    await expect(fetchLatestFromRegistry("11.0.0")).rejects.toThrow(/too large/);
+  });
+});
+
+describe("the plugin launcher", () => {
+  it("marks the server it spawns", () => {
+    const src = fs.readFileSync(path.join(__dirname, "..", "plugin", "launch.mjs"), "utf8");
+    expect(src).toMatch(/spawn\(process\.execPath[\s\S]*env: \{ \.\.\.env, CROSSPAD_MCP_INSTALL: "plugin" \}/);
   });
 });
