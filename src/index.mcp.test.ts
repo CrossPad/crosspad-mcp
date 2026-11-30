@@ -104,16 +104,16 @@ vi.mock("./tools/app-manager.js", async (orig) => ({
   }),
 }));
 
-import { request as httpRequest } from "node:http";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { request as httpRequest, type Server as HttpServer } from "node:http";
+import { Client, InMemoryTransport, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { crosspadBuild, crosspadKill, crosspadRun } from "./tools/build.js";
 import { crosspadIdfBuild } from "./tools/idf-build.js";
 import { crosspadBuildCheck } from "./tools/build-check.js";
-import type { AddressInfo } from "net";
+import { connect as netConnect, type AddressInfo } from "net";
 import {
   createServer, loadShared, setTraceBrowserOpener, SERVER_INSTRUCTIONS,
-  bearerMatches, resolveHttpToken, httpAllowedHosts, startHttpServer, exitWhenStdinEnds } from "./index.js";
+  bearerMatches, resolveHttpToken, httpAllowedHosts, parseAllowedHosts, startHttpServer, exitWhenStdinEnds } from "./index.js";
 import { _setConfigPathForTest } from "./utils/userConfig.js";
 
 const mockedPcBuild = vi.mocked(crosspadBuild);
@@ -448,68 +448,181 @@ describe("--http is loopback + bearer only (S1, spec §3.6/§4.3)", () => {
     expect(bearerMatches("s3cret", "s3cret")).toBe(false);
   });
 
-  it("allows only this port's loopback names as Host", () => {
-    expect(httpAllowedHosts(8080)).toEqual(["127.0.0.1:8080", "localhost:8080", "[::1]:8080"]);
+  it("allows the loopback names plus the configured extras, as bare lower-case hostnames", () => {
+    expect(httpAllowedHosts([])).toEqual(["127.0.0.1", "localhost", "[::1]"]);
+    expect(httpAllowedHosts([" Bench.Example.org ", "bench.example.org:443", "", "localhost", "other.example"]))
+      .toEqual(["127.0.0.1", "localhost", "[::1]", "bench.example.org", "other.example"]);
   });
 
-  it("binds 127.0.0.1 and never reaches the transport unauthenticated", async () => {
-    const seen: string[] = [];
-    const srv = await startHttpServer(0, "s3cret", async (req, res) => {
-      seen.push(req.url ?? "");
-      res.writeHead(200, { "Content-Type": "text/plain" });
-      res.end("reached");
-    });
-    try {
-      const addr = srv.address() as AddressInfo;
-      expect(addr.address).toBe("127.0.0.1");
-      const url = `http://127.0.0.1:${addr.port}/mcp`;
-
-      const anon = await fetch(url, { method: "POST" });
-      expect(anon.status).toBe(401);
-      expect(anon.headers.get("www-authenticate")).toContain("Bearer");
-
-      const wrong = await fetch(url, { method: "POST", headers: { authorization: "Bearer nope" } });
-      expect(wrong.status).toBe(401);
-      expect(seen).toEqual([]);
-
-      const good = await fetch(url, { method: "POST", headers: { authorization: "Bearer s3cret" } });
-      expect(good.status).toBe(200);
-      expect(seen).toEqual(["/mcp"]);
-      // No CORS grant: a page on another origin must not be able to use this.
-      expect(good.headers.get("access-control-allow-origin")).toBeNull();
-    } finally {
-      await new Promise<void>((r) => srv.close(() => r()));
-    }
+  it("parses --http-allowed-host twice and the env list", () => {
+    expect(parseAllowedHosts(["--http-allowed-host", "a.example", "--http-allowed-host=b.example"], { CROSSPAD_MCP_ALLOWED_HOSTS: "c.example, d.example" }))
+      .toEqual(["a.example", "b.example", "c.example", "d.example"]);
+    expect(parseAllowedHosts([], {})).toEqual([]);
   });
 });
 
-describe("HTTP Host header", () => {
-  const post = (port: number, host: string) => new Promise<number>((resolve, reject) => {
-    const req = httpRequest(
-      { host: "127.0.0.1", port, path: "/mcp", method: "POST", headers: { host, authorization: "Bearer s3cret" } },
-      (res) => { res.resume(); resolve(res.statusCode ?? 0); },
-    );
+// ── the HTTP transport, against real listeners ──────────────────────────────
+const TOKEN = "s3cret";
+const INIT_2025 = JSON.stringify({
+  jsonrpc: "2.0", id: 1, method: "initialize",
+  params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "raw", version: "0" } },
+});
+const opened: HttpServer[] = [];
+const listen = async (extra: string[] = []) => {
+  const srv = await startHttpServer(0, await loadShared(["--toolsets", "all"], {}), TOKEN, httpAllowedHosts(extra));
+  opened.push(srv);
+  return srv;
+};
+const portOf = (srv: HttpServer) => (srv.address() as AddressInfo).port;
+afterEach(async () => {
+  for (const srv of opened.splice(0)) {
+    srv.closeAllConnections();
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
+});
+
+interface Raw { status: number; headers: Record<string, string | string[] | undefined>; body: string }
+const raw = (srv: HttpServer, opts: { method?: string; path?: string; headers?: Record<string, string>; body?: string }) =>
+  new Promise<Raw>((resolve, reject) => {
+    const req = httpRequest({
+      host: "127.0.0.1", port: portOf(srv), path: opts.path ?? "/mcp", method: opts.method ?? "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...opts.headers },
+    }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (d) => { body += d; });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+    });
     req.on("error", reject);
-    req.end();
+    req.end(opts.body ?? (opts.method === "GET" || opts.method === "DELETE" ? undefined : INIT_2025));
+  });
+const authed = (extra: Record<string, string> = {}) => ({ authorization: `Bearer ${TOKEN}`, ...extra });
+
+describe("HTTP transport: checks in front of the MCP handler", () => {
+  it("binds 127.0.0.1 only", async () => {
+    expect((await listen()).address()).toMatchObject({ address: "127.0.0.1" });
   });
 
-  it("refuses a foreign Host before the MCP handler and accepts the loopback names", async () => {
-    const seen: string[] = [];
-    const srv = await startHttpServer(0, "s3cret", async (req, res) => {
-      seen.push(req.headers.host ?? "");
-      res.writeHead(200);
-      res.end();
-    });
-    try {
-      const { port } = srv.address() as AddressInfo;
-      expect(await post(port, `evil.example:${port}`)).toBe(403);
-      expect(seen).toEqual([]);
-      expect(await post(port, `127.0.0.1:${port}`)).toBe(200);
-      expect(await post(port, `localhost:${port}`)).toBe(200);
-      expect(seen).toEqual([`127.0.0.1:${port}`, `localhost:${port}`]);
-    } finally {
-      await new Promise<void>((r) => srv.close(() => r()));
+  it("404 for any other path, before Host and token are looked at", async () => {
+    const srv = await listen();
+    expect((await raw(srv, { path: "/" })).status).toBe(404);
+    expect((await raw(srv, { path: "/mcp/x", headers: authed() })).status).toBe(404);
+  });
+
+  it("401 without or with a wrong token, for every method", async () => {
+    const srv = await listen();
+    for (const method of ["POST", "GET", "DELETE"]) {
+      const none = await raw(srv, { method });
+      expect(none.status, method).toBe(401);
+      expect(none.headers["www-authenticate"]).toBe('Bearer realm="crosspad-mcp"');
+      expect((await raw(srv, { method, headers: { authorization: "Bearer nope" } })).status, method).toBe(401);
     }
+  });
+
+  it("403 for a foreign or missing Host, with a valid token, for every method", async () => {
+    const srv = await listen();
+    for (const method of ["POST", "GET", "DELETE"]) {
+      expect((await raw(srv, { method, headers: authed({ host: "evil.example" }) })).status, method).toBe(403);
+      expect((await raw(srv, { method, headers: authed({ host: `evil.example:${portOf(srv)}` }) })).status, method).toBe(403);
+    }
+    // No Host header at all (HTTP/1.0 allows it): written on a bare socket, the client library always adds one.
+    const status = await new Promise<number>((resolve, reject) => {
+      const sock = netConnect(portOf(srv), "127.0.0.1", () =>
+        sock.write(`POST /mcp HTTP/1.0\r\nauthorization: Bearer ${TOKEN}\r\ncontent-length: 0\r\n\r\n`));
+      let data = "";
+      sock.setEncoding("utf8");
+      sock.on("data", (d) => { data += d; });
+      sock.on("end", () => resolve(Number(/^HTTP\/1\.\d (\d+)/.exec(data)?.[1] ?? 0)));
+      sock.on("error", reject);
+    });
+    expect(status).toBe(403);
+  });
+
+  it("serves the loopback names, any case, with or without a port, IPv6 included", async () => {
+    const srv = await listen();
+    const port = portOf(srv);
+    for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `LOCALHOST:${port}`, `[::1]:${port}`, "localhost"]) {
+      expect((await raw(srv, { headers: authed({ host }) })).status, host).toBe(200);
+    }
+  });
+
+  it("refuses a proxy host name until it is allowed; then any case, with a port", async () => {
+    expect((await raw(await listen(), { headers: authed({ host: "bench.example.org" }) })).status).toBe(403);
+    const srv = await listen(["Bench.Example.org"]);
+    expect((await raw(srv, { headers: authed({ host: "bench.example.ORG:443" }) })).status).toBe(200);
+    expect((await raw(srv, { headers: authed({ host: "bench.example.org" }) })).status).toBe(200);
+    expect((await raw(srv, { headers: authed({ host: "evil.example" }) })).status).toBe(403);
+    expect((await raw(srv, { headers: { host: "bench.example.org" } })).status).toBe(401);
+  });
+
+  it("refuses a foreign Origin even with the token; no Origin is served", async () => {
+    const srv = await listen(["bench.example.org"]);
+    expect((await raw(srv, { headers: authed({ origin: "http://evil.example" }) })).status).toBe(403);
+    expect((await raw(srv, { headers: authed({ origin: "null" }) })).status).toBe(403);
+    expect((await raw(srv, { headers: authed({ origin: "https://bench.example.org" }) })).status).toBe(200);
+    expect((await raw(srv, { headers: authed({ origin: "http://localhost:5173" }) })).status).toBe(200);
+    expect((await raw(srv, { headers: authed() })).status).toBe(200);
+    expect((await raw(await listen(), { headers: authed({ origin: "https://bench.example.org" }) })).status).toBe(403);
+  });
+
+  it("serves a 2025 initialize statelessly: no session id", async () => {
+    const srv = await listen();
+    const res = await raw(srv, { headers: authed() });
+    expect(res.status).toBe(200);
+    expect(res.body).toContain('"name":"crosspad"');
+    expect(res.headers["mcp-session-id"]).toBeUndefined();
+  });
+
+  it("answers the 2025 session operations GET and DELETE with 405", async () => {
+    const srv = await listen();
+    expect((await raw(srv, { method: "GET", headers: authed() })).status).toBe(405);
+    expect((await raw(srv, { method: "DELETE", headers: authed() })).status).toBe(405);
+  });
+});
+
+describe("HTTP transport: MCP round trips with the SDK client", () => {
+  const connect = async (srv: HttpServer, era: Era, capabilities: Record<string, unknown> = {}) => {
+    const c = clientFor(era, capabilities);
+    const sessionHeaders: (string | null)[] = [];
+    const t = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${portOf(srv)}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${TOKEN}` } },
+      fetch: async (u, init) => { const r = await fetch(u, init); sessionHeaders.push(r.headers.get("mcp-session-id")); return r; },
+    } as never);
+    await c.connect(t);
+    return { c, sessionHeaders };
+  };
+
+  it.each(["legacy", "modern"] as Era[])("serves tools/list statelessly on a %s connection", async (era) => {
+    const srv = await listen();
+    const { c, sessionHeaders } = await connect(srv, era);
+    try {
+      expect((await c.listTools()).tools).toHaveLength(COUNT);
+      expect(sessionHeaders.length).toBeGreaterThan(0);
+      expect(sessionHeaders.every((h) => h === null)).toBe(true);
+      expect(era === "modern" ? c.getNegotiatedProtocolVersion() === "2026-07-28" : c.getNegotiatedProtocolVersion() !== "2026-07-28").toBe(true);
+    } finally { await c.close(); }
+  });
+
+  it("a legacy client that declares elicitation gets the token, quickly, and nothing is written", async () => {
+    const srv = await listen();
+    const asked: unknown[] = [];
+    const c = clientFor("legacy", { elicitation: {} });
+    c.setRequestHandler("elicitation/create", async (r) => { asked.push(r); return { action: "accept", content: { approve: true } }; });
+    const t = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${portOf(srv)}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${TOKEN}` } },
+    } as never);
+    await c.connect(t);
+    traceWriteSpy.mockClear();
+    try {
+      const t0 = Date.now();
+      const res = await c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE }) as any;
+      const ms = Date.now() - t0;
+      expect(res.structuredContent.outcome).toBe("confirmation_required");
+      expect(res.structuredContent.confirmation.token).toBeTruthy();
+      expect(asked).toEqual([]);
+      expect(traceWriteSpy).not.toHaveBeenCalled();
+      expect(ms).toBeLessThan(2000);
+    } finally { await c.close(); }
   });
 });
 

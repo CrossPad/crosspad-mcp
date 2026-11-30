@@ -2,11 +2,11 @@
 
 import { installClangdShutdownHook } from "./utils/clangd.js";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { hostHeaderValidation } from "@modelcontextprotocol/node";
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
+import { hostHeaderValidation, originValidation, toNodeHandler } from "@modelcontextprotocol/node";
+import { McpServer, ResourceTemplate, createMcpHandler } from "@modelcontextprotocol/server";
 import type { RegisteredTool, CallToolResult, ToolAnnotations, ServerContext } from "@modelcontextprotocol/server";
-import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "http";
-import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
+import { createServer as createHttpServer, type Server as HttpServer } from "http";
+import { randomBytes, timingSafeEqual } from "crypto";
 import { z } from "zod";
 
 // v10: response helpers, policy, toolsets and the tool registry. The 30 tools
@@ -1676,8 +1676,8 @@ return { server, startupLine };
 // ═══════════════════════════════════════════════════════════════════════
 // START — stdio (default) or HTTP (--http <port>)
 // HTTP transport is opt-in via CLI flag for remote dev boxes / browsers.
-// Stateful sessions: each initialize gets a session ID; subsequent requests
-// must echo it. Single shared transport multiplexes sessions internally.
+// Stateless: every request is served by a fresh server instance (SDK v2's
+// per-request handler), in either protocol era; no session id is ever issued.
 //
 // Everything below is spec §3.6/§4.3: loopback bind, a bearer token, and the
 // transport's Host allowlist. This server hands out crosspad_flash,
@@ -1687,11 +1687,6 @@ return { server, startupLine };
 
 /** Never 0.0.0.0. There is no configuration knob for this on purpose. */
 export const HTTP_BIND_HOST = "127.0.0.1";
-
-/** Host headers the transport accepts — the loopback names of our own port. */
-export function httpAllowedHosts(port: number): string[] {
-  return [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`];
-}
 
 /**
  * The bearer token for `--http`. Taken from CROSSPAD_MCP_TOKEN; generated and
@@ -1714,28 +1709,78 @@ export function bearerMatches(header: string | string[] | undefined, token: stri
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-/** Host header names accepted on /mcp, without a port (what hostHeaderValidation compares). */
-const HTTP_ALLOWED_HOSTNAMES = ["127.0.0.1", "localhost", "[::1]"];
-// A page on some other origin can resolve a name to 127.0.0.1 and POST here;
-// the Host header is what tells that apart from a real local call. Answers 403 itself.
-const validateHttpHost = hostHeaderValidation(HTTP_ALLOWED_HOSTNAMES);
+/** `host`, `host:port`, `[::1]:port` -> lower-case hostname without the port. */
+function bareHostname(value: string): string {
+  const v = value.trim().toLowerCase();
+  const bracketed = /^(\[[^\]]*\])(?::\d+)?$/.exec(v);
+  if (bracketed) return bracketed[1];
+  return v.replace(/:\d+$/, "");
+}
 
 /**
- * The /mcp listener. No CORS headers anywhere: a browser page on another origin
- * must not be able to reach this, and silence is how that is said.
+ * Host names accepted on /mcp, without a port (what hostHeaderValidation
+ * compares): the loopback names plus `extra`, for a reverse proxy or tunnel
+ * that forwards its public name in Host.
  */
-export function createMcpHttpServer(
+export function httpAllowedHosts(extra: string[]): string[] {
+  const out = ["127.0.0.1", "localhost", "[::1]"];
+  for (const e of extra) {
+    const h = bareHostname(e);
+    if (h && !out.includes(h)) out.push(h);
+  }
+  return out;
+}
+
+/** Repeatable `--http-allowed-host <name>` / `=<name>` and comma-separated CROSSPAD_MCP_ALLOWED_HOSTS. */
+export function parseAllowedHosts(argv: string[], env: NodeJS.ProcessEnv): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--http-allowed-host") {
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("--")) { out.push(next); i++; }
+    } else if (a.startsWith("--http-allowed-host=")) {
+      out.push(a.slice("--http-allowed-host=".length));
+    }
+  }
+  out.push(...(env.CROSSPAD_MCP_ALLOWED_HOSTS ?? "").split(","));
+  return out.map((h) => h.trim()).filter((h) => h.length > 0);
+}
+
+/**
+ * The /mcp listener: path, then Host, then Origin, then the bearer token, and
+ * only then the MCP handler -- which does no checking of its own. No CORS
+ * headers anywhere: a browser page on another origin must not be able to reach
+ * this, and silence is how that is said.
+ *
+ * `allowedHosts` are bare hostnames (see httpAllowedHosts). A page on another
+ * origin can resolve a name to 127.0.0.1 and POST here; Host tells that apart
+ * from a real call. MCP clients send no Origin; a browser always does, so a
+ * present Origin must be one of the allowed names too (the SDK's validator
+ * compares hostnames, scheme and port are not part of it).
+ */
+export async function startHttpServer(
+  port: number,
+  shared: SharedState,
   token: string,
-  handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
-): HttpServer {
-  return createHttpServer((req, res) => {
+  allowedHosts: string[],
+): Promise<HttpServer> {
+  const validateHost = hostHeaderValidation(allowedHosts);
+  const validateOrigin = originValidation(allowedHosts);
+  const handler = createMcpHandler((ctx) => buildServer(shared, ctx.era).server, {
+    legacy: "stateless",
+    onerror: (e) => console.error("crosspad-mcp: transport error:", e),
+  });
+  const mcp = toNodeHandler(handler);
+  const httpServer = createHttpServer((req, res) => {
     const pathname = (req.url ?? "/").split("?")[0];
     if (pathname !== "/mcp") {
       res.writeHead(404, { "Content-Type": "text/plain" });
-      res.end("Not Found — MCP endpoint is at /mcp");
+      res.end("Not Found -- MCP endpoint is at /mcp");
       return;
     }
-    if (!validateHttpHost(req, res)) return;
+    if (!validateHost(req, res)) return;
+    if (!validateOrigin(req, res)) return;
     if (!bearerMatches(req.headers.authorization, token)) {
       res.writeHead(401, { "Content-Type": "application/json", "WWW-Authenticate": 'Bearer realm="crosspad-mcp"' });
       res.end(JSON.stringify({
@@ -1744,7 +1789,7 @@ export function createMcpHttpServer(
       }));
       return;
     }
-    handle(req, res).catch((e) => {
+    mcp(req, res).catch((e) => {
       console.error("MCP HTTP request failed:", e);
       if (!res.headersSent) {
         res.writeHead(500, { "Content-Type": "text/plain" });
@@ -1752,14 +1797,7 @@ export function createMcpHttpServer(
       }
     });
   });
-}
-
-export function startHttpServer(
-  port: number,
-  token: string,
-  handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
-): Promise<HttpServer> {
-  const httpServer = createMcpHttpServer(token, handle);
+  httpServer.once("close", () => { void handler.close(); });
   return new Promise((resolve, reject) => {
     httpServer.once("error", reject);
     httpServer.listen(port, HTTP_BIND_HOST, () => resolve(httpServer));
@@ -1795,19 +1833,15 @@ async function main() {
       console.error("Invalid --http port (must be 1..65535)");
       process.exit(1);
     }
-    const built = buildServer(shared, "legacy"); // the session-bound HTTP transport speaks the 2025 protocol
-    console.error(built.startupLine);
-    const server = built.server;
-    const { NodeStreamableHTTPServerTransport: StreamableHTTPServerTransport } = await import("@modelcontextprotocol/node");
-
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-    });
-    await server.connect(transport);
-
+    const argv = process.argv.slice(2);
+    const extraHosts = parseAllowedHosts(argv, process.env);
+    const allowed = httpAllowedHosts(extraHosts);
     const { token, generated } = resolveHttpToken();
-    await startHttpServer(httpPort, token, (req, res) => transport.handleRequest(req, res));
-    console.error(`crosspad-mcp HTTP transport listening on http://${HTTP_BIND_HOST}:${httpPort}/mcp (loopback only, bearer token required)`);
+    const probe = buildServer(shared, "modern"); // only for the startup line; requests build their own
+    console.error(probe.startupLine);
+    await startHttpServer(httpPort, shared, token, allowed);
+    console.error(`crosspad-mcp HTTP transport listening on http://${HTTP_BIND_HOST}:${httpPort}/mcp (loopback only, bearer token required, stateless)`);
+    if (allowed.length > 3) console.error(`crosspad-mcp: extra allowed Host names: ${allowed.slice(3).join(", ")}`);
     if (generated) {
       console.error(
         `crosspad-mcp: CROSSPAD_MCP_TOKEN was not set — generated one for this run.\n` +

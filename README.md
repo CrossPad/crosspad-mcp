@@ -101,6 +101,79 @@ scenarios) run as tasks you can check on, wait for or cancel.
   [contributor guide](skills/crosspad/reference/role-contributor.md) and the
   [Development section](docs/USAGE.md#development).
 
+## Transport
+
+**stdio** is the default: the client starts the server and talks over its pipes.
+
+**HTTP** is opt-in: `npx crosspad-mcp-server --http 3000` serves
+`http://127.0.0.1:3000/mcp`. These tools build and flash firmware and commit to
+repositories on the machine they run on, so the listener is locked down:
+
+- It binds `127.0.0.1` only. There is no option to change that.
+- Every request needs `Authorization: Bearer <token>`. The token is
+  `CROSSPAD_MCP_TOKEN` when set; otherwise the server generates one and prints it
+  on stderr at startup.
+- A `Host` header that is not an allowed name is refused with 403, and so is any
+  `Origin` header that is not one (MCP clients send none; browsers always do).
+- Both protocol eras are served, and there are no HTTP sessions: every request is
+  answered by a fresh server instance and no `Mcp-Session-Id` is issued. A
+  dangerous action (flash, trace write) cannot ask the client a question
+  mid-request over HTTP, so it returns a one-time confirmation token for
+  `crosspad_confirm` instead.
+
+**HTTPS and remote use.** The server speaks plain HTTP on loopback. For a remote
+client, put a TLS-terminating reverse proxy or tunnel in front of the port and
+tell the server which public name it will see in `Host`, with
+`--http-allowed-host <name>` (repeatable) or `CROSSPAD_MCP_ALLOWED_HOSTS`
+(comma-separated). With Caddy, this `Caddyfile` is all the proxy needs:
+
+```
+bench.example.org {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+```bash
+CROSSPAD_MCP_TOKEN=... npx crosspad-mcp-server --http 3000 --http-allowed-host bench.example.org
+```
+
+The proxy must pass `Host` through unchanged (Caddy does). Allowing a name
+changes nothing else: the token is still required.
+
+**One server process per client.** Every request is served from state that lives
+in the process: the bench lease holder, the trace session, pending
+confirmations. Two people on one process would share one lease identity and each
+other's confirmations. Start one process (and one token) per person.
+
+**Not there yet for remote use:** file results (screenshots, logs, trace files)
+come back as paths on the server's machine, not as content the client can open;
+there is no per-caller identity; there is no OAuth, only the one bearer token.
+
+Client configuration, each with the token in `CROSSPAD_MCP_TOKEN` and `<url>`
+being `http://127.0.0.1:3000/mcp` or `https://bench.example.org/mcp`:
+
+```bash
+# Claude Code
+claude mcp add --transport http crosspad <url> --header "Authorization: Bearer $CROSSPAD_MCP_TOKEN"
+```
+
+```toml
+# Codex CLI, ~/.codex/config.toml
+[mcp_servers.crosspad]
+url = "<url>"
+bearer_token_env_var = "CROSSPAD_MCP_TOKEN"
+```
+
+```jsonc
+// Antigravity, ~/.gemini/config/mcp_config.json
+{ "mcpServers": { "crosspad": { "serverUrl": "<url>", "headers": { "Authorization": "Bearer <token>" } } } }
+```
+
+```jsonc
+// T3 Code, ~/.t3/userdata/settings.json (inside its MCP servers entry)
+{ "crosspad": { "url": "<url>", "headers": { "Authorization": "Bearer ${CROSSPAD_MCP_TOKEN}" } } }
+```
+
 ## Going deeper
 
 - [**Usage reference**](docs/USAGE.md) — every install path, every tool and
