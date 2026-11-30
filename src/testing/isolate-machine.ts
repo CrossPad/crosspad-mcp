@@ -44,20 +44,43 @@ net.Server.prototype.listen = function (this: net.Server, ...args: unknown[]) {
   return (realListen as (...a: unknown[]) => net.Server).apply(this, args);
 } as typeof net.Server.prototype.listen;
 
-const LOCAL = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0", "::", undefined]);
+// Reaches this machine: 127.0.0.0/8, ::1, the IPv4-mapped forms, localhost in any case,
+// the unspecified addresses, and no host at all (Node then means localhost).
+function isLocalHost(raw: unknown): boolean {
+  if (raw === undefined || raw === null || raw === "") return true;
+  if (typeof raw !== "string") return false;
+  const h = raw.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+  if (h === "localhost" || h === "::1" || h === "::" || h === "0.0.0.0") return true;
+  const v4 = h.startsWith("::ffff:") ? h.slice(7) : h;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v4) || v4 === "0.0.0.0";
+}
+
+// What Node's own normalisation sees: connect(port, host), connect("19840") (a numeric
+// string is a port, not a path), connect({ port, host }), and the [options, cb] array
+// that net.connect()/createConnection() pass on. A unix-socket path has no port.
+function targetOf(args: unknown[]): { port: number; host: unknown } | null {
+  let first = args[0];
+  let host: unknown = typeof args[1] === "string" ? args[1] : undefined;
+  if (Array.isArray(first)) first = first[0];
+  if (typeof first === "string" && /^\d+$/.test(first.trim())) first = Number(first);
+  if (typeof first === "number") return { port: first, host };
+  if (first && typeof first === "object" && "port" in first) {
+    const o = first as { port: unknown; host?: unknown };
+    const port = typeof o.port === "string" ? Number(o.port) : o.port;
+    if (typeof port !== "number" || Number.isNaN(port)) return null;
+    host = o.host;
+    return { port, host };
+  }
+  return null;
+}
+
 const realConnect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function (this: net.Socket, ...args: unknown[]) {
-  const first = args[0];
-  let port: number | undefined;
-  let host: string | undefined;
-  if (typeof first === "number") { port = first; host = typeof args[1] === "string" ? args[1] : undefined; }
-  else if (first && typeof first === "object" && "port" in first) {
-    port = Number((first as { port: unknown }).port);
-    host = (first as { host?: string }).host;
-  }
-  if (port !== undefined && LOCAL.has(host) && !ownPorts.has(port)) {
-    blockedConnects.push(`${host ?? "localhost"}:${port}`);
-    queueMicrotask(() => this.destroy(new Error(`a test connected to ${host ?? "localhost"}:${port}, a port it does not serve (a real simulator may listen there)`)));
+  const t = targetOf(args);
+  if (t && isLocalHost(t.host) && !ownPorts.has(t.port)) {
+    const where = `${typeof t.host === "string" && t.host ? t.host : "localhost"}:${t.port}`;
+    blockedConnects.push(where);
+    queueMicrotask(() => this.destroy(new Error(`a test connected to ${where}, a port it does not serve (a real simulator may listen there)`)));
     return this;
   }
   return (realConnect as (...a: unknown[]) => net.Socket).apply(this, args);

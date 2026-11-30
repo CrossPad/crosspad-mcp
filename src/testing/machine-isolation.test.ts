@@ -46,6 +46,7 @@ import os from "node:os";
 import path from "node:path";
 import { getHilDaemon, HilDaemon } from "../hil/daemon.js";
 import { benchGate } from "../tools/bench.js";
+import net from "node:net";
 import { isSimulatorRunning } from "../utils/remote-client.js";
 import { userConfigPath } from "../utils/userConfig.js";
 import { blockedConnects, blockedSpawns } from "./isolate-machine.js";
@@ -76,6 +77,41 @@ describe("the suite does not read the machine's bench lease", () => {
     await expect(isSimulatorRunning()).resolves.toBe(false);
     process.env.CROSSPAD_REMOTE_PORT = "1";
     expect(blockedConnects.splice(0)).toEqual(["127.0.0.1:1", "127.0.0.1:19840"]);
+  });
+
+  const forms: Array<[string, (host: string | undefined, port: number) => net.Socket]> = [
+    ["net.connect(port, host)", (h, p) => (h ? net.connect(p, h) : net.connect({ port: p }))],
+    ["net.createConnection({ port })", (h, p) => net.createConnection(h ? { port: p, host: h } : { port: p })],
+    ["new Socket().connect(\"port\")", (h, p) => (h ? new net.Socket().connect(p, h) : new net.Socket().connect(String(p)))],
+  ];
+
+  it.each([
+    [undefined, "localhost:19840"], ["127.0.0.1", "127.0.0.1:19840"], ["::ffff:127.0.0.1", "::ffff:127.0.0.1:19840"],
+    ["LOCALHOST", "LOCALHOST:19840"], ["127.0.0.2", "127.0.0.2:19840"],
+  ])("a connect to %s on 19840 is blocked and recorded, whatever the call form", async (host, recorded) => {
+    for (const [, make] of forms) {
+      const sock = make(host, 19840);
+      const err = await new Promise<Error>((res) => sock.once("error", res));
+      expect(err.message).toMatch(/does not serve/);
+    }
+    expect(blockedConnects.splice(0)).toEqual([recorded, recorded, recorded]);
+  });
+
+  it("a server the test starts itself is reachable through every call form", async () => {
+    const server = net.createServer((c) => c.end("hi"));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as net.AddressInfo).port;
+    try {
+      for (const host of ["127.0.0.1", undefined] as const) {
+        for (const [name, make] of forms) {
+          const sock = make(host, port);
+          const got = await new Promise<string>((res, rej) => { sock.once("error", rej); sock.once("data", (d) => res(String(d))); });
+          expect(got, name).toBe("hi");
+          sock.destroy();
+        }
+      }
+    } finally { server.close(); }
+    expect(blockedConnects).toEqual([]);
   });
 });
 
