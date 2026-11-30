@@ -253,9 +253,10 @@ that agent its own `mcpServers` **in addition to** the agent's own config
 loads twice.
 
 **Configure the server in one place: the agent T3 Code runs.** On 0.1.13 that is
-also the path that was seen to work, because a `mcpServers` entry in T3 Code's own
-settings was not observed reaching the agent (checked with its own data directory
-and with the default one). Its documentation says changes reach agent sessions
+also the path that was seen to work. Observed 2026-11-30 on T3 Code 0.1.13: on
+start it rewrote `settings.json` and the `mcpServers` key was no longer there, so
+the server was never started through T3's own settings (checked with its own data
+directory and with the default one). Its documentation says changes reach agent sessions
 "when they next start", so a thread that was already open is a reason to try
 again in a new one.
 

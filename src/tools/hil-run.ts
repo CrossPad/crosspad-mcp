@@ -11,7 +11,7 @@ import type { ToolContext } from "../tool-context.js";
 import { ScenarioInfoSchema } from "../hil/schemas.js";
 import { jsonResponse, errorResult, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation, confirmationUnresolved, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
+import { requireConfirmation, confirmationUnresolved, CONFIRMATION_OUTPUT, headline, withHeadline } from "../policy/confirm.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 
 const TOOL = "crosspad_hil_run";
@@ -76,8 +76,10 @@ function summarize(args: { action: string; scenario?: string; params?: Record<st
   if (args.action === "list") return "List the HIL scenario catalog.";
   const name = args.scenario ?? "";
   return scenarioIsDanger(name, args.params)
-    ? `Run HIL scenario "${name}" with flash enabled — this overwrites the running firmware.`
-    : `Run HIL scenario "${name}" on the attached board.`;
+    ? withHeadline(headline("Run HIL scenario ", name, " with flash on the attached board?"),
+        `Run HIL scenario "${name}" with flash enabled — this overwrites the running firmware.`)
+    : withHeadline(headline("Run HIL scenario ", name, " on the attached board?"),
+        `Run HIL scenario "${name}" on the attached board.`);
 }
 
 export function registerHilRunTool(server: McpServer, ctx: ToolContext): RegisteredTool {

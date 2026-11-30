@@ -114,6 +114,22 @@ scenarios) run as tasks you can check on, wait for or cancel.
   [contributor guide](skills/crosspad/reference/role-contributor.md) and the
   [Development section](docs/USAGE.md#development).
 
+## Works with
+
+Tried on 2026-11-30 against a real CrossPad, with each client finding and calling
+the tools itself. "Revision" is the MCP protocol revision the client negotiated.
+
+| Client | Transport | Revision | Finds and calls tools | Sees images | Confirmation | Skills |
+|---|---|---|---|---|---|---|
+| Claude Code 2.1.332 | stdio, HTTP | 2026-07-28 | yes | yes | form | yes (stdio) |
+| Codex CLI 0.156.1 | stdio | 2025-06-18 | yes | yes | form (served through the 2025 handshake) | yes |
+| Antigravity CLI 1.5.20 | stdio, HTTP | 2026-07-28 | yes | yes | one-time token (it cancels forms instantly) | yes (stdio) |
+| T3 Code 0.1.13 | - | not verified | not verified | not verified | not verified | not verified (see the [install guide](skills/crosspad/reference/install.md#t3-code)) |
+
+The hardware part of the run was a device read and a declined flash on a real
+board. No SWD probe was attached, so SWD tracing and STM32 flashing were not
+exercised on hardware.
+
 ## Transport
 
 The server checks once a day, in the background, whether a newer version is on npm and tells the agent to tell you (it never updates itself; `CROSSPAD_MCP_UPDATE_CHECK=0` turns the check off, see [Updating](docs/USAGE.md#updating)).

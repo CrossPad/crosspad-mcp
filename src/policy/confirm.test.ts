@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { CLIENT_CAPABILITIES_META_KEY, type McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import {
   mintToken, verifyToken, consumeToken, resetSpentTokens, canonicalJson,
-  requireConfirmation, setServerEra, enforce, confirmStateCodec, confirmationUnresolved, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
+  requireConfirmation, formMessage, withHeadline, headline, HEADLINE_MAX, setServerEra, enforce, confirmStateCodec, confirmationUnresolved, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
 } from "./confirm.js";
 import type { Policy } from "./policy.js";
 
@@ -458,5 +458,61 @@ describe("modern: multi-round-trip confirmation", () => {
   it("a confirm_token is still honoured on a modern connection", async () => {
     const tok = asResult(await ask(modernCtx({ declare: false }))).structuredContent.confirmation.token;
     expect((await ask(modernCtx(), { ...ARGS, confirm_token: tok })).status).toBe("approved");
+  });
+});
+
+// ── what the person reads first, and the safe default ───────────────────────
+describe("the form leads with a headline and defaults to no", () => {
+  it("legacy: the approve field declares default false, and a missing field is no approval", async () => {
+    const { server, elicitInput } = fakeServer({ elicitation: {} }, async () => ({ action: "accept", content: {} }));
+    const r = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash a.bin to dev_a001?");
+    expect(r.status).toBe("declined");
+    const p = elicitInput.mock.calls[0][0] as { requestedSchema: { properties: Record<string, any>; required: string[] } };
+    expect(p.requestedSchema.properties.approve.default).toBe(false);
+    expect(p.requestedSchema.required).toEqual(["approve"]);
+  });
+
+  it("modern: the confirm field declares default false on the wire, and an accept without it is no approval", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(T0);
+    try {
+      const { server } = fakeServer(undefined);
+      setServerEra(server, "modern");
+      const ask = (ctx: ServerContext) => requireConfirmation(server, ctx, "crosspad_flash", ARGS, SUMMARY);
+      const r = asResult(await ask(modernCtx()));
+      const schema = r.inputRequests.confirm.params.requestedSchema;
+      expect(schema.properties.confirm.default).toBe(false);
+      expect(schema.required).toEqual(["confirm"]);
+      const state = await confirmStateCodec.verify(r.requestState, modernCtx());
+      vi.setSystemTime(T0 + 3000);
+      expect((await ask(modernCtx({ answer: { action: "accept", content: {} }, state }))).status).toBe("declined");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("formMessage keeps a summary whose first line is a headline, and derives one for a plain string", () => {
+    const s = withHeadline("Flash a.bin to dev_a001?", "Flash /x/a.bin (sha256 ab12…) to dev_a001 over OTA.");
+    expect(formMessage(s)).toBe(s);
+    const plain = "Update the foo submodule on idf. It rewrites the checkout and runs git.";
+    expect(formMessage(plain)).toBe(`Update the foo submodule on idf.\n\n${plain}`);
+    expect(formMessage("Flash esp over OTA on dev_a001")).toBe("Flash esp over OTA on dev_a001");
+    const long = "x".repeat(300);
+    const m = formMessage(long);
+    expect(m.split("\n")[0].length).toBeLessThanOrEqual(HEADLINE_MAX);
+    expect(m.endsWith(long)).toBe(true);
+  });
+
+  it("headline() holds the limit for any input and keeps the fixed ends", () => {
+    for (const flex of ["", "a", "n".repeat(200)]) {
+      const h = headline("Flash ", flex, " to dev_a001 over OTA?");
+      expect(h.length).toBeLessThanOrEqual(HEADLINE_MAX);
+      expect(h.startsWith("Flash ")).toBe(true);
+      expect(h.endsWith(" to dev_a001 over OTA?")).toBe(true);
+    }
+  });
+
+  it("a token carries the same summary the caller built, headline first", async () => {
+    const { server } = fakeServer({});
+    const s = withHeadline("Put dev_a001 into the ROM bootloader?", "BOOTLOADER_REQUEST on dev_a001: ...");
+    const r = await requireConfirmation(server, extra, "crosspad_cdc", ARGS, s);
+    expect((asResult(r).structuredContent as any).confirmation.summary).toBe(s);
   });
 });

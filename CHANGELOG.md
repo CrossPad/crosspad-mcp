@@ -58,7 +58,12 @@ first item below.
   or cancel that arrives faster than a person can read is not taken as a
   person's answer; the one-time token for `crosspad_confirm` is offered
   instead. On the 2025 handshake the behaviour is as before. `CROSSPAD_MCP_CONFIRM=form|token` is
-  documented.
+  documented. The form leads with what is approved, in a first line of at most
+  100 characters (the action, the file or address, the board), and the details
+  follow; a client that cuts the text no longer cuts the part that says what is
+  flashed. The form defaults to "no": its field declares `default: false`, so a
+  client that pre-fills from the schema pre-selects the safe answer, and an
+  accept without the field is not an approval.
 - **Server instructions shortened to fit clients' limits.** Claude Code cuts a
   server's instructions at 4,096 characters (its MCP documentation); 10.3.0's
   were 4,553, so their end, the confirmation/safety paragraph, did not reach

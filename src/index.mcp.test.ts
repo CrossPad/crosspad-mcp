@@ -405,6 +405,9 @@ describe("crosspad_trace danger actions are confirmed (S2)", () => {
     expect(sc.success).toBe(false);
     expect(sc.outcome).toBe("confirmation_required");
     expect(sc.confirmation.summary).toContain("0x50000414");
+    const head = String(sc.confirmation.summary).split("\n")[0];
+    expect(head.length).toBeLessThanOrEqual(100);
+    expect(head).toMatch(/^Write @0x50000414:u16=0xFFFF on the STM32 over SWD.*\?$/);
     expect(sc.confirmation.token).toMatch(/^cfm_/);
   });
 
@@ -416,6 +419,7 @@ describe("crosspad_trace danger actions are confirmed (S2)", () => {
     const sc = r.structuredContent as any;
     expect(sc.outcome).toBe("confirmation_required");
     expect(sc.confirmation.summary).toContain("HAL_NVIC_SystemReset");
+    expect(String(sc.confirmation.summary).split("\n")[0]).toMatch(/^Call HAL_NVIC_SystemReset\(\) on the STM32 over SWD.*\?$/);
   });
 
   it("a read action still runs without a token", async () => {

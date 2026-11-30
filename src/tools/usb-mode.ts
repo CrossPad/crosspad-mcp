@@ -12,7 +12,7 @@ import { listHilDevices, pickDevice } from "../hil/select.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved, headline, withHeadline, clip } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 
 export const TOOL_NAME = "crosspad_usb_mode";
@@ -96,7 +96,9 @@ export function registerUsbModeTool(server: McpServer, ctx: ToolContext): Regist
       if (decision === "confirm") {
         const summary = args.action === "get"
           ? `read the USB profile of ${args.device ?? "the only CrossPad"}`
-          : `switch ${args.device ?? "the only CrossPad"} to USB profile "${args.mode}"`;
+          : withHeadline(
+            headline("Switch ", clip(args.device ?? "the only CrossPad", 32), ` to USB profile "${args.mode}"?`),
+            `switch ${args.device ?? "the only CrossPad"} to USB profile "${args.mode}"`);
         const c = await requireConfirmation(server, extra, TOOL_NAME, argsRec, summary);
         if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;

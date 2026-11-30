@@ -18,7 +18,7 @@ import { pumpDaemonTask, type ProgressFn } from "../tasks.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved, fileName, headline, withHeadline, clip } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { assertAllowedPath } from "../utils/paths.js";
 import { CROSSPAD_IDF_ROOT, CROSSPAD_STM_ROOT, stmArtifact, type StmPreset } from "../config.js";
@@ -458,18 +458,27 @@ export function fileSha(p: string): string | null {
 function summarizeFlash(args: FlashArgs, pf: FlashPreflight): string {
   const sha = fileSha(pf.firmware_path);
   const shaText = sha ? ` (sha256 ${sha.slice(0, 12)}…)` : "";
+  const name = fileName(pf.firmware_path);
+  const shaShort = sha ? ` (sha256 ${sha.slice(0, 12)})` : "";
   if (args.target === "stm") {
     const probe = resolveConfigValue("probe_serial", "CROSSPAD_PROBE_SERIAL",
       process.env.CROSSPAD_PROBE_SERIAL, "");
     const via = args.method === "swd" ? `ST-Link ${probe || "(first probe found)"}` : "DFU";
-    return `Flash STM32 firmware ${pf.firmware_path}${shaText} over ${String(args.method).toUpperCase()} via ${via} — the USB console, CDC and MIDI vanish until it completes.`;
+    const head = args.method === "swd"
+      ? headline("Flash ", name, shaShort + ` to the STM32 over SWD (${probe ? "probe " + clip(probe, 24) : "first probe found"})?`)
+      : headline("Flash ", name, shaShort + " to the STM32 over DFU?");
+    return withHeadline(head,
+      `Flash STM32 firmware ${pf.firmware_path}${shaText} over ${String(args.method).toUpperCase()} via ${via} — the USB console, CDC and MIDI vanish until it completes.`);
   }
   const rev = pf.build_board_rev ? ` (board rev ${pf.build_board_rev})` : "";
   const ver = pf.firmware_version ? ` version "${pf.firmware_version}"` : "";
   const stale = pf.stale ? " ⚠ this binary is older than the newest source file" : "";
   const warn = pf.warnings.length ? `\nWarnings: ${pf.warnings.join(" | ")}` : "";
-  return `Flash ${pf.firmware_path}${shaText}${ver}${rev} to ${pf.device ?? "the only CrossPad"} over ${String(args.transport).toUpperCase()}` +
-    `${pf.port ? ` (${pf.port}, role ${pf.port_role})` : ""}. This overwrites the running firmware.${stale}${warn}`;
+  const target = clip(pf.device ?? "the only CrossPad", 32);
+  return withHeadline(
+    headline("Flash ", name, shaShort + ` to ${target} over ${String(args.transport).toUpperCase()}?`),
+    `Flash ${pf.firmware_path}${shaText}${ver}${rev} to ${pf.device ?? "the only CrossPad"} over ${String(args.transport).toUpperCase()}` +
+    `${pf.port ? ` (${pf.port}, role ${pf.port_role})` : ""}. This overwrites the running firmware.${stale}${warn}`);
 }
 
 /** Drain a FlashResult-style onLine stream into the job's progress channel. */

@@ -7,7 +7,7 @@ import { ReplySchema } from "../hil/schemas.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved, headline, withHeadline, clip } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 
 export const TOOL_NAME = "crosspad_cdc";
@@ -172,10 +172,21 @@ export function toVerbCall(args: CdcArgs): { verb: string; args: Record<string, 
 }
 
 function summarize(args: CdcArgs): string {
-  if (args.verb === "raw") return `send raw CDC '${args.cmd}' to ${args.device ?? "the only CrossPad"}`;
-  if (args.verb === "system" && args.action === "bootloader_request") return `BOOTLOADER_REQUEST on ${args.device ?? "the only CrossPad"}: the ESP reboots into download mode and stops running firmware until flashed`;
-  if (args.verb === "system" && args.action === "stm_dfu") return `STM_DFU on ${args.device ?? "the only CrossPad"}: the STM32 bridge enters DFU — the USB console, CDC and MIDI vanish until STM firmware is flashed`;
-  return `${args.verb} ${(args as { action?: string }).action ?? ""} on ${args.device ?? "the only CrossPad"}`;
+  const dev = args.device ?? "the only CrossPad";
+  const target = clip(dev, 32);
+  if (args.verb === "raw") {
+    return withHeadline(headline("Send raw CDC '", args.cmd, `' to ${target}?`), `send raw CDC '${args.cmd}' to ${dev}`);
+  }
+  if (args.verb === "system" && args.action === "bootloader_request") {
+    return withHeadline(headline("Put ", target, " into the ROM bootloader?"),
+      `BOOTLOADER_REQUEST on ${dev}: the ESP reboots into download mode and stops running firmware until flashed`);
+  }
+  if (args.verb === "system" && args.action === "stm_dfu") {
+    return withHeadline(headline("Put the STM32 bridge of ", target, " into DFU?"),
+      `STM_DFU on ${dev}: the STM32 bridge enters DFU — the USB console, CDC and MIDI vanish until STM firmware is flashed`);
+  }
+  const what = `${args.verb} ${(args as { action?: string }).action ?? ""}`.trim();
+  return withHeadline(headline("Run ", what, ` on ${target}?`), `${args.verb} ${(args as { action?: string }).action ?? ""} on ${dev}`);
 }
 
 export function registerCdcTool(server: McpServer, ctx: ToolContext): RegisteredTool {

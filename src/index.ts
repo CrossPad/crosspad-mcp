@@ -15,7 +15,7 @@ import { z } from "zod";
 // file each into its toolset.
 import { jsonResponse, ok, err } from "./response.js";
 import { decide, loadPolicy } from "./policy/policy.js";
-import { CONFIRMATION_OUTPUT, confirmStateCodec, confirmationUnresolved, requireConfirmation, setServerEra, type ServerEra } from "./policy/confirm.js";
+import { CONFIRMATION_OUTPUT, confirmStateCodec, confirmationUnresolved, requireConfirmation, setServerEra, headline, withHeadline, clip, type ServerEra } from "./policy/confirm.js";
 import { streamLines, withLogTail, CACHE_HINT } from "./tool-stream.js";
 import type { LegacyRegistrar } from "./registry.js";
 import { ToolsetManager, parseToolsets, hasReadOnlyFlag } from "./toolsets.js";
@@ -700,13 +700,20 @@ function traceProbe(): string | null {
 /** What the human approving a `write`/`call` needs to read to judge it. */
 function summarizeTrace(a: Record<string, unknown>): string {
   const action = String(a.action);
+  const probe = traceProbe();
+  const where = ` on the STM32 over SWD${probe ? ` (probe ${clip(probe, 24)})` : ""}?`;
   if (action === "write") {
-    return `Poke the STM32 through SWD: ${(a.writes as string[] | undefined)?.join(", ") ?? "(none)"}. ` +
-      "These are raw memory writes to live SRAM or peripheral registers on a running board.";
+    const writes = (a.writes as string[] | undefined) ?? [];
+    const list = writes.length === 0 ? "(none)" : clip(writes.join(", "), 48) + (writes.length > 1 ? ` (${writes.length} writes)` : "");
+    return withHeadline(headline("Write ", list, where),
+      `Poke the STM32 through SWD: ${writes.join(", ") || "(none)"}. ` +
+      "These are raw memory writes to live SRAM or peripheral registers on a running board.");
   }
   if (action === "call") {
-    return `HALT the STM32 core and call ${String(a.func)}(${((a.args as number[] | undefined) ?? []).join(", ")}) in firmware, ` +
-      "then resume. Anything the function touches happens for real, and the halt itself stops pad scanning and charging.";
+    const call = `${String(a.func)}(${((a.args as number[] | undefined) ?? []).join(", ")})`;
+    return withHeadline(headline("Call ", call, where),
+      `HALT the STM32 core and call ${call} in firmware, ` +
+      "then resume. Anything the function touches happens for real, and the halt itself stops pad scanning and charging.");
   }
   return `crosspad_trace ${action}`;
 }

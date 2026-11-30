@@ -16,7 +16,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation, confirmationUnresolved, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
+import { requireConfirmation, confirmationUnresolved, CONFIRMATION_OUTPUT, headline, withHeadline } from "../policy/confirm.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import type { OnLine } from "../utils/exec.js";
@@ -294,6 +294,21 @@ export async function runApps(
 
 /** What a confirmation prompt says this call would do. */
 function summarizeApps(args: AppsArgs): string {
+  const details = summarizeAppsDetails(args);
+  const platform = (args as { platform?: string }).platform ?? "idf";
+  const app = (args as { app_name?: string }).app_name ?? "";
+  switch (args.action) {
+    case "list": return details;
+    case "sync": return withHeadline(headline("Rebuild ", platform, "'s app manifest from disk?"), details);
+    case "update":
+      return withHeadline((args as { update_all?: boolean }).update_all
+        ? headline("Update every app installed on ", platform, "?")
+        : headline("Update the ", app, ` app on ${platform}?`), details);
+    default: return withHeadline(headline(`${args.action[0].toUpperCase()}${args.action.slice(1)} the `, app, ` app on ${platform}?`), details);
+  }
+}
+
+function summarizeAppsDetails(args: AppsArgs): string {
   const platform = (args as { platform?: string }).platform ?? "idf";
   const app = (args as { app_name?: string }).app_name;
   switch (args.action) {

@@ -388,3 +388,63 @@ describe("crosspad_flash", () => {
     expect(d.calls.filter((c) => c.op === "ota.flash")).toHaveLength(1);
   });
 });
+
+describe("the flash confirmation leads with a headline", () => {
+  it("esp: file name, sha prefix and board in the first line; the full path and the rest follow", async () => {
+    const os = await import("os");
+    const nodefs = await import("fs");
+    const path = await import("path");
+    const { ALLOWED_PATHS_ENV } = await import("../utils/paths.js");
+    const dir = nodefs.mkdtempSync(path.join(os.tmpdir(), "flash-head-"));
+    const saved = process.env[ALLOWED_PATHS_ENV];
+    process.env[ALLOWED_PATHS_ENV] = dir;
+    try {
+      for (const name of ["CrossPad.bin", "L".repeat(200) + ".bin"]) {
+        const bin = path.join(dir, name);
+        nodefs.writeFileSync(bin, "image");
+        const d = fakeDaemon({ "devices.list": () => ({ devices: [DEV] }) });
+        const fsrv = fakeServer();
+        registerFlashTool(fsrv.server, ctxFor(d));
+        const r = await fsrv.tools.get(TOOL_NAME)!.cb({ target: "esp", transport: "ota", firmware_path: bin }, fakeExtra());
+        const summary = (r.structuredContent as any).confirmation.summary as string;
+        const [head, , ...rest] = summary.split("\n");
+        expect(head.length).toBeLessThanOrEqual(100);
+        expect(head).toMatch(/^Flash .*\(sha256 [0-9a-f]{12}\) to dev_a001 over OTA\?$/);
+        if (name === "CrossPad.bin") expect(head).toBe(`Flash CrossPad.bin (sha256 ${head.match(/[0-9a-f]{12}/)![0]}) to dev_a001 over OTA?`);
+        expect(rest.join("\n")).toContain(bin);
+        expect(rest.join("\n")).toContain("This overwrites the running firmware.");
+      }
+    } finally {
+      if (saved === undefined) delete process.env[ALLOWED_PATHS_ENV]; else process.env[ALLOWED_PATHS_ENV] = saved;
+      nodefs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stm swd and dfu: the target is the STM32 and the method", async () => {
+    const os = await import("os");
+    const nodefs = await import("fs");
+    const path = await import("path");
+    const { ALLOWED_PATHS_ENV } = await import("../utils/paths.js");
+    const dir = nodefs.mkdtempSync(path.join(os.tmpdir(), "flash-stm-"));
+    const elf = path.join(dir, "CrossPad_STM32_r20.elf");
+    nodefs.writeFileSync(elf, "elf");
+    const saved = process.env[ALLOWED_PATHS_ENV];
+    process.env[ALLOWED_PATHS_ENV] = dir;
+    try {
+      for (const method of ["swd", "dfu"]) {
+        const fsrv = fakeServer();
+        registerFlashTool(fsrv.server, ctxFor(fakeDaemon({ "devices.list": () => ({ devices: [] }) })));
+        const r = await fsrv.tools.get(TOOL_NAME)!.cb({ target: "stm", method, firmware_path: elf }, fakeExtra());
+        const summary = (r.structuredContent as any)?.confirmation?.summary as string | undefined;
+        if (!summary) continue; // a preflight refusal on this host carries no confirmation; the esp case above covers the gate
+        const head = summary.split("\n")[0];
+        expect(head.length).toBeLessThanOrEqual(100);
+        expect(head).toMatch(new RegExp(`^Flash CrossPad_STM32_r20\\.elf .*to the STM32 over ${method.toUpperCase()}`));
+        expect(summary).toContain(elf);
+      }
+    } finally {
+      if (saved === undefined) delete process.env[ALLOWED_PATHS_ENV]; else process.env[ALLOWED_PATHS_ENV] = saved;
+      nodefs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

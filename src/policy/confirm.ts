@@ -176,7 +176,66 @@ function modernDeclaresElicitation(ctx: ServerContext): boolean {
   return !!caps && caps.elicitation !== undefined && caps.elicitation !== null;
 }
 
-const confirmForm = z.object({ confirm: z.boolean() });
+// `default: false` goes on the wire so a client that pre-fills a form from its
+// schema pre-fills "no" (Codex had "True" selected, Enter approved). It is the
+// JSON-schema keyword only: zod's `.default(false)` would also drop `required`
+// and read a missing field as false, where this reads a missing field as no
+// answer at all.
+const APPROVE_TITLE = "Yes, do it";
+const confirmForm = z.object({ confirm: z.boolean().meta({ title: APPROVE_TITLE, default: false }) });
+
+// ── what the person reads first ─────────────────────────────────────────────
+// A client may cut the form's text to a few words (Claude Code showed
+// "This overwrite…"), so the message leads with a headline that names the action,
+// its object and its target. The convention every summary follows: the first line
+// is the headline, the details come after a blank line (`withHeadline`).
+// A summary that is a plain string gets a headline derived from its first sentence.
+
+/** The longest first line of a confirmation. */
+export const HEADLINE_MAX = 100;
+
+/** `s` cut to `max` characters, ending in an ellipsis when it was cut. */
+export function clip(s: string, max: number = HEADLINE_MAX): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length <= max ? t : t.slice(0, Math.max(1, max - 1)).trimEnd() + "…";
+}
+
+/** The last component of a path, either separator. */
+export function fileName(p: string): string {
+  const parts = p.split(/[\\/]/).filter((x) => x.length > 0);
+  return parts.length > 0 ? parts[parts.length - 1] : p;
+}
+
+/**
+ * A headline built from parts, the one `flex` part giving way so the whole holds
+ * HEADLINE_MAX for any input: `headline(["Flash ", name, " to dev_a001?"])`.
+ * The fixed parts are clipped too, as a backstop, so no input can overrun.
+ */
+export function headline(before: string, flex: string, after: string): string {
+  const fixed = before.length + after.length;
+  const room = Math.max(8, HEADLINE_MAX - fixed);
+  return clip(before + clip(flex, room) + after);
+}
+
+/** Headline first, then the details after a blank line. */
+export function withHeadline(head: string, details: string): string {
+  return `${clip(head)}\n\n${details}`;
+}
+
+function firstSentence(line: string): string {
+  const m = /[.!?](\s|$)/.exec(line);
+  return m ? line.slice(0, m.index + 1) : line;
+}
+
+/** The text of the form (and the token's summary): a headline of at most HEADLINE_MAX characters, then the rest. */
+export function formMessage(summary: string): string {
+  const text = summary.trim();
+  const nl = text.indexOf("\n");
+  const first = (nl < 0 ? text : text.slice(0, nl)).trim();
+  if (nl >= 0 && first.length > 0 && first.length <= HEADLINE_MAX) return text;
+  const head = clip(firstSentence(first) || "Confirm this action?");
+  return nl < 0 && head === text ? text : `${head}\n\n${text}`;
+}
 
 /** Output-schema fields a confirmation gate adds to any tool's result. */
 export const CONFIRMATION_OUTPUT = {
@@ -350,12 +409,12 @@ export async function requireConfirmation(
     try {
       const res = await server.server.elicitInput({
         message:
-          `${summary}\n\nThis is a "danger"-tier operation (irreversible or brick-risk). ` +
+          `${formMessage(summary)}\n\nThis is a "danger"-tier operation (irreversible or brick-risk). ` +
           `Approve to run ${tool} now; decline to abort.`,
         requestedSchema: {
           type: "object",
           properties: {
-            approve: { type: "boolean", title: "Approve", description: `Run ${tool} with the arguments shown above` },
+            approve: { type: "boolean", title: APPROVE_TITLE, description: `Yes runs ${tool} as described above; no does nothing`, default: false },
           },
           required: ["approve"],
         },
@@ -455,7 +514,7 @@ async function confirmModern(
   return {
     status: "input_required",
     result: inputRequired({
-      inputRequests: { confirm: inputRequired.elicit({ message: summary, requestedSchema: confirmForm }) },
+      inputRequests: { confirm: inputRequired.elicit({ message: formMessage(summary), requestedSchema: confirmForm }) },
       requestState,
     }) as unknown as CallToolResult,
   };

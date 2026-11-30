@@ -108,3 +108,28 @@ describe("crosspad_cdc tool", () => {
     expect(t.daemon.calls.length).toBe(1);
   });
 });
+
+describe("the confirmation leads with a headline", () => {
+  const first = async (args: any) => {
+    const t = mk({}, { mode: "strict", rules: [] });
+    const res = await t.call(args);
+    return String((res.structuredContent.confirmation as any).summary);
+  };
+  it("bootloader_request: what and where in the first line, details after", async () => {
+    const s = await first({ verb: "system", action: "bootloader_request", device: "dev_a001" });
+    expect(s.split("\n")[0]).toBe("Put dev_a001 into the ROM bootloader?");
+    expect(s).toContain("\n\nBOOTLOADER_REQUEST on dev_a001: the ESP reboots into download mode");
+  });
+  it("stm_dfu names the bridge and the board", async () => {
+    const s = await first({ verb: "system", action: "stm_dfu", device: "dev_a001" });
+    expect(s.split("\n")[0]).toBe("Put the STM32 bridge of dev_a001 into DFU?");
+    expect(s).toContain("STM_DFU on dev_a001");
+  });
+  it("a very long device id keeps the first line within 100 characters", async () => {
+    const s = await first({ verb: "system", action: "bootloader_request", device: "d".repeat(190) });
+    const head = s.split("\n")[0];
+    expect(head.length).toBeLessThanOrEqual(100);
+    expect(head).toMatch(/^Put d+…? into the ROM bootloader\?$/);
+    expect(s).toContain("d".repeat(190));
+  });
+});
