@@ -78,7 +78,7 @@ export function registerUiTool(server: McpServer, ctx: ToolContext): RegisteredT
   return server.registerTool(
     TOOL_NAME,
     {
-      description: "[ESP HW] Drive the CrossPad's on-screen UI by snapshot refs and return a fresh snapshot after each action. focus ref=e<i> moves the encoder focus to that group entry, press clicks the encoder, rotate turns it, back is the app's own Back, start_app name opens an app, stop_app closes it and rebuilds the launcher. Every action returns a fresh snapshot by default; use its ui.group refs for the next step, old refs are invalid.",
+      description: "[ESP HW] Drive the CrossPad's on-screen UI by snapshot refs and, by default, return a fresh snapshot after each action. focus ref=e<i> moves the encoder focus to that group entry, press clicks the encoder, rotate turns it, back is the app's own Back, start_app name opens an app, stop_app closes it and rebuilds the launcher. Every action returns a fresh snapshot by default; use its ui.group refs for the next step, old refs are invalid.",
       inputSchema: UiInputShape,
       outputSchema: O_Ui,
       annotations: annotationsFor(tierOf(TOOL_NAME, { action: "press" })),

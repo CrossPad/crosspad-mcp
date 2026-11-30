@@ -1023,7 +1023,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_screenshot",
   {
-    description: "[PC sim] Screenshot of the running PC simulator as a PNG, saved to disk or, with return_inline, returned as an image block; the whole window or the 320x240 LCD. By default it is saved under <crosspad-pc>/screenshots/ and the reply carries metadata and file_path; set `return_inline` to see the image (it comes back as an image block). The reply carries `lcd_origin` [x, y] and `scale`, where the 320x240 panel sits in the image: a pixel (px, py) of a region='full' capture is LCD coordinate ((px - x) / scale, (py - y) / scale), what crosspad_input action=click takes by default; a region='lcd' capture is already in LCD space (origin [0, 0]).",
+    description: "[PC sim] Screenshot of the running PC simulator as a PNG, of the whole window or the 320x240 LCD, saved to disk or returned inline as an image block. By default it is saved under <crosspad-pc>/screenshots/ and the reply carries metadata and file_path; set `return_inline` to get the image block instead. The reply carries `lcd_origin` [x, y] and `scale`, where the 320x240 panel sits in the image: a pixel (px, py) of a region='full' capture is LCD coordinate ((px - x) / scale, (py - y) / scale), what crosspad_input action=click takes by default; a region='lcd' capture is already in LCD space (origin [0, 0]).",
     inputSchema: {
       filename: z.string().optional()
         .describe("Custom filename (saved under <crosspad-pc>/screenshots/). Default: screenshot_<timestamp>.png. Ignored when return_inline=true."),
@@ -1154,7 +1154,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_stats",
   {
-    description: "[PC sim] Read runtime state from the running PC simulator: pad state, capabilities, heap and apps (view='stats'), or the top bar's state (view='top_bar'). view='stats' (default): pad state, capabilities, heap, registered apps, active pad logic. view='top_bar': which of the transport/status bars is the page, the row's scroll, the drawer, where the encoder's focus is and the last screen-wide swipe; the read-back for crosspad_input action=drag.",
+    description: "[PC sim] Read runtime state from the running PC simulator: pad state, capabilities, heap, apps and active pad logic (view='stats', default), or the top bar (view='top_bar'). view='top_bar' reports which of the transport/status bars is the page, the row's scroll, the drawer, where the encoder's focus is and the last screen-wide swipe; the read-back for crosspad_input action=drag.",
     inputSchema: {
       view: z.enum(["stats", "top_bar"]).default("stats")
         .describe("Which state to read."),

@@ -33,7 +33,7 @@ left out is a protocol error.
 |---|---|---|---|
 | `crosspad_devices` | ESP HW | read | List the CrossPad boards connected over USB, via the crosspad-hil daemon, with each board's id, USB mode, port roles and kind. |
 | `crosspad_doctor` | — | read | Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. |
-| `crosspad_snapshot` | ESP HW \| PC sim | read | One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory, BLE and console counters. |
+| `crosspad_snapshot` | ESP HW \| PC sim | read | One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, mem, ble and console counters. |
 | `crosspad_build` | PC \| ESP \| STM HW | by action | Build CrossPad firmware or the simulator for one platform ('pc', 'idf' or 'stm'), streaming progress and returning parsed errors and warnings. |
 | `crosspad_flash` | ESP HW \| STM HW | danger | Flash firmware to a CrossPad board (ESP over OTA or UART, STM32 over SWD or DFU) after a preflight and a confirmation. |
 | `crosspad_repo_status` | — | read | Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. |
@@ -48,10 +48,10 @@ left out is a protocol error.
 |---|---|---|---|
 | `crosspad_cdc` | ESP HW | by action | Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the crosspad-hil daemon and return the parsed replies. |
 | `crosspad_console` | ESP HW | by action | Read the STM32-bridge console of a CrossPad (boot log, panics, PerfMon) through the crosspad-hil daemon. |
-| `crosspad_ui` | ESP HW | stimulus | Drive the CrossPad's on-screen UI by snapshot refs and return a fresh snapshot after each action. |
+| `crosspad_ui` | ESP HW | stimulus | Drive the CrossPad's on-screen UI by snapshot refs and, by default, return a fresh snapshot after each action. |
 | `crosspad_midi` | PC sim \| ESP HW | stimulus | Send MIDI to a CrossPad board (target='device', through the crosspad-hil daemon) or to the running PC simulator (target='sim', over its TCP remote control). |
 | `crosspad_usb_mode` | ESP HW | by action | Read or switch the CrossPad's USB profile through the crosspad-hil daemon. |
-| `crosspad_audio_route` | ESP HW | by action | Read or set the runtime audio routing of a CrossPad (the ES8388 codecs' inputs, outputs, volumes and mutes) over USB MIDI SysEx. |
+| `crosspad_audio_route` | ESP HW | by action | Read or set the runtime audio routing of a CrossPad (the ES8388 codecs' ADC inputs, DAC outputs, volumes and mutes) over USB MIDI SysEx. |
 | `crosspad_diagnose_crash` | ESP HW | read | Diagnose a CrossPad panic in one call: reset reason, panic registers, decoded backtrace, heap after the restart and the console lines around it. |
 
 ### `hil`
@@ -70,9 +70,9 @@ left out is a protocol error.
 | `crosspad_run` | PC | stimulus | Launch the built PC simulator (crosspad-pc) in the background. |
 | `crosspad_kill` | PC sim | stimulus | Stop one PC simulator: the process listening on the control port (`port`, default 19840 / CROSSPAD_REMOTE_PORT) or the exact `pid`. |
 | `crosspad_check` | PC | read | Check whether the PC simulator build is current: detects a stale exe, new sources missing from the build system and dirty submodules. |
-| `crosspad_screenshot` | PC sim | read | Screenshot of the running PC simulator as a PNG, saved to disk or, with return_inline, returned as an image block; the whole window or the 320x240 LCD. |
+| `crosspad_screenshot` | PC sim | read | Screenshot of the running PC simulator as a PNG, of the whole window or the 320x240 LCD, saved to disk or returned inline as an image block. |
 | `crosspad_input` | PC sim | stimulus | Send one input event to the running PC simulator (crosspad_run first): pad_press / pad_release, encoder_rotate / encoder_press / encoder_release, click, drag, key. |
-| `crosspad_stats` | PC sim | read | Read runtime state from the running PC simulator: pad state, capabilities, heap and apps (view='stats'), or the top bar's state (view='top_bar'). |
+| `crosspad_stats` | PC sim | read | Read runtime state from the running PC simulator: pad state, capabilities, heap, apps and active pad logic (view='stats', default), or the top bar (view='top_bar'). |
 | `crosspad_settings_get` | PC sim | read | Read settings from the running PC simulator (all, or one category). |
 | `crosspad_settings_set` | PC sim | mutate-host | Write one setting on the running PC simulator by key and return the key and the value it now holds. |
 | `crosspad_test_run` | PC | stimulus | Build and run the Catch2 test suite of crosspad-pc: configures cmake with BUILD_TESTING=ON, parses the output into passed/failed counts and errors, supports filter and list_only. |

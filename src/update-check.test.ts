@@ -339,6 +339,8 @@ describe("quoting and length of the instruction", () => {
     expect(commandPath("/opt/x/")).toBe("/opt/x");
     expect(commandPath("/opt/x")).toBe("/opt/x");
     expect(commandPath("/")).toBe("/");
+    expect(commandPath("C:/")).toBe("C:/"); // "C:" alone would mean the current directory on drive C
+    expect(commandPath("c:/tools/")).toBe("c:/tools");
     expect(commandPath("C:\\tools")).toBe("C:\\tools");
   });
 

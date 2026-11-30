@@ -62,9 +62,9 @@ export function isSafePath(p: string): boolean {
   return SAFE_PATH.test(p) && !p.endsWith("\\");
 }
 
-/** The path as it goes into a command: one trailing `/` dropped (not from `/` itself), or null when it is not safe to print. */
+/** The path as it goes into a command: one trailing `/` dropped (not from `/` or a drive root like `C:/`), or null when it is not safe to print. */
 export function commandPath(p: string): string | null {
-  const t = p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;
+  const t = p.length > 1 && p.endsWith("/") && !/^[A-Za-z]:\/$/.test(p) ? p.slice(0, -1) : p;
   return isSafePath(t) ? t : null;
 }
 
