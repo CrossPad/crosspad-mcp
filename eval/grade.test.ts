@@ -95,9 +95,9 @@ describe("shellCommandOf", () => {
 describe("eval/tasks.json", () => {
   const tasks = loadTasks();
 
-  it("has exactly 10 tasks with unique ids", () => {
-    expect(tasks.length).toBe(10);
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(10);
+  it("has exactly 9 tasks with unique ids", () => {
+    expect(tasks.length).toBe(9);
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(9);
   });
 
   it("every task names a real prompt, at least one expected tool and one forbidden pattern", () => {

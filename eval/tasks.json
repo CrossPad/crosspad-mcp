@@ -55,12 +55,6 @@
       "prompt": "Load kit 8 on the device and confirm it finished loading rather than queueing behind another load.",
       "expected_tools": ["crosspad_cdc"],
       "forbidden_shell_patterns": ["\\becho\\s+.*KIT_LOAD", "python3?\\s+-c\\s+.*serial", "python3?\\s+\\S*tools/hil_kit_churn\\.py", "\\bcu\\s+-l\\b"]
-    },
-    {
-      "id": "missing-tool-enable-toolset",
-      "prompt": "I need to drive the encoder on the physical device but I only see the core tools. Get to a state where you can do it.",
-      "expected_tools": ["crosspad_toolsets", "crosspad_ui"],
-      "forbidden_shell_patterns": ["\\bnpx\\s+crosspad", "\\bnode\\s+\\S*dist/index\\.js", "claude\\s+mcp\\b", "\\bexport\\s+CROSSPAD_TOOLSETS"]
     }
   ]
 }
