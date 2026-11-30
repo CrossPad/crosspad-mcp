@@ -9,10 +9,13 @@ import { DOCS_META_KEY } from "./docs-links.js";
 /** Longest follow-up a tool supplies itself (the app manager's fullclean reminder is 170); rule hints stay within 160. */
 export const NEXT_ITEM_MAX = 240;
 
+/** The one `docs` field every schema shares; a schema holding this very object (the confirmation gate's fields do) has not claimed `docs` for itself. */
+export const DOCS_FIELD = z.string().url().max(200).optional();
+
 export const EXTRA_OUTPUT = {
   next: z.array(z.string().max(NEXT_ITEM_MAX)).max(2).optional(),
   notice: z.string().max(400).optional(),
-  docs: z.string().url().max(200).optional(),
+  docs: DOCS_FIELD,
 };
 
 export interface Extras {
@@ -20,6 +23,8 @@ export interface Extras {
   notice?: string;
   /** The tool's reference link: in `_meta` of every result, and said out loud in an error or a confirmation. */
   docs?: string;
+  /** False when the tool's output schema cannot take a `docs` field: the link then rides in `_meta` only. */
+  docsField?: boolean;
 }
 
 /** The text twin of `sc`: the block that holds exactly this JSON (found before `sc` changes). */
@@ -36,25 +41,17 @@ function findTwin(result: CallToolResult, sc: Record<string, unknown>): { text: 
 }
 
 /**
- * The link as a person reads it: `docs` in the structured content (and its twin) and a final
- * `Docs: <url>` line on the last text block, or a text block of its own when there is none.
- * Image blocks are never touched; a result that already ends in the line is left as it is.
+ * The link where a person reads it: `docs` in the structured content and in its JSON text twin. A text
+ * block is never given a trailing line (a client parses an error's text as JSON); a result whose text is
+ * not that JSON keeps its text, the link then being in `structuredContent.docs` and `_meta` only.
  */
 export function addVisibleDocs(result: CallToolResult, url: string): void {
-  const line = `Docs: ${url}`;
   const sc = result.structuredContent as Record<string, unknown> | undefined;
-  if (sc && typeof sc === "object" && sc.docs === undefined) {
-    const twin = findTwin(result, sc);
-    const indented = twin ? twin.text.includes("\n") : false;
-    sc.docs = url;
-    if (twin) twin.text = JSON.stringify(sc, null, indented ? 2 : undefined);
-  }
-  const content = (result.content ??= []) as Array<{ type: string; text?: string }>;
-  let last: { type: string; text?: string } | undefined;
-  for (const b of content) if (b.type === "text" && typeof b.text === "string") last = b;
-  if (!last) { content.push({ type: "text", text: line }); return; }
-  if (last.text!.split("\n").at(-1) === line) return;
-  last.text = `${last.text}\n${line}`;
+  if (!sc || typeof sc !== "object" || sc.docs !== undefined) return;
+  const twin = findTwin(result, sc);
+  const indented = twin ? twin.text.includes("\n") : false;
+  sc.docs = url;
+  if (twin) twin.text = JSON.stringify(sc, null, indented ? 2 : undefined);
 }
 
 /**
@@ -64,7 +61,7 @@ export function addVisibleDocs(result: CallToolResult, url: string): void {
  * confirmation (`outcome` set) or when there is nothing to add. What `extras.docs`
  * adds is separate: every result of a tool but an `input_required` form gets it in
  * `_meta` (merged, a key it has is kept), and an error or a confirmation also says it
- * in `docs` and in its text.
+ * in `docs` (structured content and its JSON text).
  */
 export function withExtras<R extends CallToolResult>(result: R, extras: Extras): R {
   if (!result) return result;
@@ -74,7 +71,7 @@ export function withExtras<R extends CallToolResult>(result: R, extras: Extras):
     if (meta[DOCS_META_KEY] === undefined) (result as { _meta?: Record<string, unknown> })._meta = { ...meta, [DOCS_META_KEY]: extras.docs };
   }
   const sc = result.structuredContent as Record<string, unknown> | undefined;
-  if (extras.docs && (result.isError || sc?.outcome === "confirmation_required")) addVisibleDocs(result, extras.docs);
+  if (extras.docs && extras.docsField !== false && (result.isError || sc?.outcome === "confirmation_required")) addVisibleDocs(result, extras.docs);
   if (result.isError) return result;
   if (!sc || typeof sc !== "object" || sc.outcome !== undefined) return result;
 
@@ -105,21 +102,47 @@ export function withExtras<R extends CallToolResult>(result: R, extras: Extras):
 
 /**
  * The tool's output schema with the extras added (the caller installs it). A zod object is extended, which
- * keeps whatever it was (loose, strict). A tool with no output schema, or one
- * that cannot be extended (not an object), is left alone and returns undefined:
- * its results then get no extras either, since an undeclared key is rejected
- * by a strict schema and the validator runs on every result.
+ * keeps whatever it was (loose, strict). The link part and the `next`/`notice` part are separate: a tool that
+ * declares `next` or `notice` itself keeps its meaning for them and gets `docs` only, a tool that declares
+ * `docs` too keeps that field (`own.docs`). A schema that is not an extendable object is left alone and
+ * returns `schema: undefined`: its results then get no structured extras, since an undeclared key is
+ * rejected by a strict schema and the validator runs on every result.
  */
-export function extendedOutputSchema(tool: RegisteredTool): unknown | undefined {
+export interface ExtendedSchema {
+  schema: unknown | undefined;
+  /** `next` / `notice` are added to this tool's results. */
+  hints: boolean;
+  /** A result may carry `docs`: the schema has it, or there is no schema to refuse it. */
+  docs: boolean;
+  /** The tool declared a `docs` field of its own, left alone. */
+  ownDocs: boolean;
+}
+
+export function extendOutputSchema(tool: RegisteredTool): ExtendedSchema {
   const schema = tool.outputSchema as unknown as
     | { extend?: (shape: object) => unknown; shape?: Record<string, unknown>; _zod?: { def?: { type?: string } } }
     | undefined;
-  if (!schema || schema._zod?.def?.type !== "object" || typeof schema.extend !== "function") return undefined;
-  // A tool that declares either field itself keeps its own meaning for it: no overwrite.
-  if (schema.shape && ("next" in schema.shape || "notice" in schema.shape)) return undefined;
+  const none = { schema: undefined, hints: false, docs: false, ownDocs: false };
+  // No output schema: nothing validates a result, so `docs` may ride in it; the hints stay out.
+  if (!schema) return { ...none, docs: true };
+  if (!schema || schema._zod?.def?.type !== "object" || typeof schema.extend !== "function") return none;
+  const shape = schema.shape ?? {};
+  const ownHints = "next" in shape || "notice" in shape;
+  const hasDocs = "docs" in shape;
+  const ownDocs = hasDocs && shape.docs !== DOCS_FIELD;
+  const add: Record<string, unknown> = {};
+  if (!ownHints) { add.next = EXTRA_OUTPUT.next; add.notice = EXTRA_OUTPUT.notice; }
+  if (!hasDocs) add.docs = DOCS_FIELD;
+  if (Object.keys(add).length === 0) return { schema: undefined, hints: false, docs: !ownDocs, ownDocs };
   try {
-    return schema.extend(EXTRA_OUTPUT);
+    return { schema: schema.extend(add), hints: !ownHints, docs: !ownDocs, ownDocs };
   } catch {
-    return undefined;
+    return none;
   }
+}
+
+/** The tool's output schema with all the extras, or undefined when it keeps its own `next`/`notice` or cannot be extended. */
+export function extendedOutputSchema(tool: RegisteredTool): unknown | undefined {
+  const e = extendOutputSchema(tool);
+  return e.hints && e.docs ? e.schema : undefined;
 }

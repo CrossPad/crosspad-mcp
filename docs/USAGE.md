@@ -125,8 +125,8 @@ content and a JSON text block; a failure also sets `isError`); its annotations m
   run by the server; an error or a confirmation carries none.
 - **`notice`**: once per run, on the first successful result, when a newer
   version is out ([Updating](#updating)); the agent should tell you.
-- **`docs`**: the tool's reference link. An error or a confirmation carries it in
-  `docs` and as a last `Docs: <url>` text line; an ordinary result only in
+- **`docs`**: the tool's reference link. An error or a confirmation carries it as
+  a `docs` field (in the JSON text too); an ordinary result only in
   `_meta["crosspad.app/docs"]` (as does each tool in `tools/list`), so it costs no tokens.
 - **Long operations** return a task for `crosspad_task` (wait, status, cancel,
   list) and send progress notifications when the request asks for them.

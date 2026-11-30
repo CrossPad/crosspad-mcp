@@ -17,7 +17,7 @@ import { registerKnowledgeResources } from "./resources/knowledge.js";
 import { registerPrompts } from "./prompts.js";
 import { registerIntrospectionResources } from "./resources/introspect.js";
 import { registerSkillResources } from "./resources/skills.js";
-import { extendedOutputSchema, withExtras } from "./result-extras.js";
+import { extendOutputSchema, withExtras } from "./result-extras.js";
 import { nextFor } from "./next-steps.js";
 import { pendingUpdateNotice, markNoticeSent } from "./update-check.js";
 import { DOCS_META_KEY, toolDocsUrl } from "./docs-links.js";
@@ -139,18 +139,18 @@ export async function loadV10Modules(): Promise<V10Modules> {
 }
 
 /**
- * The one place results get their server-side extras: the tool's output schema
- * learns `next` / `notice`, and its callback is wrapped so a successful result
- * carries the hints its rule writes (src/next-steps.ts) and every result the tool's
- * reference link (`_meta`; also in the text of an error or a confirmation). A tool with no output
- * schema is left as it is. Whatever the tool throws passes through untouched.
+ * The one place results get their server-side extras, for every tool: its output
+ * schema learns `docs` (and `next` / `notice` unless it declares those itself), and
+ * its callback is wrapped so every result carries the tool's reference link in `_meta`
+ * (an error or a confirmation also in `docs`) and a successful result the hints its rule
+ * writes (src/next-steps.ts), where the tool has not claimed `next`/`notice`. Whatever the
+ * tool throws passes through untouched.
  */
 function addResultExtras(name: string, tool: RegisteredTool): void {
   // tools/list carries the tool's reference link in `_meta`, beside whatever the tool set (alwaysLoad).
   const docs = toolDocsUrl(name);
   tool.update({ _meta: { ...tool._meta, [DOCS_META_KEY]: tool._meta?.[DOCS_META_KEY] ?? docs } });
-  const outputSchema = extendedOutputSchema(tool);
-  if (!outputSchema) return;
+  const ext = extendOutputSchema(tool);
   const inner = tool.handler as unknown as (...a: unknown[]) => unknown;
   const finish = async (pending: unknown, args: Record<string, unknown>) => {
     const result = (await pending) as CallToolResult;
@@ -159,14 +159,20 @@ function addResultExtras(name: string, tool: RegisteredTool): void {
     // The update notice rides on the first result that can carry it (never an error, a
     // confirmation or a form): it counts as sent only when withExtras actually added it.
     const notice = pendingUpdateNotice() ?? undefined;
-    const out = withExtras(result, { next: sc ? nextFor(name, args, sc) : undefined, notice, docs });
-    if (notice && (out.structuredContent as Record<string, unknown> | undefined)?.notice === notice) markNoticeSent();
+    const hints = ext.hints;
+    const out = withExtras(result, {
+      next: hints && sc ? nextFor(name, args, sc) : undefined,
+      notice: hints ? notice : undefined,
+      docs,
+      docsField: ext.docs,
+    });
+    if (hints && notice && (out.structuredContent as Record<string, unknown> | undefined)?.notice === notice) markNoticeSent();
     return out;
   };
   const wrapped = tool.inputSchema
     ? (args: unknown, ctx: unknown) => finish(inner(args, ctx), (args ?? {}) as Record<string, unknown>)
     : (ctx: unknown) => finish(inner(ctx), {});
-  tool.update({ outputSchema: outputSchema as never, callback: wrapped as never });
+  tool.update({ ...(ext.schema ? { outputSchema: ext.schema as never } : {}), callback: wrapped as never });
 }
 
 /** TOOLSETS key order, then the tool's position inside its toolset array. */

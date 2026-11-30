@@ -23,7 +23,7 @@ import {
 import { jsonResponse, errorResult } from "../response.js";
 import { decide, type Policy, type PolicyMode } from "./policy.js";
 import { toolDocsUrl } from "../docs-links.js";
-import { addVisibleDocs } from "../result-extras.js";
+import { addVisibleDocs, DOCS_FIELD } from "../result-extras.js";
 
 export const CONFIRM_TTL_S = 120;
 const TOKEN_ARG = "confirm_token";
@@ -267,7 +267,7 @@ function formBody(summary: string): string {
 /** Output-schema fields a confirmation gate adds to any tool's result. */
 export const CONFIRMATION_OUTPUT = {
   outcome: z.string().optional(),
-  docs: z.string().url().max(200).optional(),
+  docs: DOCS_FIELD,
   elicitation: z.record(z.string(), z.unknown()).optional(),
   confirmation: z
     .object({ token: z.string(), expires_in_s: z.number(), summary: z.string() })

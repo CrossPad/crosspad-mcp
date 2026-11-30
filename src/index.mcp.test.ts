@@ -253,6 +253,36 @@ describe("instructions and descriptions fit the clients", () => {
     expect(info?.websiteUrl).toBe(DOCS_TOOLS_URL);
   });
 
+  it.each(["modern", "legacy"] as Era[])("every advertised output schema accepts a docs string, and the tool without one still answers with the link (%s)", async (era) => {
+    const tools = await onEra(era, async (c) => (await c.listTools()).tools);
+    const without = tools.filter((t) => !t.outputSchema).map((t) => t.name);
+    expect(without).toEqual(["crosspad_confirm"]); // nothing validates its results; the wrap gives them docs anyway
+    for (const t of tools.filter((x) => x.outputSchema)) {
+      const props = (t.outputSchema as { properties?: Record<string, { type?: string }> }).properties ?? {};
+      expect(props.docs?.type, t.name).toBe("string");
+    }
+    // The one tool that was not wrapped before the link was added: an error on a bad token.
+    const r = await onEra(era, async (c) => c.callTool({ name: "crosspad_confirm", arguments: { token: "cfm_1_0000000000000000_" + "0".repeat(64), summary: "x" } })) as any;
+    const url = toolDocsUrl("crosspad_confirm");
+    expect(r.isError).toBe(true);
+    expect(r._meta?.["crosspad.app/docs"]).toBe(url);
+    expect(r.structuredContent.docs).toBe(url);
+    for (const b of r.content.filter((x: any) => x.type === "text")) {
+      expect(() => JSON.parse(b.text), b.text).not.toThrow();
+      expect(JSON.parse(b.text).docs).toBe(url);
+    }
+  });
+
+  it.each(["modern", "legacy"] as Era[])("an error from a tool that spreads the confirmation fields carries docs in its JSON text (%s)", async (era) => {
+    const r = await onEra(era, async (c) => c.callTool({ name: "crosspad_flash", arguments: { target: "esp", transport: "uart", firmware_path: "/nonexistent/x.bin" } })) as any;
+    const url = toolDocsUrl("crosspad_flash");
+    expect(r.isError).toBe(true);
+    expect(r._meta?.["crosspad.app/docs"]).toBe(url);
+    expect(r.structuredContent.docs).toBe(url);
+    expect(JSON.parse(r.content[0].text).docs).toBe(url);
+    expect(r.content.some((b: any) => b.type === "text" && /^Docs:/m.test(b.text))).toBe(false);
+  });
+
   it("an inline screenshot is an image block, never base64 in text", async () => {
     const { encodePng } = await import("./utils/png.js");
     const data = Buffer.alloc(490 * 714 * 3, 7);

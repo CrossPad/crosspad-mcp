@@ -136,7 +136,7 @@ describe("requireConfirmation — token path (no elicitation capability)", () =>
     expect(sc.confirmation.expires_in_s).toBe(120);
     expect(sc.confirmation.summary).toBe("Flash esp over OTA on dev_a001");
     expect(sc.confirmation.token).toMatch(/^cfm_/);
-    expect(JSON.parse((r.result.content[0] as { text: string }).text.split("\nDocs: ")[0]).outcome).toBe("confirmation_required");
+    expect(JSON.parse((r.result.content[0] as { text: string }).text).outcome).toBe("confirmation_required");
     // the token it handed out approves the identical call
     const again = await requireConfirmation(server, extra, "crosspad_flash", { ...ARGS, confirm_token: sc.confirmation.token }, "x");
     expect(again.status).toBe("approved");
@@ -521,13 +521,13 @@ describe("the form leads with a headline and defaults to no", () => {
     expect(msg.split("\n")[0]).toBe("Flash esp over OTA on dev_a001");
   });
 
-  it("the token-path result carries the visible link", async () => {
+  it("the token-path result carries docs in its structured content and its JSON text", async () => {
     const { server } = fakeServer({});
     const r = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash esp over OTA on dev_a001");
     if (r.status !== "token") throw new Error("expected token");
     const url = toolDocsUrl("crosspad_flash");
     expect((r.result.structuredContent as { docs?: string }).docs).toBe(url);
-    expect((r.result.content.at(-1) as { text: string }).text.endsWith(`\nDocs: ${url}`)).toBe(true);
+    expect(JSON.parse((r.result.content[0] as { text: string }).text).docs).toBe(url);
   });
 
   it("headline() holds the limit for any input and keeps the fixed ends", () => {
