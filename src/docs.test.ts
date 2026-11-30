@@ -238,4 +238,12 @@ describe("size", () => {
   it("docs/USAGE.md is at most 340 lines", () => {
     expect(read("docs/USAGE.md").trimEnd().split("\n").length).toBeLessThanOrEqual(340);
   });
+
+  it("TOOLS.md says raw CDC lines and HIL scenarios are otherwise sent as given", () => {
+    const tools = read("docs/TOOLS.md");
+    const section = (name: string) => tools.slice(tools.indexOf(`### \`${name}\``)).split("\n### ")[0];
+    expect(section("crosspad_cdc")).toMatch(/Every other raw line is sent as given, .*`STM_FW_UPDATE`/);
+    expect(section("crosspad_hil_run")).toMatch(/Every other scenario runs as given/);
+    expect(tools).toMatch(/raw CDC lines and HIL scenarios are otherwise sent as given/);
+  });
 });

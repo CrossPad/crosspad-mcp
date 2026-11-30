@@ -147,10 +147,25 @@ describe("crosspad_hil_run policy", () => {
 
   it("refuses outright when policy hides the tool", async () => {
     const t = mk({ "scenario.list": () => ({ scenarios: [] }) }, { mode: "readonly", rules: [] });
-    const res = await t.call({ action: "list" });
+    const res = await t.call({ action: "run", scenario: "smoke" });
     expect(res.structuredContent.success).toBe(false);
     expect((res.structuredContent.error as { code: string }).code).toBe("HIDDEN");
     expect(t.daemon.calls).toEqual([]);
+  });
+});
+
+describe("crosspad_hil_run policy rules", () => {
+  it("a confirm:true rule on the tool asks before a scenario run that does not flash", async () => {
+    const t = mk({ "scenario.run": () => ({ task: "task_9" }) }, { mode: "strict", rules: [{ tool: "crosspad_hil_run", confirm: true }] });
+    const res = await t.call({ action: "run", scenario: "fw_switch" });
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
+    expect(t.daemon.calls).toEqual([]);
+  });
+  it("action=list is a read, so a read-only policy lets the callback answer it", async () => {
+    const t = mk({ "scenario.list": () => ({ scenarios: [] }) }, { mode: "readonly", rules: [] });
+    expect((await t.call({ action: "list" })).structuredContent.success).toBe(true);
+    const run = await t.call({ action: "run", scenario: "smoke" });
+    expect((run.structuredContent.error as { code: string }).code).toBe("HIDDEN");
   });
 });
 

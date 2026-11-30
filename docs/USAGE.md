@@ -137,8 +137,10 @@ A field the advertised output schema lacks is dropped from the structured conten
 
 ## Confirmation
 
-A `danger` call (a flash, a bootloader or DFU request, an SWD write or call, a
-HIL scenario told to flash) does nothing until a person approves it:
+A `danger` call (the flash tool, a bootloader or DFU request, an SWD write or
+call, a HIL run with `params.flash`) does nothing until a person approves it.
+Raw `crosspad_cdc` lines and HIL scenarios otherwise run as sent, firmware update
+verbs (`STM_FW_UPDATE`, `FW_SWITCH`) and firmware-switching scenarios included.
 
 1. **A form**, where the client shows one. Its first line, at most 100
    characters, says what is approved and where (file and board, with `⚠` when
@@ -331,10 +333,7 @@ npm test                       # vitest
 npm run docs:tools             # rebuild, then regenerate the tool tables above and TOOLS.md
 ```
 
-After a build, restart the client's session: a connected server keeps the `dist/`
-it started with ([install guide](../skills/crosspad/reference/install.md#claude-code)).
-`node eval/run.mjs` runs the tool-choice eval headless (every tool call is
-denied); `npm run eval:grade` grades it. The server is `src/index.ts`
-(`registry.ts` registers in toolset order), safety in `src/policy/`, tools in
-`src/tools/`, the daemon client in `src/hil/`. Adding a tool: the
+After a build, restart the client's session: a connected server keeps the `dist/` it started with ([install guide](../skills/crosspad/reference/install.md#claude-code)).
+`node eval/run.mjs` runs the tool-choice eval headless (every tool call is denied); `npm run eval:grade` grades it. The server is `src/index.ts`
+(`registry.ts` registers in toolset order), safety in `src/policy/`, tools in `src/tools/`, the daemon client in `src/hil/`. Adding a tool: the
 [contributor guide](../skills/crosspad/reference/role-contributor.md).

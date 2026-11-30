@@ -124,6 +124,11 @@ export function isDangerVerb(args: Record<string, unknown>): boolean {
   return args.verb === "system" && typeof args.action === "string" && DANGER_ACTIONS.has(args.action);
 }
 
+/** A raw line is one line: a CR or LF would let a second command ride behind an innocent first token. */
+export function rawCmdRefusal(cmd: string): string | undefined {
+  return /[\r\n]/.test(cmd) ? "cmd must be one line: CR and LF are not allowed" : undefined;
+}
+
 function pick(src: Record<string, unknown>, keys: string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of keys) if (src[k] !== undefined) out[k] = src[k];
@@ -193,12 +198,17 @@ export function registerCdcTool(server: McpServer, ctx: ToolContext): Registered
   return server.registerTool(
     TOOL_NAME,
     {
-      description: "[ESP HW] Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the crosspad-hil daemon and return the parsed replies. The verb families are apps, kits, pads, encoder, LEDs, memory, audio tasks, BLE and system, plus `raw` for any literal command line. Typed verbs return parsed objects; raw returns the line, a best-effort parse and more_lines (the lines the reply continues on, e.g. COREDUMP_INFO bt:/exc:, RESET_LOG rows). `action` picks the operation inside a verb family (listed on that parameter). system bootloader_request / stm_dfu are danger tier and need confirmation. To drive the UI use crosspad_ui; USB profile switches go through crosspad_usb_mode, not raw USB_AUDIO. No CDC exists in the audio USB profile.",
+      description: "[ESP HW] Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the crosspad-hil daemon and return the parsed replies. The verb families are apps, kits, pads, encoder, LEDs, memory, audio tasks, BLE and system, plus `raw` for any literal command line. Typed verbs return parsed objects; raw returns the line, a best-effort parse and more_lines (the lines the reply continues on, e.g. COREDUMP_INFO bt:/exc:, RESET_LOG rows). `action` picks the operation inside a verb family (listed on that parameter). system bootloader_request / stm_dfu, and raw BOOTLOADER_REQUEST, STM_DFU, OTA_BEGIN and OTA_DELTA, need confirmation; every other raw line (STM_FW_UPDATE, FW_SWITCH, FS_DELETE too) is sent as given. To drive the UI use crosspad_ui; USB profile switches go through crosspad_usb_mode, not raw USB_AUDIO. No CDC exists in the audio USB profile.",
       inputSchema: CdcInputShape,
       outputSchema: O_Cdc,
       annotations: annotationsFor(tierOf(TOOL_NAME, { verb: "pad", action: "press" })),
     },
     async (rawArgs, extra): Promise<ToolResult> => {
+      const rawCmd = (rawArgs as { cmd?: unknown } | undefined)?.cmd;
+      const refusal = typeof rawCmd === "string" ? rawCmdRefusal(rawCmd) : undefined;
+      if (refusal !== undefined) {
+        return jsonResponse({ success: false, error: { code: "INVALID_ARGS", message: `cmd: ${refusal}`, hint: "`raw` takes a single printable ASCII line in `cmd`." } });
+      }
       const parsed = CdcInput.safeParse(rawArgs);
       if (!parsed.success) {
         return jsonResponse({

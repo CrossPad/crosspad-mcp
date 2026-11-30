@@ -68,6 +68,31 @@ describe("tierOf arg-dependent tools", () => {
   });
 });
 
+describe("crosspad_cdc raw danger prefixes are matched on the trimmed first word, any case", () => {
+  for (const v of ["BOOTLOADER_REQUEST", "STM_DFU", "OTA_BEGIN", "OTA_DELTA"]) {
+    it(`${v}`, () => {
+      const t = (cmd: string) => tierOf("crosspad_cdc", { verb: "raw", cmd });
+      for (const cmd of [v, v.toLowerCase(), v[0] + v.slice(1).toLowerCase(), `   ${v}`, `\t${v}`, ` \t ${v.toLowerCase()} 12 v1`]) {
+        expect(t(cmd), JSON.stringify(cmd)).toBe("danger");
+      }
+    });
+  }
+  it("firmware update verbs are sent as given (an owner decision: the user knows what they send)", () => {
+    for (const cmd of ["STM_FW_UPDATE FORCE", "FW_INSTALL pkg", "FW_SWITCH"]) expect(tierOf("crosspad_cdc", { verb: "raw", cmd })).toBe("stimulus");
+  });
+});
+
+describe("crosspad_hil_run tiers", () => {
+  const t = (args: Record<string, unknown>) => tierOf("crosspad_hil_run", args);
+  it("action=list reads; a run is a stimulus unless params.flash; no scenario name changes that", () => {
+    expect(t({ action: "list" })).toBe("read");
+    expect(t({})).toBe("stimulus");
+    expect(t({ action: "run", scenario: "smoke" })).toBe("stimulus");
+    expect(t({ action: "run", scenario: "fw_switch" })).toBe("stimulus");
+    expect(t({ action: "run", scenario: "smoke", params: { flash: "x.bin" } })).toBe("danger");
+  });
+});
+
 describe("annotationsFor", () => {
   it("mirrors the tier table", () => {
     expect(annotationsFor("read")).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });

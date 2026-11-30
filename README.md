@@ -17,8 +17,8 @@ on the real board over USB, or in the PC simulator without one.**
 
 It is an MCP server with four Agent Skills, observed working with Claude Code,
 Codex CLI and Antigravity; T3 Code, an app that runs other agents, is covered in
-the install guide. Before anything it cannot undo (flashing, bootloader mode,
-writing to the microcontroller's memory) the server asks you, through your client.
+the install guide. Before its own flash tool, a bootloader or DFU request or a
+write to the microcontroller's memory, the server asks you, through your client.
 
 [Install guide](skills/crosspad/reference/install.md) · [Tool reference](docs/USAGE.md) ·
 [FAQ](skills/crosspad/reference/faq.md) · [Changelog](CHANGELOG.md) ·
@@ -97,8 +97,8 @@ jobs run as tasks to wait on or cancel. The skills teach the agent the project:
 
 ## What it asks before doing
 
-- **Flashing** the ESP32-S3 or the STM32, **bootloader and DFU** requests and
-  **writes to the STM32's memory** are asked first. Where your client shows a
+- **The flash tool** (ESP32-S3 or STM32), **bootloader and DFU** requests, **writes
+  to the STM32's memory** and a HIL run with `params.flash` are asked first. Where your client shows a
   form, the server asks there: the question leads with what goes where and
   defaults to no. Otherwise the call returns a one-time token that only
   `crosspad_confirm` redeems, and your client's own permission prompt for that
@@ -107,6 +107,9 @@ jobs run as tasks to wait on or cancel. The skills teach the agent the project:
   that comes back in under half a second: that is a client dismissing the form
   unseen, so the one-time token is offered instead
   ([how it works](docs/USAGE.md#confirmation)).
+- Raw CDC lines and HIL scenarios run as sent, the firmware's own update verbs
+  (`STM_FW_UPDATE`, `FW_SWITCH`) and firmware-switching scenarios included; a
+  `confirm: true` [policy rule](docs/USAGE.md#confirmation) on those tools adds a question.
 - It **never pushes**. A commit stops on merge conflicts; installing, updating
   or removing an app stops when that app has uncommitted or unpushed work.
 - `--read-only` removes every tool that changes anything.

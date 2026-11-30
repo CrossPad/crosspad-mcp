@@ -146,7 +146,19 @@ export const TIER_PROBES = PROBES;
 
 const TIER_ORDER: Tier[] = ["danger", "mutate-host", "stimulus", "read"];
 
+// Said under Asks first so nobody reads the danger list as the whole of what can change firmware.
+const AS_GIVEN: Record<string, string> = {
+  crosspad_cdc: " Every other raw line is sent as given, the firmware's own update verbs (`STM_FW_UPDATE`, `FW_INSTALL`, `FW_SWITCH`) and `FS_DELETE` included; a `confirm: true` policy rule on this tool adds a question.",
+  crosspad_hil_run: " Every other scenario runs as given, one that installs or switches firmware (`fw_switch`, `fw_update`) included; a `confirm: true` policy rule on this tool adds a question.",
+};
+
 function askFirst(tool: ReferenceTool): string | undefined {
+  const text = askFirstBase(tool);
+  const note = AS_GIVEN[tool.name];
+  return text !== undefined && note !== undefined ? text + note : text;
+}
+
+function askFirstBase(tool: ReferenceTool): string | undefined {
   const entry = TOOL_TIERS[tool.name];
   if (tool.name === "crosspad_confirm") {
     return "your client's permission prompt for this tool is where a person approves; never put it on an auto-approve list.";
@@ -233,7 +245,7 @@ function section(tool: ReferenceTool, examples: Record<string, ToolExample[]>): 
 const INTRO = [
   "Every tool of the server: what it needs, how it is gated, its parameters, what comes back and one call that works. The page is generated from the server's own tool list (`tools/list`) and a maintained set of examples; the table of all tools with their one-line summaries is in [USAGE.md](USAGE.md#tools).",
   "",
-  "**Needs** is the hardware or repo the tool needs (`—`: only the repos). **Tier** is how the server gates it: `read` changes nothing, `stimulus` drives a board or the simulator, `mutate-host` changes files on this computer, `danger` can brick or rewrite a board and is confirmed first (in the default `strict` policy); `by action` means the tier depends on the call. **Asks first** says what the tool asks before it acts (a policy rule can add a confirmation to any tool, see [Confirmation](USAGE.md#confirmation)).",
+  "**Needs** is the hardware or repo the tool needs (`—`: only the repos). **Tier** is how the server gates it: `read` changes nothing, `stimulus` drives a board or the simulator, `mutate-host` changes files on this computer, `danger` is confirmed first (in the default `strict` policy), but only the calls listed under **Asks first**: raw CDC lines and HIL scenarios are otherwise sent as given, the firmware's own update verbs included; `by action` means the tier depends on the call. **Asks first** says what the tool asks before it acts (a policy rule can add a confirmation where the tool honours one, see [Confirmation](USAGE.md#confirmation)).",
   "",
   "**Returns** lists a tool's own result fields. Every result can also carry the shared ones: `success`, `error`, `next`, `notice` and `docs` (see [Results](USAGE.md#results)), and a gated tool can answer with `outcome`, `confirmation` and `elicitation` instead of acting (its refusal can carry a `hint`) (see [Confirmation](USAGE.md#confirmation)).",
   "",

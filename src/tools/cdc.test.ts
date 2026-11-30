@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { fakeDaemon } from "../testing/fake-daemon.js";
 import { fakeServer, fakeExtra } from "../testing/fake-server.js";
-import { registerCdcTool, toVerbCall, isDangerVerb } from "./cdc.js";
+import { registerCdcTool, toVerbCall, isDangerVerb, rawCmdRefusal } from "./cdc.js";
 import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
 import type { ToolContext } from "../tool-context.js";
@@ -131,5 +131,32 @@ describe("the confirmation leads with a headline", () => {
     expect(head.length).toBeLessThanOrEqual(100);
     expect(head).toMatch(/^Put d+…? into the ROM bootloader\?$/);
     expect(s).toContain("d".repeat(190));
+  });
+});
+
+describe("raw lines", () => {
+  it("rawCmdRefusal refuses CR and LF (one call is one line) and accepts a plain line", () => {
+    expect(rawCmdRefusal("FW_SLOTS\nBOOTLOADER_REQUEST")).toMatch(/one line/);
+    expect(rawCmdRefusal("MEM\rOTA_BEGIN 1 x")).toMatch(/one line/);
+    expect(rawCmdRefusal("MEM")).toBeUndefined();
+  });
+  it("a line with a second command behind a newline never reaches the daemon", async () => {
+    const t = mk({ "cdc.transact": () => ({ line: "OK", parsed: null, rtt_ms: 1, extra_lines: [] }) }, { mode: "strict", rules: [] });
+    await expect(t.call({ verb: "raw", cmd: "FW_SLOTS\nBOOTLOADER_REQUEST" })).rejects.toThrow();
+    expect(t.daemon.calls).toEqual([]);
+  });
+  it("a danger prefix after leading blanks asks, in any case", async () => {
+    const t = mk({ "cdc.transact": () => ({ line: "OK", parsed: null, rtt_ms: 1, extra_lines: [] }) }, { mode: "strict", rules: [] });
+    for (const cmd of ["  bootloader_request", "Bootloader_Request", "   ota_begin 10 v1"]) {
+      const res = await t.call({ verb: "raw", cmd });
+      expect(res.structuredContent.outcome, cmd).toBe("confirmation_required");
+    }
+    expect(t.daemon.calls).toEqual([]);
+  });
+  it("a confirm:true policy rule on crosspad_cdc asks for a raw verb that is otherwise sent as given", async () => {
+    const t = mk({ "cdc.transact": () => ({ line: "OK", parsed: null, rtt_ms: 1, extra_lines: [] }) }, { mode: "strict", rules: [{ tool: "crosspad_cdc", confirm: true }] });
+    const res = await t.call({ verb: "raw", cmd: "STM_FW_UPDATE FORCE" });
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
+    expect(t.daemon.calls).toEqual([]);
   });
 });
