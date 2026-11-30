@@ -12,6 +12,18 @@ vi.hoisted(() => {
   delete process.env.CROSSPAD_MCP_POLICY;
 });
 
+// The screenshot test stands a simulator in; every other caller keeps the real client.
+const fakeSim = vi.hoisted(() => ({ png: null as string | null }));
+vi.mock("./utils/remote-client.js", async (orig) => {
+  const real = await orig<typeof import("./utils/remote-client.js")>();
+  return {
+    ...real,
+    isSimulatorRunning: vi.fn(async (...a: Parameters<typeof real.isSimulatorRunning>) => fakeSim.png ? true : real.isSimulatorRunning(...a)),
+    sendRemoteCommand: vi.fn(async (...a: Parameters<typeof real.sendRemoteCommand>) =>
+      fakeSim.png ? { ok: true, width: 490, height: 714, data: fakeSim.png } : real.sendRemoteCommand(...a)),
+  };
+});
+
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 
 // Mock the build implementations BEFORE importing index.ts so the registered
@@ -100,7 +112,7 @@ import { crosspadIdfBuild } from "./tools/idf-build.js";
 import { crosspadBuildCheck } from "./tools/build-check.js";
 import type { AddressInfo } from "net";
 import {
-  createServer, loadShared, setTraceBrowserOpener,
+  createServer, loadShared, setTraceBrowserOpener, SERVER_INSTRUCTIONS,
   bearerMatches, resolveHttpToken, httpAllowedHosts, startHttpServer, exitWhenStdinEnds } from "./index.js";
 import { _setConfigPathForTest } from "./utils/userConfig.js";
 
@@ -203,6 +215,47 @@ describe("flat static tool list", () => {
     // SDK v2 answers an unknown tool with a JSON-RPC error, where 1.x returned an isError result.
     await expect(callTool(createServer(narrow), "crosspad_confirm", { token: "cfm_1_0000000000000000_" + "0".repeat(64), summary: "x" }))
       .rejects.toThrow(/not found/);
+  });
+});
+
+describe("instructions and descriptions fit the clients", () => {
+  const listAll = async () => withClient(createServer(await loadShared([], {})), async (c) => (await c.listTools()).tools);
+
+  it("instructions fit the clients' limits", () => {
+    expect(SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(1500);
+    const head = SERVER_INSTRUCTIONS.slice(0, 512);
+    for (const w of ["CrossPad", "crosspad_devices", "crosspad_doctor", "crosspad skill"]) expect(head).toContain(w);
+    expect(SERVER_INSTRUCTIONS).not.toMatch(/toolset|do NOT fall back/i);
+  });
+
+  it("every description is within budget and carries no version history", async () => {
+    for (const t of await listAll()) {
+      expect(t.description!.length, t.name).toBeLessThanOrEqual(1200);
+      expect(t.description!, t.name).not.toMatch(/replaces \d+ v\d tools|\bv[5-9]\b|consolidated|PREFER THIS/);
+    }
+  });
+
+  it.each(["modern", "legacy"] as Era[])("devices and doctor ask to be loaded upfront (%s)", async (era) => {
+    const tools = await onEra(era, async (c) => (await c.listTools()).tools);
+    for (const n of ["crosspad_devices", "crosspad_doctor"])
+      expect(tools.find((t) => t.name === n)!._meta?.["anthropic/alwaysLoad"], n).toBe(true);
+    expect(tools.filter((t) => t._meta?.["anthropic/alwaysLoad"]).map((t) => t.name).sort()).toEqual(["crosspad_devices", "crosspad_doctor"]);
+  });
+
+  it("an inline screenshot is an image block, never base64 in text", async () => {
+    const { encodePng } = await import("./utils/png.js");
+    const data = Buffer.alloc(490 * 714 * 3, 7);
+    fakeSim.png = encodePng({ width: 490, height: 714, data }).toString("base64");
+    try {
+      const res = await client.callTool({ name: "crosspad_screenshot", arguments: { return_inline: true, region: "lcd" } }) as any;
+      expect(res.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
+      const texts = res.content.filter((c: any) => c.type === "text");
+      expect(texts.length).toBe(1);
+      expect(texts.every((c: any) => c.text.length < 2000 && !c.text.includes(res.content[0].data))).toBe(true);
+      expect(texts[0].text).not.toContain("\n");
+      expect(JSON.stringify(res.structuredContent)).not.toContain(res.content[0].data);
+      expect(res.structuredContent).toMatchObject({ success: true, region: "lcd", lcd_origin: [0, 0] });
+    } finally { fakeSim.png = null; }
   });
 });
 

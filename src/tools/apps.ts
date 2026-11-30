@@ -314,14 +314,7 @@ export function registerAppsTool(server: McpServer, ctx: ToolContext): Registere
     TOOL_NAME,
     {
       title: "CrossPad app package manager",
-      description:
-        "Manage CrossPad apps from the crosspad-apps registry (git submodules under components/). " +
-        "action=list reads app-registry.json + apps.json across every detected repo and needs no Python; " +
-        "action=install {app_name, ref?, force?}, action=remove {app_name}, action=update {app_name | update_all}, " +
-        "action=sync rebuild the manifest from disk — all four delegate to <repo>/{tools|scripts}/app_manager.py and need the 'gh' CLI authenticated. " +
-        "`platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work — update_all included, which checks every installed app before it starts. " +
-        "Different from crosspad_list_apps_source, which scans REGISTER_APP() in source code. " +
-        "SAFETY: annotations are static per tool, so this one is advertised at its worst case. Only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json and changes nothing.",
+      description: "Manage CrossPad apps from the crosspad-apps registry (git submodules under components/). action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to <repo>/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.",
       inputSchema: AppsInputShape,
       outputSchema: O_Apps,
       // Deliberately the worst action this tool has, not a representative one:

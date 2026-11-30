@@ -75,33 +75,16 @@ import type { OnLine } from "./utils/exec.js";
 // crosspad_* tools when working inside any CrossPad repo. CLAUDE.md and memory
 // alone proved insufficient; these instructions are loaded by the protocol
 // itself before the user's first message and survive context compaction.
-const SERVER_INSTRUCTIONS = `
-You have access to the CrossPad MCP server, which exposes purpose-built tools for the CrossPad embedded music controller monorepo (repos: crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui, plus app submodules).
+export const SERVER_INSTRUCTIONS = `
+CrossPad MCP server: build, flash, test and inspect the CrossPad ESP32-S3 pad controller and its STM32 co-processor, and drive its PC simulator. For a session with no shell on the bench machine these tools are the only way to reach the board. Start with crosspad_devices (what is connected) and crosspad_doctor (what is wrong). New to a CrossPad repo? Use the crosspad skill first: install, roles, cheat-sheet.
 
-NEW TO A CROSSPAD REPO OR SETTING UP? Use the \`crosspad\` skill first — it maps the ecosystem (repos, MCP tools, roles), walks install/config, and routes to per-role guides + an FAQ. Run \`bash scripts/doctor.sh\` from that skill to check your environment.
+Covers: devices and hardware-in-the-loop tests (cdc, console, ui, midi, audio, capture, hil_run); the PC simulator (run, screenshot, input); firmware build and flash; SWD trace of STM32 variables; code and repos; the apps registry.
 
-TOOL TAGS — a tool description starting with a bracket tag has a platform/hardware precondition. Atomic tokens: \`[PC]\` = the crosspad-pc repo + host toolchain (build/test/inspect — no running sim); \`[PC sim]\` = a RUNNING simulator instance (launch it with crosspad_run first); \`[ESP HW]\` = a connected ESP32-S3 device; \`[STM HW]\` = an ST-Link + STM32 board. Tokens combine: \`+\` = both contexts at once (e.g. \`[PC + ESP]\`); \`|\` = either, depending on a param (e.g. \`[PC | ESP HW]\`). Untagged tools (code search, repo/git, apps registry) need no hardware.
+Tags at the start of a description: \`[PC]\` the crosspad-pc repo and host toolchain, \`[PC sim]\` a running simulator (crosspad_run first), \`[ESP HW]\` a connected ESP32-S3, \`[STM HW]\` an ST-Link and STM32 board; \`+\` means both at once, \`|\` either depending on a parameter. Untagged tools need none.
 
-WHEN TO USE THESE TOOLS — in any conversation that touches a CrossPad repo, prefer the crosspad_* tools over raw shell equivalents:
+Shared bench: several sessions use one board. Call crosspad_bench_claim before any hardware call and crosspad_bench_release when done (crosspad_bench_status shows the holder); while someone else holds it, hardware tools answer BENCH_BUSY.
 
-- Inspecting code  → crosspad_search_symbols (NOT \`grep -r\`); crosspad_list_interfaces; crosspad_interface_implementations.
-- Repo state       → crosspad_repo_status (NOT \`git status\` across N repos); crosspad_repo_diff for submodule drift.
-- Building PC sim  → crosspad_check platform=pc → crosspad_build platform=pc (NOT raw cmake/ninja). Then crosspad_run; crosspad_kill when done.
-- Building ESP fw  → crosspad_build platform=idf (NOT raw \`idf.py build\`); crosspad_flash target=esp transport=uart|ota.
-- Building STM fw   → crosspad_build platform=stm (NOT raw cmake/STM32_Programmer_CLI for CrossPad_STM32_r20); crosspad_flash target=stm method=swd|dfu.
-- Tests            → crosspad_test_run (NOT raw catch2 binary).
-- Sim interaction  → crosspad_screenshot, crosspad_input, crosspad_midi, crosspad_stats, crosspad_settings_get/set.
-- Apps (registry)  → crosspad_apps_list / install / remove / update / sync (NOT manual submodule git ops).
-- Commits          → crosspad_commit (NOT raw \`git commit\`) — handles multi-repo paths and refuses on merge conflicts.
-- SWD tracing    → crosspad_trace (STM32 firmware variable RT trace over ST-Link). Run action=doctor first; resolve issues; then action=symbols → start → read.
-
-WHY: these tools resolve repos dynamically from env vars, parse build output into structured errors[], stream progress, and refuse unsafe operations. Manual shell equivalents will work but lose this scaffolding and frequently break across the 5 repos.
-
-DISCOVERY: if unsure whether a repo is detected, check the \`crosspad://workspace\` resource — it lists detected repos, current branches, dirty counts, and sim status.
-
-SHARED BENCH: several sessions share one CrossPad, and opening its CDC port or flashing it breaks whoever is mid-test. Before ANY hardware call (flash, cdc, console, midi device, snapshot device, hil_run, capture, stimulus, usb_mode, trace start/write/call) call crosspad_bench_claim with your session name and purpose. granted=false means another session holds the board: do not touch it — hardware tools answer BENCH_BUSY naming the holder and ETA; claim again later. When done, crosspad_bench_release with firmware_left (what is on the board now). crosspad_bench_status shows holder, queue and what firmware was left.
-
-SAFETY: flash, bootloader/DFU requests, trace write/call are "danger" tier. In the default strict policy the tool returns outcome="confirmation_required" with a confirm_token instead of acting; re-issue the identical call with confirm_token to proceed (120 s), or the client is asked directly when it supports elicitation. A declined confirmation returns error code CANCELLED_BY_USER — do not retry it on your own.
+Confirmation: flash, bootloader/DFU requests and trace write/call ask a person to confirm: a form where the client shows one, otherwise a result with outcome="confirmation_required" and a one-time token for crosspad_confirm. A declined confirmation is CANCELLED_BY_USER; do not retry it.
 `.trim();
 
 let traceBrowserOpener: (url: string) => boolean = openInBrowser;
@@ -532,16 +515,7 @@ const PlatformPcOnly = z.enum(["pc"]).default("pc").describe("Platform — curre
 registerLegacy(
   "crosspad_build",
   {
-    description:
-      "[PC | ESP | STM HW] Build CrossPad for the given platform.\n" +
-      "  • platform='pc'  → CMake + Ninja host simulator. PREFER THIS over `cmake --build build` (picks right MSVC env on Windows, parses errors/warnings, streams progress).\n" +
-      "  • platform='idf' → idf.py build for ESP32-S3 firmware. PREFER THIS over raw `idf.py build` (sources IDF env, auto-fullcleans when new apps detected, parses errors/warnings). Follows the board revision resolved by tools/crosspad_board.py — passes -B build_<rev> -DSDKCONFIG=sdkconfig.<rev>; refuses if no revision is known.\n" +
-      "  • platform='stm' → CMake + Ninja + arm-none-eabi for STM32G0 firmware (CrossPad r20). Uses CMakePresets (Debug/Release); output is build/<preset>/CrossPad_STM32_r20.elf.\n" +
-      "Mode×platform compatibility:\n" +
-      "  • incremental → all (default)\n" +
-      "  • clean       → all (wipes build dir, then builds)\n" +
-      "  • reconfigure → PC & STM (re-runs cmake without wiping cache)\n" +
-      "  • fullclean   → IDF only (runs idf.py fullclean, then builds)",
+    description: "[PC | ESP | STM HW] Build CrossPad firmware or the simulator for one platform: 'pc' = CMake + Ninja host simulator (picks the MSVC env on Windows); 'idf' = idf.py build of the ESP32-S3 firmware (sources the IDF env, auto-fullcleans when new apps appear, passes -B build_<rev> -DSDKCONFIG=sdkconfig.<rev> for the board revision from tools/crosspad_board.py, refuses if no revision is known); 'stm' = CMake + Ninja + arm-none-eabi for the STM32G0 (CrossPad r20) via CMakePresets, output build/<preset>/CrossPad_STM32_r20.elf. Parses errors and warnings and streams progress. Mode support: incremental and clean = all platforms; reconfigure = PC and STM; fullclean = IDF only.",
     inputSchema: {
       platform: BuildPlatform,
       mode: z.enum(["incremental", "clean", "fullclean", "reconfigure"])
@@ -581,7 +555,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_run",
   {
-    description: "[PC] Launch the built simulator binary in the background. Returns pid + exe_path + port. Refuses to spawn a duplicate if one is already responding on the control port; a second instance needs its own `port` (the simulator exits with code 3 when it cannot bind, and the reply carries its log tail). Fails if binary not built — call crosspad_build first. The simulator manipulates the desktop's audio sinks on start; do not launch one beside a user's session without need. Currently PC-only (IDF firmware doesn't run on the host).",
+    description: "[PC] Launch the built PC simulator (crosspad-pc) in the background. Returns pid, exe_path and port. Refuses to start a duplicate when one already answers on the control port; a second instance needs its own `port` (the simulator exits with code 3 when it cannot bind, and the reply carries its log tail). Fails if the binary is not built: call crosspad_build first. The simulator manipulates the desktop's audio sinks on start, so do not launch one beside a user's session without need.",
     inputSchema: {
       platform: PlatformPcOnly,
       force: z.boolean().default(false)
@@ -626,7 +600,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_kill",
   {
-    description: "[PC sim] Stop ONE PC simulator: the process that listens on the control port (`port`, default 19840 / CROSSPAD_REMOTE_PORT), or the exact `pid`. Never matches by name; a process holding the port that is not a CrossPad binary is reported and left alone, so another instance (the user's own) survives. `all=true` is the explicit sweep over every process running the built binary. SIGTERM, waits up to 3s, then SIGKILL stragglers. Returns killed PIDs and whether anything still answers on the port. Currently PC-only.",
+    description: "[PC sim] Stop one PC simulator: the process listening on the control port (`port`, default 19840 / CROSSPAD_REMOTE_PORT) or the exact `pid`. Never matches by name; a process holding the port that is not a CrossPad binary is reported and left alone, so another instance (the user's own) survives. `all=true` is the explicit sweep over every process running the built binary. SIGTERM, waits up to 3 s, then SIGKILL. Returns the killed PIDs and whether anything still answers on the port.",
     inputSchema: {
       platform: PlatformPcOnly,
       port: SimPort,
@@ -644,7 +618,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_check",
   {
-    description: "[PC] Health check for a build — detects stale exe, new sources missing from build system, dirty submodules. Use before crosspad_build to decide if rebuild needed. Currently PC-only.",
+    description: "[PC] Check whether the PC simulator build is current: detects a stale exe, new sources missing from the build system and dirty submodules. Use before crosspad_build to decide whether a rebuild is needed.",
     inputSchema: {
       platform: PlatformPcOnly,
     },
@@ -657,12 +631,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_log",
   {
-    description:
-      "[PC | ESP HW] Capture logs (consolidated; replaces crosspad_log_pc and crosspad_log_idf in v6).\n" +
-      "  • target='pc'  → spawn the built sim binary, capture stdout/stderr, then kill it. " +
-      "Fields used: timeout_seconds (default 5), max_lines (default 200). `port` and `filter` MUST be omitted.\n" +
-      "  • target='idf' → read serial from a connected ESP32-S3 via pyserial (no TTY needed). " +
-      "Fields used: port (auto-detected if omitted), timeout_seconds (default 10), max_lines (default 500), filter (substring, case-insensitive).",
+    description: "[PC | ESP HW] Capture a log: target='pc' spawns the built simulator, captures its stdout/stderr and kills it (uses timeout_seconds, max_lines; `port` and `filter` must be omitted); target='idf' reads the serial output of a connected ESP32-S3 via pyserial, no TTY needed (uses port, auto-detected when omitted, timeout_seconds, max_lines, filter as a case-insensitive substring, reset_to_boot). Defaults are on the parameters.",
     inputSchema: {
       target: z.enum(["pc", "idf"]).describe("'pc' = run+capture sim binary (uses timeout_seconds?,max_lines? — port/filter MUST be omitted); 'idf' = read serial from connected ESP device (uses port?,timeout_seconds?,max_lines?,filter?,reset_to_boot?)."),
       port: Port.optional().describe("idf only. Serial port path. Auto-detected if omitted; required when multiple devices connected. MUST be omitted for target=pc."),
@@ -771,20 +740,7 @@ async function gateTrace(rawArgs: Record<string, unknown>, extra: ServerContext)
 registerLegacy(
   "crosspad_trace",
   {
-    description:
-      "[STM HW] Real-time SWD tracer for the STM32G0B1 firmware (ST-Link). Non-halting RAM polling of firmware variables resolved from the Debug ELF (like ST-Studio/CubeMonitor). Pick an `action`:\n" +
-      "  • doctor       → environment precheck → issues[] (run this FIRST; resolve issues, then config_set).\n" +
-      "  • config_set   → persist a resolved path/serial to ~/.config/crosspad-mcp/config.json (key,value).\n" +
-      "  • symbols      → list/search traceable variables from the ELF (query optional).\n" +
-      "  • start        → begin a background trace (signals[], rate_hz).\n" +
-      "  • stop         → end the active trace.\n" +
-      "  • add/remove   → mutate the live poll set of the active trace (signals[]); returns the current signal set.\n" +
-      "  • status       → device_state (running/stop_suspected/exited), sample_count, actual_fs, signals.\n" +
-      "  • read         → recent samples downsampled + per-signal stats (cheap; safe for the LLM).\n" +
-      "  • save         → export the in-memory buffer to CSV (returns file_path).\n" +
-      "  • device_state → deep low-power/STOP register dump.\n" +
-      "  • ui           → returns the localhost dashboard URL.\n" +
-      "Signal names accept array indexing, e.g. 's_inputs[0]', 's_adc_raw[3]'.",
+    description: "[STM HW] Real-time SWD trace of STM32G0B1 firmware variables over ST-Link: non-halting RAM polling of variables resolved from the Debug ELF (like ST-Studio/CubeMonitor). Pick an `action`: doctor (environment precheck -> issues[]; run first, resolve them, then config_set), config_set (persist a path/serial to ~/.config/crosspad-mcp/config.json), symbols (list/search traceable variables, `query` optional), start (begin a background trace: signals[], rate_hz), stop, add/remove (change the live signal set of the active trace), status (device_state running/stop_suspected/exited, sample_count, actual_fs, signals), read (recent samples downsampled with per-signal stats; cheap), save (export the buffer to CSV, returns file_path), device_state (deep low-power/STOP register dump), ui (the localhost dashboard URL), plus write and call, which are danger tier and need confirmation. Signal names accept array indexing, e.g. 's_inputs[0]', 's_adc_raw[3]'.",
     inputSchema: {
       action: TraceAction.describe(
         "Required params per action — doctor/stop/status/device_state/ui: (none); " +
@@ -1034,7 +990,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_test_run",
   {
-    description: "[PC] Build and run the Catch2 test suite for crosspad-pc. PREFER THIS over invoking the test binary directly — configures cmake with BUILD_TESTING=ON, parses Catch2 output into passed/failed counts and errors, supports filter and list_only. Pass `labels` to run the GUI harness instead: those cases live in a second executable that only CTest knows how to launch.",
+    description: "[PC] Build and run the Catch2 test suite of crosspad-pc: configures cmake with BUILD_TESTING=ON, parses the output into passed/failed counts and errors, supports filter and list_only. Pass `labels` to run the GUI harness instead; those cases live in a second executable that only CTest knows how to launch.",
     inputSchema: {
       filter: z.string().default("")
         .describe("Catch2 test filter (e.g. '[core]', 'PadManager*'). Default '' (empty) runs ALL tests — there is no opt-out for 'no tests'. With `labels` it becomes a regex over CTest entry names instead."),
@@ -1059,16 +1015,12 @@ registerLegacy(
 registerLegacy(
   "crosspad_screenshot",
   {
-    description:
-      "[PC sim] Capture a PNG screenshot from the running PC simulator. " +
-      "Default behavior (return_inline=false): saves to <crosspad-pc>/screenshots/ and returns metadata + file_path (cheap, no token cost). " +
-      "Set return_inline=true ONLY when the LLM needs to actually see the image — that returns base64 inline and burns ~50-150k tokens. " +
-      "The reply carries `lcd_origin` [x, y] and `scale`: where the 320x240 panel sits in the returned image. A pixel (px, py) of a region='full' capture is LCD coordinate ((px - x) / scale, (py - y) / scale) — what crosspad_input action=click takes by default; a region='lcd' capture is already in LCD space (origin [0, 0]).",
+    description: "[PC sim] Screenshot of the running PC simulator (PNG). By default it is saved under <crosspad-pc>/screenshots/ and the reply carries metadata and file_path; set `return_inline` to see the image (it comes back as an image block). The reply carries `lcd_origin` [x, y] and `scale`, where the 320x240 panel sits in the image: a pixel (px, py) of a region='full' capture is LCD coordinate ((px - x) / scale, (py - y) / scale), what crosspad_input action=click takes by default; a region='lcd' capture is already in LCD space (origin [0, 0]).",
     inputSchema: {
       filename: z.string().optional()
         .describe("Custom filename (saved under <crosspad-pc>/screenshots/). Default: screenshot_<timestamp>.png. Ignored when return_inline=true."),
       return_inline: z.boolean().default(false)
-        .describe("false (default) = save to disk, return file_path (token-cheap). true = return base64 image content for the LLM to view (token-expensive — only when the image must be analyzed)."),
+        .describe("false (default) = save to disk and return file_path. true = return the PNG as an image block you can see, with the metadata as compact JSON beside it; no file is written."),
       region: z.enum(["full", "lcd"]).default("full")
         .describe("'full' (default) = the whole emulator window. 'lcd' = only the 320x240 screen, cropped by this server (the simulator's own lcd crop is 18 px stale)."),
       port: SimPort,
@@ -1089,7 +1041,7 @@ registerLegacy(
         return {
           content: [
             { type: "image" as const, data: result.data_base64, mimeType: "image/png" },
-            { type: "text" as const, text: JSON.stringify(meta, null, 2) },
+            { type: "text" as const, text: JSON.stringify(meta) },
           ],
           structuredContent: meta,
         };
@@ -1118,22 +1070,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_input",
   {
-    description:
-      "[PC sim] Send one input event to the running PC simulator (consolidated; replaces 7 v5 tools). " +
-      "Pick an `action`, then supply ONLY the fields it needs — extras are ignored. " +
-      "Required fields per action:\n" +
-      "  • pad_press            → pad (velocity optional, default 127)\n" +
-      "  • pad_release          → pad\n" +
-      "  • encoder_rotate       → delta (positive=CW, negative=CCW)\n" +
-      "  • encoder_press        → (none)\n" +
-      "  • encoder_release      → (none)\n" +
-      "  • click                → x, y (space optional, default 'lcd'; hold_ms optional, default 120)\n" +
-      "  • drag                 → x1, y1, x2, y2 (space optional, default 'lcd'; ms = time to travel, steps, rest_ms = held still at the end before release — longer than LVGL's momentum window lets go without a flick). The reply comes at once; the drag then takes ms+rest_ms. Swipes (the top bar, the drawer) are drags; read the result with crosspad_stats view=top_bar.\n" +
-      "  • key                  → keycode (SDL keycode int)\n" +
-      "click coordinates are in LCD space by default — the 320x240 panel, i.e. what crosspad_screenshot region='lcd' shows and what ENC_GROUP labels use. " +
-      "Pass space='window' for pixels of a region='full' capture. The reply's `response` reports where the click landed in both spaces (`window`, `lcd`, `in_lcd`) " +
-      "and `hit` — the LVGL object class and LCD-space rect the press is delivered to (null = nothing under the pointer), so a click on empty background is not mistaken for one on a widget. " +
-      "Requires the simulator to be running (crosspad_run first).",
+    description: "[PC sim] Send one input event to the running PC simulator (crosspad_run first): pad_press / pad_release, encoder_rotate / encoder_press / encoder_release, click, drag, key. `action` picks the event; fields it does not use are ignored. x, y (click) and x1..y2 (drag) are in LCD space by default (the 320x240 panel, as in a region='lcd' screenshot and the ENC_GROUP labels); space='window' means pixels of a region='full' capture. A click's reply reports where it landed in both spaces (`window`, `lcd`, `in_lcd`) and `hit`, the LVGL object class and LCD-space rect the press is delivered to (null = nothing under the pointer), so a click on empty background is not mistaken for one on a widget. A drag's reply comes at once, before the drag finishes (it takes ms + rest_ms); swipes (the top bar, the drawer) are drags, read the result with crosspad_stats view=top_bar.",
     inputSchema: {
       action: z.enum([
         "pad_press", "pad_release",
@@ -1155,7 +1092,7 @@ registerLegacy(
       y2: z.number().int().min(0).optional().describe("Required for action=drag. End Y in `space`."),
       ms: z.number().int().min(0).max(10000).optional().describe("For action=drag: how long the pointer takes from start to end (simulator default applies when omitted)."),
       steps: z.number().int().min(1).max(200).optional().describe("For action=drag: how many intermediate moves."),
-      rest_ms: z.number().int().min(0).max(10000).optional().describe("For action=drag: how long the pointer rests at the end before release."),
+      rest_ms: z.number().int().min(0).max(10000).optional().describe("For action=drag: how long the pointer rests at the end before release. Longer than LVGL's momentum window, it lets go without a flick."),
       port: SimPort,
       keycode: z.number().int().optional().describe("Required for action=key. SDL keycode (e.g. 27=ESC, 32=SPACE, 13=RETURN)."),
     },
@@ -1209,7 +1146,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_stats",
   {
-    description: "[PC sim] Read runtime state from the running PC simulator. view='stats' (default): pad state, capabilities, heap, registered apps, active pad logic. view='top_bar': which of the transport/status bars is the page, the row's scroll, the drawer, where the encoder's focus is and the last screen-wide swipe — the read-back for crosspad_input action=drag.",
+    description: "[PC sim] Read runtime state from the running PC simulator. view='stats' (default): pad state, capabilities, heap, registered apps, active pad logic. view='top_bar': which of the transport/status bars is the page, the row's scroll, the drawer, where the encoder's focus is and the last screen-wide swipe; the read-back for crosspad_input action=drag.",
     inputSchema: {
       view: z.enum(["stats", "top_bar"]).default("stats")
         .describe("Which state to read."),
@@ -1244,7 +1181,7 @@ let publishedSettingsCategories = settingsCategories();
 const settingsGetTool = registerLegacy(
   "crosspad_settings_get",
   {
-    description: "[PC sim] Read settings from the running simulator.",
+    description: "[PC sim] Read settings from the running PC simulator (all, or one category).",
     inputSchema: settingsCategoryParams(publishedSettingsCategories),
     outputSchema: O_SettingsGet,
     annotations: ANN_READ_ONLY,
@@ -1262,7 +1199,7 @@ const settingsGetTool = registerLegacy(
 registerLegacy(
   "crosspad_settings_set",
   {
-    description: "[PC sim] Write a single setting on the running simulator.",
+    description: "[PC sim] Write one setting on the running PC simulator.",
     inputSchema: {
       key: z.string().min(1)
         .describe("Setting key. Either a flat name ('lcd_brightness') or dotted category.field ('keypad.eco_mode', 'vibration.enable'). Use crosspad_settings_get to discover valid keys."),
@@ -1283,7 +1220,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_repo_status",
   {
-    description: "Git status across ALL detected CrossPad repos in one call: branch, HEAD, dirty files, submodule sync state. PREFER THIS over running `git status` per repo — handles the 5-repo monorepo layout in one shot.",
+    description: "Git status across all detected CrossPad repos in one call: branch, HEAD, dirty files and submodule sync state of crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules.",
     inputSchema: {},
     outputSchema: O_RepoStatus,
     annotations: ANN_READ_ONLY,
@@ -1294,7 +1231,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_repo_diff",
   {
-    description: "Show submodule drift in a parent repo (crosspad-pc or platform-idf): commits ahead/behind pinned, changed files, uncommitted work. Use to inspect dev-mode work before pinning.",
+    description: "Show submodule drift in a parent repo (crosspad-pc or platform-idf): commits ahead/behind the pinned one, changed files, uncommitted work. Use to inspect dev-mode work before pinning.",
     inputSchema: {
       submodule: z.enum(["crosspad-core", "crosspad-gui", "both"]).default("both")
         .describe("Which submodule to inspect."),
@@ -1315,7 +1252,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_submodule_update",
   {
-    description: "Update a submodule in a parent repo to the latest commit on a tracking branch (git fetch + checkout origin/<branch> + stage). Destructive: discards local commits in the submodule that aren't on the remote branch.",
+    description: "Update a submodule in a parent repo to the latest commit on a tracking branch (git fetch + checkout origin/<branch> + stage). Destructive: discards local commits in the submodule that are not on the remote branch.",
     inputSchema: {
       submodule: Submodule,
       repo: RepoAlias.describe("Parent repo containing the submodule (idf, pc, arduino, or full name)"),
@@ -1331,7 +1268,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_commit",
   {
-    description: "Commit staged changes in a specific CrossPad repo. PREFER THIS over raw `git commit` — handles repo aliases (idf/pc/arduino/core/gui), refuses on merge conflicts, uses 0600 tempfiles for messages (no shell-quoting issues with quotes/newlines/backticks), and never pushes. Stages files[] first if supplied.",
+    description: "Commit staged changes in one CrossPad repo; repo aliases idf/pc/arduino/core/gui work. Refuses on merge conflicts, writes the message through a 0600 tempfile (quotes, newlines and backticks are safe) and never pushes. Stages files[] first if supplied.",
     inputSchema: {
       repo: RepoAlias,
       message: z.string().min(1).describe("Commit message. Newlines/quotes/backticks are safe — passed via 0600 tempfile, not shell-quoted."),
@@ -1352,7 +1289,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_search_symbols",
   {
-    description: "Search for symbol DEFINITIONS (classes, functions, macros, enums, typedefs) across CrossPad repos via git grep. PREFER THIS over raw `grep -r` or `git grep` — it filters to definitions only (skips call sites/declarations), classifies kind, and aggregates across all repos automatically. Substring match: 'Foo' matches FooBar, MyFoo. Vendored/generated trees (lvgl, managed_components, thorvg, TFT_eSPI, STM Drivers/Middlewares/CMSIS, build, …) are skipped by default — pass include_vendored=true to scan them.",
+    description: "Search symbol DEFINITIONS (classes, functions, macros, enums, typedefs) across the CrossPad repos via git grep. Filters to definitions only (skips call sites and declarations), classifies the kind and aggregates all repos. Substring match: 'Foo' matches FooBar and MyFoo. Vendored and generated trees (lvgl, managed_components, thorvg, TFT_eSPI, STM Drivers/Middlewares/CMSIS, build, ...) are skipped; pass include_vendored=true to scan them.",
     inputSchema: {
       query: z.string().min(1).describe("Symbol name (substring match, case-insensitive on filter)"),
       kind: z.enum(["class", "function", "macro", "enum", "typedef", "all"]).default("all"),
@@ -1374,7 +1311,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_list_interfaces",
   {
-    description: "List all crosspad-core interfaces (I*-prefixed classes in crosspad-core/include/crosspad/).",
+    description: "List the crosspad-core interfaces (I*-prefixed classes in crosspad-core/include/crosspad/).",
     inputSchema: {},
     outputSchema: O_Architecture,
     annotations: ANN_READ_ONLY,
@@ -1385,7 +1322,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_interface_implementations",
   {
-    description: "Find all classes implementing a given interface across CrossPad repos. Returns className, file path, platform. Use crosspad_list_interfaces first if you don't know exact names.",
+    description: "Find the classes implementing a crosspad-core interface across the CrossPad repos: className, file path, platform. Use crosspad_list_interfaces first if you do not know the exact name.",
     inputSchema: {
       interface_name: z.string().min(1)
         .regex(/^I[A-Z][A-Za-z0-9_]*$/, "Interface name must start with 'I' followed by an uppercase letter (e.g. 'IDisplay').")
@@ -1401,7 +1338,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_capabilities",
   {
-    description: "List platform capability flags (Capability enum) and which capabilities each platform sets.",
+    description: "List the platform capability flags (Capability enum) and which capabilities each platform sets.",
     inputSchema: {},
     outputSchema: O_Architecture,
     annotations: ANN_READ_ONLY,
@@ -1412,7 +1349,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_list_apps_source",
   {
-    description: "List apps registered via REGISTER_APP() macro by scanning source files. Different from crosspad_apps_list (which reads the package registry).",
+    description: "List the apps registered in source with the REGISTER_APP() macro, found by scanning the repos. Not the package registry: for that use crosspad_apps_list.",
     inputSchema: {
       platform: z.enum(["pc", "idf", "arduino", "all"]).default("all"),
     },
@@ -1430,7 +1367,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_apps_list",
   {
-    description: "List apps from the crosspad-apps registry, aggregating installation status across all detected platform repos. Reads JSON; no Python required. Different from crosspad_list_apps_source (which scans REGISTER_APP() in source code).",
+    description: "List apps from the crosspad-apps registry with their installation status across all detected platform repos. Reads JSON, no Python required. Not crosspad_list_apps_source, which scans REGISTER_APP() in source.",
     inputSchema: {
       show_all: z.boolean().default(false)
         .describe("Include apps incompatible with detected platforms."),
@@ -1445,7 +1382,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_apps_install",
   {
-    description: "Install an app from the crosspad-apps registry as a git submodule. Requires gh CLI authenticated. Delegates to <repo>/{tools|scripts}/app_manager.py.",
+    description: "Install an app from the crosspad-apps registry as a git submodule. Needs the gh CLI authenticated. Delegates to <repo>/{tools|scripts}/app_manager.py.",
     inputSchema: {
       platform: Platform,
       app_name: AppName.describe("App ID from registry (e.g. 'metronome')"),
@@ -1481,10 +1418,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_apps_update",
   {
-    description:
-      "Update one or all installed apps on a platform. EXACTLY ONE of these must be supplied: " +
-      "set `app_name` to update a single app, OR set `update_all=true` to update every installed app on the platform. " +
-      "Supplying both, or neither, is an error.",
+    description: "Update one or all installed apps on a platform. Supply exactly one of `app_name` (a single app) or `update_all=true` (every installed app); both or neither is an error.",
     inputSchema: {
       platform: Platform,
       app_name: AppName.optional().describe("App ID (e.g. 'metronome') to update one app. Mutually exclusive with update_all=true."),
@@ -1508,7 +1442,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_apps_sync",
   {
-    description: "Sync a platform's apps.json manifest with existing submodules (rebuild manifest from disk state).",
+    description: "Sync a platform's apps.json manifest with the existing submodules (rebuilds the manifest from disk state).",
     inputSchema: { platform: Platform },
     outputSchema: O_AppAction,
     annotations: ANN_DESTRUCTIVE,

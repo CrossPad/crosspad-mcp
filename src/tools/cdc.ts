@@ -23,7 +23,7 @@ const RawCmd = z.string().min(1).max(200).regex(/^[\x20-\x7e]+$/, "cmd must be o
 // CdcInput below is what actually validates.
 export const CdcInputShape = {
   verb: z.enum(["app", "kit", "pad", "enc", "led", "mem", "audio", "ble", "system", "raw"]).describe("Verb family; `raw` sends one literal CDC line"),
-  action: z.string().optional().describe("Action inside the family (see the description); not used by raw"),
+  action: z.string().optional().describe("Operation inside the family; not used by raw. app: list|start name|stop|destroy|self_close|versions. kit: list|status|load kit_id. pad: press idx vel|release idx|pressure idx val|stats [reset]|notes|info idx. enc: rotate delta|press [ms]|group|focus|state|ui_state. led: state. mem: info|blocks. audio: level|tasks on|smpl_peak. ble: status|start mode|stop|scan ms|devices|connect addr|disconnect|send note vel|txoff semis. system: cdc_stats|bootloader_request|stm_dfu."),
   device: DeviceArg,
   confirm_token: ConfirmToken,
   name: AppName.optional().describe("app start: app name as listed by action=list"),
@@ -182,8 +182,7 @@ export function registerCdcTool(server: McpServer, ctx: ToolContext): Registered
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW] Typed CDC control verbs (main/hil_control.cpp) through the crosspad-hil daemon. verb=app {list|start name|stop|destroy|self_close|versions}, kit {list|status|load kit_id}, pad {press idx vel|release idx|pressure idx val|stats [reset]|notes|info idx}, enc {rotate delta|press [ms]|group|focus|state|ui_state}, led state, mem {info|blocks}, audio {level|tasks on|smpl_peak}, ble {status|start mode|stop|scan ms|devices|connect addr|disconnect|send note vel|txoff semis}, system {cdc_stats|bootloader_request|stm_dfu}, raw {cmd, expect?, timeout_ms?, follow?}. Typed verbs return parsed objects; raw returns line + best-effort parsed, plus more_lines (the lines the reply continues on, e.g. COREDUMP_INFO bt:/exc:, RESET_LOG #n rows). bootloader_request / stm_dfu are danger tier and need confirmation. For UI driving prefer crosspad_ui (it re-snapshots). USB profile switches go through crosspad_usb_mode, not raw USB_AUDIO.",
+      description: "[ESP HW] Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the crosspad-hil daemon: apps, kits, pads, encoder, LEDs, memory, audio tasks, BLE, system, plus `raw` for any literal command line. Typed verbs return parsed objects; raw returns the line, a best-effort parse and more_lines (the lines the reply continues on, e.g. COREDUMP_INFO bt:/exc:, RESET_LOG rows). `action` picks the operation inside a verb family (listed on that parameter). system bootloader_request / stm_dfu are danger tier and need confirmation. To drive the UI use crosspad_ui; USB profile switches go through crosspad_usb_mode, not raw USB_AUDIO. No CDC exists in the audio USB profile.",
       inputSchema: CdcInputShape,
       outputSchema: O_Cdc,
       annotations: annotationsFor(tierOf(TOOL_NAME, { verb: "pad", action: "press" })),

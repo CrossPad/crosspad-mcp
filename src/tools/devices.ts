@@ -62,9 +62,9 @@ export function registerDevicesTool(server: McpServer, ctx: ToolContext): Regist
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW] List connected CrossPads as seen by the crosspad-hil daemon: id (dev_xxxx, stable per USB serial), usb_mode (default|audio|bootloader|unknown), and every port role (cdc, console=STM VCP, esp_midi, stm_midi, uac2, bootloader). `kind` keeps the v9 meaning: 'esp-native' (rev <2.0) or 'stm-bridge' (rev 2.0, STM32 composite CDC+MIDI). `selected` is set when exactly one device would be chosen implicitly by every other tool.",
+      description: "[ESP HW] List the CrossPad boards connected over USB, via the crosspad-hil daemon: id (dev_xxxx, stable per USB serial), usb_mode (default|audio|bootloader|unknown), every port role (cdc, console = STM VCP, esp_midi, stm_midi, uac2, bootloader) and `kind` ('esp-native' = rev <2.0, ESP32-S3 native USB; 'stm-bridge' = rev 2.0, STM32 composite CDC+MIDI). `selected` is the id every other tool picks implicitly when exactly one board is attached. Run this first.",
       inputSchema: z.object({}),
+      _meta: { "anthropic/alwaysLoad": true },
       outputSchema: z.object(O_DevicesV10),
       annotations: annotationsFor(tierOf(TOOL_NAME, {})),
     },

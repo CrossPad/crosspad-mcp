@@ -482,18 +482,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW | STM HW] Flash firmware. Danger tier: it always runs a preflight first, always returns that preflight " +
-        "(refusal included), and needs a confirmation before writing anything.\n" +
-        "Preflight reports: the device's USB mode, which role the target port plays (the STM32 bridge console is refused as a " +
-        "flash target), the binary's own version string, whether it is older than the newest file under main/ or components/, " +
-        "and whether the build's board revision matches the device's — a mismatch is a blocker, because the revisions differ " +
-        "in pinout and the wrong image looks like dead hardware.\n" +
-        "target='esp': transport='ota' streams over USB CDC with the device running (no bootloader mode); transport='uart' " +
-        "runs idf.py flash and needs download mode. wait_boot=true then opens the console and returns a BootResult.\n" +
-        "target='stm': method='swd' (ST-Link) or 'dfu' (system bootloader, hold pad 1 at boot).\n" +
-        "The flash runs as a job: wait_seconds=0 (default) returns a task handle for crosspad_task; wait_seconds>0 inlines the " +
-        "final status. dry_run=true stops after the preflight. force=true overrides every blocker except the port-role refusal.",
+      description: "[ESP HW | STM HW] Flash firmware to a CrossPad board. Danger tier: it always runs a preflight first, always returns it (a refusal included) and needs a confirmation before writing anything. Preflight reports the USB mode, the role of the target port (the STM32 bridge console is refused as a flash target), the binary's version string, whether it is older than the newest file under main/ or components/, and whether the build's board revision matches the device's (a mismatch blocks: the pinouts differ and the wrong image looks like dead hardware). target='esp': transport 'ota' streams over USB CDC with the device running, 'uart' runs idf.py flash and needs download mode. target='stm': method 'swd' (ST-Link) or 'dfu' (hold pad 1 at boot). The flash runs as a job: wait_seconds=0 returns a task handle for crosspad_task. dry_run=true stops after the preflight; force=true overrides every blocker except the port-role refusal.",
       inputSchema: FlashInput.shape,
       outputSchema: O_Flash,
       annotations: annotationsFor(tierOf(TOOL_NAME, {})),

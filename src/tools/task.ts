@@ -60,7 +60,7 @@ export function registerTaskTool(server: McpServer, ctx: ToolContext): Registere
   return server.registerTool(
     TOOL,
     {
-      description: "Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). Task handles are task_<n>; results are kept 1 h after completion. Use this when your client does not support the MCP tasks capability.",
+      description: "Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). Handles are task_<n>; results are kept 1 h after completion. For clients without the MCP tasks capability, and for any handle another tool returned.",
       inputSchema: InputShape,
       outputSchema: OutputSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },

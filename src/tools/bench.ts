@@ -114,16 +114,7 @@ export function registerBenchClaimTool(server: McpServer, ctx: ToolContext): Reg
   return server.registerTool(
     CLAIM_TOOL,
     {
-      description:
-        "[ESP HW | STM HW] Claim the shared CrossPad before touching it. Several sessions use one board; opening its CDC port for a " +
-        "moment or flashing it breaks whoever is mid-test, so the board is leased: one holder, a queue behind it, expiry after the ttl " +
-        "without renewal.\n" +
-        "granted=true: you hold it. This server then sends your holder name with every hardware call (flash, cdc, console, midi, " +
-        "snapshot, hil_run, capture, trace…) and each call renews the lease.\n" +
-        "granted=false: someone else holds it — `message` names them and their ETA, `position` is your place in the queue. Hardware " +
-        "tools refuse with BENCH_BUSY until you hold it; call this again later (it refreshes your place; a place not refreshed for an " +
-        "hour lapses). When the holder releases, the head of the queue has 10 minutes to claim.\n" +
-        "Calling it while you hold the board renews the lease. When done, crosspad_bench_release with firmware_left.",
+      description: "[ESP HW | STM HW] Claim the shared CrossPad bench before any hardware call. Several sessions use one board; opening its CDC port or flashing it breaks whoever is mid-test, so the board is leased: one holder, a queue behind it, expiry after the ttl without renewal. granted=true: you hold it; this server then sends your holder name with every hardware call and each call renews the lease. granted=false: another session holds it (`message` names it and its ETA, `position` is your place in the queue); hardware tools answer BENCH_BUSY until you hold it, so claim again later. A place not refreshed for an hour lapses; when the holder releases, the head of the queue has 10 minutes to claim. Calling it while you hold the board renews the lease. When done, call crosspad_bench_release.",
       inputSchema: ClaimInput,
       outputSchema: O_Bench,
       annotations: annotationsFor(tierOf(CLAIM_TOOL, {})),
@@ -166,9 +157,7 @@ export function registerBenchReleaseTool(server: McpServer, ctx: ToolContext): R
   return server.registerTool(
     RELEASE_TOOL,
     {
-      description:
-        "[ESP HW | STM HW] Give the shared CrossPad back after crosspad_bench_claim, recording what firmware you left on it. The head of " +
-        "the queue gets the board next. Called while you are only queued, it takes you out of the queue.",
+      description: "[ESP HW | STM HW] Give the shared CrossPad bench back after crosspad_bench_claim, recording the firmware you left on it (firmware_left). The head of the queue gets the board next. Called while you are only queued, it takes you out of the queue.",
       inputSchema: ReleaseInput,
       outputSchema: O_Bench,
       annotations: annotationsFor(tierOf(RELEASE_TOOL, {})),
@@ -207,9 +196,7 @@ export function registerBenchStatusTool(server: McpServer, ctx: ToolContext): Re
   return server.registerTool(
     STATUS_TOOL,
     {
-      description:
-        "Who holds the shared CrossPad, until when, who is queued, what firmware the last holder left on it, and the recent history " +
-        "(releases, expiries, forced overrides). Touches no hardware. `session_holder` is the name this session claimed with.",
+      description: "Who holds the shared CrossPad bench, until when, who is queued, what firmware the last holder left on it, and the recent history (releases, expiries, forced overrides). Touches no hardware. `session_holder` is the name this session claimed with.",
       inputSchema: StatusInput,
       outputSchema: O_Bench,
       annotations: annotationsFor(tierOf(STATUS_TOOL, {})),

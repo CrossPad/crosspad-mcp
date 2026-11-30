@@ -97,8 +97,7 @@ export function registerCaptureTool(server: McpServer, ctx: ToolContext): Regist
     CAPTURE,
     {
       title: "Record the device through its own USB audio",
-      description:
-        "[ESP HW] Record what the CrossPad is playing, through its own UAC2 endpoint — one cable, no external interface. start returns a cap_N handle and records in the background so you can drive the pads meanwhile; stop returns the WAV as a link with peak/rms dBFS, overruns and whether the take was silent. The audio profile parks the RT mixer and removes the CDC endpoint: this tool resumes the mixer and restores the default profile for you. `silent: true` means the take has no signal — resume the mixer or check the preset, do not report it as a failed performance.",
+      description: "[ESP HW] Record the audio a CrossPad plays, through its own UAC2 endpoint (one cable, no external interface). start returns a cap_N handle and records in the background so you can drive pads meanwhile; stop returns the WAV as a link with peak/rms dBFS, overruns and whether the take was silent. The audio profile parks the RT mixer and removes the CDC endpoint; this tool resumes the mixer and restores the default profile for you. `silent: true` means no signal: resume the mixer or check the preset, do not report it as a failed performance.",
       inputSchema: CaptureShape,
       outputSchema: O_Capture,
       annotations: annotationsFor(tierOf(CAPTURE, { action: "start" })),
@@ -193,8 +192,7 @@ export function registerAnalyzeTool(server: McpServer, ctx: ToolContext): Regist
     ANALYZE,
     {
       title: "Analyse a recording",
-      description:
-        "Offline analysis of a WAV — touches no hardware. onset: did the hits land, and when (pass the times you played as `expected`)? click: are there glitches in the render? silence: is this path dead? multitone: does the loopback reproduce the tones? velocity: does loudness track velocity monotonically? psd: spectral content and sidebands. Pair it with crosspad_capture to check that what you played actually came out.",
+      description: "Analyze a recorded WAV offline (no hardware): onset (did the hits land, and when; pass the times you played as `expected`), click (glitches in the render), silence (is this path dead), multitone (does the loopback reproduce the tones), velocity (does loudness track velocity), psd (spectral content and sidebands). Pair it with crosspad_capture to check that what you played came out.",
       inputSchema: z.object({
               kind: z.enum(KINDS).describe("What question to ask of the recording"),
               wav: z.string().describe("Path to the WAV, as returned by crosspad_capture stop"),

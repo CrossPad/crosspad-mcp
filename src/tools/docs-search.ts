@@ -161,8 +161,7 @@ export function registerDocsSearchTool(server: McpServer, _ctx: ToolContext): Re
     TOOL,
     {
       title: "Search the CrossPad documentation",
-      description:
-        "Search the ecosystem's prose (crosspad-docs, the BSP guides, the bundled skill pages) and return the matching sections rather than whole pages. Use it for 'how does X work' and 'why does the board do Y' questions — the hardware traps, the app lifecycle, the audio routing and the HIL workflow are written down. For code, use crosspad_search_symbols instead.",
+      description: "Search the CrossPad prose (crosspad-docs, the BSP guides, the bundled skill pages) and return the matching sections rather than whole pages. Use it for 'how does X work' and 'why does the board do Y' questions: the hardware traps, the app lifecycle, the audio routing and the HIL workflow are written down there. For code, use crosspad_search_symbols.",
       inputSchema: z.object({
               query: z.string().min(2).describe("Words to look for, e.g. 'kit load async' or 'DTR RTS reset'"),
               limit: z.number().int().min(1).max(25).default(5).describe("How many sections to return (default 5)"),

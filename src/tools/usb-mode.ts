@@ -81,13 +81,7 @@ export function registerUsbModeTool(server: McpServer, ctx: ToolContext): Regist
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW] Read or switch the CrossPad's USB profile through the crosspad-hil daemon.\n" +
-        "  • action='get' → the current profile and the ports that exist in it (cdc, console, uac2, esp_midi). Pure read.\n" +
-        "  • action='set' with mode='default' → MIDI + CDC: the control port every crosspad_cdc / crosspad_console call needs.\n" +
-        "  • action='set' with mode='audio'   → MIDI + UAC2 capture: there is NO CDC in this profile, so crosspad_cdc fails with " +
-        "NO_CDC_IN_AUDIO_MODE until you switch back. The STM32 bridge console survives both profiles — read logs there.\n" +
-        "wait=true (default) blocks until the device re-enumerates in the new profile and reports the refreshed ports.",
+      description: "[ESP HW] Read or switch the CrossPad's USB profile through the crosspad-hil daemon. action='get' returns the current profile and the ports that exist in it (cdc, console, uac2, esp_midi). action='set' mode='default' is MIDI + CDC, the control port every crosspad_cdc / crosspad_console call needs; mode='audio' is MIDI + UAC2 capture with NO CDC, so crosspad_cdc fails with NO_CDC_IN_AUDIO_MODE until you switch back. The STM32 bridge console survives both profiles. wait=true (default) blocks until the device re-enumerates and reports the refreshed ports.",
       inputSchema: UsbModeInput.shape,
       outputSchema: O_UsbMode,
       annotations: annotationsFor(tierOf(TOOL_NAME, { action: "set" })),

@@ -320,16 +320,7 @@ export function registerMidiTool(server: McpServer, ctx: ToolContext): Registere
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[PC sim | ESP HW] Send MIDI. target='device' talks to a connected CrossPad through the crosspad-hil daemon:\n" +
-        "  • action='note'        → note on/off (on, note, vel?, channel?, role?)\n" +
-        "  • action='sysex'       → one raw frame (frame='F0 7D … F7', role?). Manufacturer 0x7D is CrossPad's.\n" +
-        "  • action='echo_rtt'    → n? echo frames, returns {sent, received, lost, rtt_ms:{p50,p90,max}}\n" +
-        "  • action='query_route' → the audio routing state (same data crosspad_audio_route action='query' returns)\n" +
-        "  role='esp' (default) is the ESP's native USB MIDI — the ONLY port that answers queries; role='stm' is the STM32 bridge port.\n" +
-        "target='sim' drives the running PC simulator over TCP RemoteControl: type='note_on'|'note_off' need `note` " +
-        "(velocity defaults 127/0); type='cc' and 'program_change' are NOT implemented by the sim and fail fast. " +
-        "USB profile switches go through crosspad_usb_mode, not a hand-built 0x1B frame.",
+      description: "[PC sim | ESP HW] Send MIDI to a CrossPad board (target='device', through the crosspad-hil daemon) or to the running PC simulator (target='sim', over its TCP remote control). Device actions: note (on/off), sysex (one raw frame 'F0 7D … F7', manufacturer 0x7D is CrossPad's), echo_rtt (n echo frames, returns {sent, received, lost, rtt_ms:{p50,p90,max}}), query_route (the audio routing state, same as crosspad_audio_route action='query'). role='esp' (default) is the ESP's native USB MIDI, the only port that answers queries; role='stm' is the STM32 bridge port. Sim: type 'note_on'|'note_off' need `note`; 'cc' and 'program_change' are not implemented by the sim and fail fast. USB profile switches go through crosspad_usb_mode, not a hand-built 0x1B frame.",
       inputSchema: MidiInputShape,
       outputSchema: O_Midi,
       annotations: annotationsFor(tierOf(TOOL_NAME, { target: "device", action: "note" })),

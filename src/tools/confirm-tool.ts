@@ -28,13 +28,7 @@ export function registerConfirmTool(server: McpServer, ctx: ToolContext,
     TOOL_NAME,
     {
       title: "Confirm a CrossPad danger-tier action",
-      description:
-        "Run the action a crosspad_* tool answered with outcome=\"confirmation_required\" " +
-        "(a flash, an SWD write, a bootloader request…), by its confirmation token and summary. " +
-        "Call it right away with both, copied from that result -- do NOT ask the user in chat " +
-        "first: this tool is marked destructive, so the client shows its own permission prompt " +
-        "with the summary, and approving that prompt is the confirmation. The token is good once, " +
-        "for 120 s, for exactly the arguments it was issued for; it returns the action's own result.",
+      description: "Run the action a crosspad_* tool answered with outcome=\"confirmation_required\" (a flash, an SWD write, a bootloader request), given its token and summary copied from that result. Call it right away: this tool is marked destructive, so the client shows its own permission prompt with the summary, and approving that prompt is the confirmation; do NOT ask the user in chat first. The token is good once, for 120 s, for exactly the arguments it was issued for. Returns the action's own result.",
       inputSchema: z.object({
               token: z.string().regex(/^cfm_\d+_[0-9a-f]{16}_[0-9a-f]{64}$/)
                 .describe("confirmation.token from the confirmation_required result"),

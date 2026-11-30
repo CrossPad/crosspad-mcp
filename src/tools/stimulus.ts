@@ -73,8 +73,7 @@ export function registerStimulusTool(server: McpServer, ctx: ToolContext): Regis
     STIM,
     {
       title: "Play the pads",
-      description:
-        "[ESP HW] Drive the pads: a rate across a pad set, or a pattern with real timings ({t_ms, pad, vel, gate_ms}) — use the pattern to play something. Runs in the background behind a stim_N handle so you can record or read state meanwhile. status reports what was sent, the PAD_STATS delta the device actually registered and any CDC drops: the transport loss and the engine loss are separated, and neither is hidden. The CDC path is clamped to the rate the 64-deep command queue sustains and says so in `plan.throttled`.",
+      description: "[ESP HW] Play the CrossPad's pads from the host: a rate across a pad set, or a pattern with real timings ({t_ms, pad, vel, gate_ms}) to play something. Runs in the background behind a stim_N handle so you can record or read state meanwhile. status reports what was sent, the PAD_STATS delta the device actually registered and any CDC drops, so transport loss and engine loss are separated. The CDC path is clamped to the rate the 64-deep command queue sustains and says so in `plan.throttled`.",
       inputSchema: StimShape,
       outputSchema: z.object({ ...O_Common, plan: Loose.optional(), status: Loose.optional(), result: Loose.optional() }),
       annotations: annotationsFor(tierOf(STIM, {})),
@@ -174,8 +173,7 @@ export function registerBleTool(server: McpServer, ctx: ToolContext): Registered
     BLE,
     {
       title: "Drive BLE MIDI from this host",
-      description:
-        "[ESP HW] Use this machine's Bluetooth radio to talk to the CrossPad's BLE MIDI: scan, connect, send notes into it, listen to what it sends out, and measure the round-trip. It matches the board by the address the board itself reports and refuses to guess between look-alikes. Needs the `ble` extra installed and a firmware with BLE compiled in — both are reported as environment errors rather than a silent pass.",
+      description: "[ESP HW] Talk to the CrossPad's BLE MIDI from this machine's Bluetooth radio: scan, connect, send notes, listen to what the board sends and measure round-trip latency. It matches the board by the address the board reports and refuses to guess between look-alikes. Needs the `ble` extra installed and a firmware with BLE compiled in; both are reported as environment errors, not a silent pass.",
       inputSchema: BleShape,
       outputSchema: z.object({ ...O_Common, result: Loose.optional(), peripherals: z.array(Loose).optional(), count: z.number().int().optional() }),
       annotations: annotationsFor(tierOf(BLE, {})),
@@ -213,8 +211,7 @@ export function registerDiagnoseCrashTool(server: McpServer, ctx: ToolContext): 
     DIAG,
     {
       title: "Explain a crash",
-      description:
-        "[ESP HW] One call, the whole evidence set for a panic: reset reason, the panic registers, the backtrace decoded to source lines against the ELF of the build that is actually flashed, the heap after the restart, and the surrounding console lines as a link. Point it at a log file, at an open console handle, or at a device (it listens briefly). Read the frames from the bottom up — the deepest CrossPad frame, not the LVGL ones above it, is where to look. It tells PANIC/WDT/BROWNOUT faults apart from ordinary restarts.",
+      description: "[ESP HW] Diagnose a CrossPad panic in one call: reset reason, panic registers, the backtrace decoded to source lines against the ELF of the build actually flashed, the heap after the restart and the surrounding console lines as a link. Point it at a log file, an open console handle or a device (it listens briefly). Read the frames from the bottom up: the deepest CrossPad frame, not the LVGL ones above it, is where to look. Tells PANIC/WDT/BROWNOUT faults apart from ordinary restarts.",
       inputSchema: z.object({
               device: z.string().optional().describe("Listen on this board's console for a moment"),
               console_handle: z.string().optional().describe("Use an already-open console (con_N) — it has the history"),

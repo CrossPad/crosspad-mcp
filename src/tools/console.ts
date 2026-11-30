@@ -144,8 +144,7 @@ export function registerConsoleTool(server: McpServer, ctx: ToolContext): Regist
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW] STM32-bridge console (boot log, panics, PerfMon) through the crosspad-hil daemon. open → con_N handle (DTR/RTS deasserted so opening never reboots the board; reset=true pulses reset explicitly); read {since_seq, wait_ms, match, limit} → {lines: [[seq, line]], next_seq, lines_lost}; expect {patterns, reject, timeout_ms} → which pattern hit first (or which reject), with 20 lines of context; reset; snapshot (parsed fatals/reboots/markers/heap/cdc_drops); close. Handles expire after 30 min idle. The log file is persisted to hil_logs/ and linked as crosspad://device/{id}/console/log — never inlined.",
+      description: "[ESP HW] Read the STM32-bridge console of a CrossPad (boot log, panics, PerfMon) through the crosspad-hil daemon. open returns a con_N handle (DTR/RTS stay deasserted so opening never reboots the board; reset=true pulses reset on purpose); read {since_seq, wait_ms, match, limit} returns {lines: [[seq, line]], next_seq, lines_lost}; expect {patterns, reject, timeout_ms} returns which pattern hit first (or which reject) with 20 lines of context; reset; snapshot (parsed fatals, reboots, markers, heap, cdc_drops); close. Handles expire after 30 min idle. The full log is persisted to hil_logs/ and linked as crosspad://device/{id}/console/log, never inlined.",
       inputSchema: ConsoleInputShape,
       outputSchema: O_Console,
       annotations: annotationsFor(tierOf(TOOL_NAME, { action: "reset" })),

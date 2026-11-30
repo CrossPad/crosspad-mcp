@@ -317,9 +317,9 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "Environment doctor. Host checks: hil_python interpreter, crosspad-hil version vs the one this server needs, platform-idf root, ESP-IDF env, crosspad-pc root, per-rev build dirs and firmware age, simulator binary staleness. Daemon checks merged in: udev/dialout, port locks (holder PID + purpose), rtmidi/ALSA/sounddevice visibility. Also reports the daemon as a process: uptime, ops served, open handles and the OS resources it holds (ALSA sequencer clients, fds). Each check is {name, ok, detail, fix}; `ok` is false when any check fails. Run this first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon — how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.",
+      description: "Environment doctor for the CrossPad toolchain and bench: host checks (hil_python interpreter, crosspad-hil version against what this server needs, platform-idf and crosspad-pc roots, ESP-IDF env, per-revision build dirs and firmware age, simulator binary staleness), daemon checks (udev/dialout, port locks with holder PID and purpose, rtmidi/ALSA/sounddevice) and the daemon itself (uptime, ops served, open handles, ALSA clients, fds). Each check is {name, ok, detail, fix}; `ok` is false when any fails. Run it first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon, which is how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.",
       inputSchema: InputShape,
+      _meta: { "anthropic/alwaysLoad": true },
       outputSchema: O_Doctor,
       annotations: annotationsFor(tierOf(TOOL_NAME, {})),
     },
