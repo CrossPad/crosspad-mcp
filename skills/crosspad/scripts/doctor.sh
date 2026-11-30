@@ -118,7 +118,7 @@ try { codexHas = /^[ \t]*(\[mcp_servers\.("?)crosspad\2([\].]|$)|mcp_servers\.cr
 const agyGlobal = has(json(agyCfg)), agyWork = has(json(agyWs));
 if (agyGlobal && agyWork) dup("Antigravity", tilde(agyCfg), ".agents/mcp_config.json", "one of them");
 
-// T3 Code and the agent under it: T3 Code hands its servers on top of the agent'"'"'s own.
+// T3 Code and the agent under it: per T3 Code'"'"'s documentation its servers come on top of the agent'"'"'s own (not measured).
 if (has(json(t3Cfg))) {
   const under = [];
   if (codexHas) under.push(["Codex", tilde(codexCfg)]);

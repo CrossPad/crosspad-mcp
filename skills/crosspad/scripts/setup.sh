@@ -143,7 +143,16 @@ const entry = { command: "node", args: [target] };
 if (kv.length) entry.env = Object.fromEntries(kv.map((s) => [s.slice(0, s.indexOf("=")), s.slice(s.indexOf("=") + 1)]));
 const snippet = JSON.stringify({ mcpServers: { crosspad: entry } }, null, 2);
 const manual = (why) => { console.log(why + "\n  Add this by hand to " + file + " (inside \"mcpServers\"):\n" + snippet); process.exit(2); };
-let text = ""; try { text = fs.readFileSync(file, "utf8"); } catch (e) { if (e.code !== "ENOENT") manual("cannot read " + file + ": " + e.message); }
+// Work on the real file: a symlinked config (a dotfile manager, a shared file)
+// must stay a symlink and its target must be the one that changes.
+let real = file;
+try { real = fs.realpathSync(file); }
+catch (e) {
+  if (e.code !== "ENOENT") manual("cannot resolve " + file + ": " + e.message);
+  let link = false; try { fs.lstatSync(file); link = true; } catch {}
+  if (link) manual(file + " is a symlink to a file that does not exist, so it is not touched.");
+}
+let text = ""; try { text = fs.readFileSync(real, "utf8"); } catch (e) { if (e.code !== "ENOENT") manual("cannot read " + file + ": " + e.message); }
 let doc;
 if (text.trim() === "") doc = {};
 else { try { doc = JSON.parse(text); } catch (e) { manual(file + " is not plain JSON (" + e.message + "), so it is not rewritten."); } }
@@ -160,18 +169,21 @@ if (text.trim() !== "") {
 }
 doc.mcpServers = Object.assign({}, doc.mcpServers, { crosspad: entry });
 const out = JSON.stringify(doc, null, indent) + (text === "" || /\n$/.test(text) ? "\n" : "");
-fs.mkdirSync(path.dirname(file), { recursive: true });
-// Temp file in the same directory, then rename: a crash or a full disk leaves
-// the original as it was. The mode of an existing file is kept.
-const tmp = file + ".crosspad-tmp";
+fs.mkdirSync(path.dirname(real), { recursive: true });
+// Temp file next to the real file, then rename onto it: a crash or a full disk
+// leaves the original as it was. The mode of an existing file is kept; the temp
+// name is unique per run and only a temp file this run created is removed.
+const tmp = real + ".crosspad-tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8);
+let created = false;
 try {
   let mode = 0o644;
-  try { mode = fs.statSync(file).mode & 0o7777; } catch {}
-  fs.writeFileSync(tmp, out, { mode });
-  fs.chmodSync(tmp, mode);
-  fs.renameSync(tmp, file);
+  try { mode = fs.statSync(real).mode & 0o7777; } catch {}
+  const fd = fs.openSync(tmp, "wx", mode);
+  created = true;
+  try { fs.writeSync(fd, out); fs.fchmodSync(fd, mode); } finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, real);
 } catch (e) {
-  try { fs.unlinkSync(tmp); } catch {}
+  if (created) { try { fs.unlinkSync(tmp); } catch {} }
   manual("could not write " + file + " (" + e.message + "); it is unchanged.");
 }
 console.log("  wrote mcpServers.crosspad to " + file);
@@ -191,18 +203,53 @@ process.stdout.write(b);
 TOML_CHECK='
 const fs = require("fs");
 let t; try { t = fs.readFileSync(process.argv[1], "utf8"); } catch (e) { process.exit(e.code === "ENOENT" ? 0 : 2); }
-const q = "\"?crosspad\"?";
-let table = "";
+const SQ = String.fromCharCode(39), DQ = String.fromCharCode(34), MS = "mcp_servers";
+// Conservative on purpose: a false "already there" only makes setup refuse, a
+// false "absent" would append a table that breaks the user config.
+const strip = (l) => { let q = ""; for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === q) q = ""; } else if (c === SQ || c === DQ) q = c; else if (c === "#") return l.slice(0, i); } return l; };
+const keyEnd = (l) => { let q = ""; for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === q) q = ""; } else if (c === SQ || c === DQ) q = c; else if (c === "=") return i; } return -1; };
+const parsePath = (s) => {
+  const out = []; let i = 0; const n = s.length;
+  for (;;) {
+    while (i < n && /\s/.test(s[i])) i++;
+    if (i >= n) return null;
+    let seg; const c = s[i];
+    if (c === SQ || c === DQ) { const j = s.indexOf(c, i + 1); if (j < 0) return null; seg = s.slice(i + 1, j); i = j + 1; }
+    else { const m = /^[A-Za-z0-9_-]+/.exec(s.slice(i)); if (!m) return null; seg = m[0]; i += seg.length; }
+    out.push(seg);
+    while (i < n && /\s/.test(s[i])) i++;
+    if (i >= n) return out;
+    if (s[i] !== ".") return null;
+    i++;
+  }
+};
+let table = "", refuse = false;
 for (const raw of t.split(/\r?\n/)) {
-  const l = raw.replace(/^\s+/, "");
-  if (l === "" || l[0] === "#") continue;
-  const h = l.match(/^\[\[?\s*([^\]]*?)\s*\]\]?/);
-  if (h) { table = h[1].replace(/\s+/g, ""); if (new RegExp("^mcp_servers\\." + q + "(\\.|$)").test(table)) process.exit(1); continue; }
-  if (new RegExp("^mcp_servers\\." + q + "\\s*[.=]").test(l)) process.exit(1);
-  if (/^mcp_servers\s*=/.test(l)) process.exit(/\bcrosspad\b/.test(l) ? 1 : 2);
-  if (table === "mcp_servers" && new RegExp("^" + q + "\\s*[.=]").test(l)) process.exit(1);
+  const l = strip(raw).trim();
+  if (l === "") continue;
+  if (l[0] === "[") {
+    const dbl = l.startsWith("[[");
+    const m = dbl ? /^\[\[(.*)\]\]$/.exec(l) : /^\[(.*)\]$/.exec(l);
+    const segs = m ? parsePath(m[1]) : null;
+    if (!segs) { if (l.includes(MS)) refuse = true; table = "o"; continue; }
+    if (segs[0] === MS) {
+      if (segs.length > 1 && segs[1] === "crosspad") process.exit(1);
+      if (dbl) refuse = true;
+      table = segs.length === 1 ? "ms" : "msx";
+    } else table = "o";
+    continue;
+  }
+  const eq = keyEnd(l);
+  if (eq < 0) continue;
+  const segs = parsePath(l.slice(0, eq));
+  if (!segs) { if (l.slice(0, eq).includes(MS)) refuse = true; continue; }
+  if (table === "" && segs[0] === MS) {
+    if (segs[1] === "crosspad") process.exit(1);
+    if (segs.length === 1 && /(^|[^\w-])crosspad($|[^\w-])/.test(l.slice(eq + 1))) process.exit(1);
+    refuse = true;
+  } else if (table === "ms" && segs[0] === "crosspad") process.exit(1);
 }
-process.exit(0);
+process.exit(refuse ? 2 : 0);
 '
 
 write_toml() {

@@ -1,7 +1,7 @@
 import { describe, it, expect, afterAll } from "vitest";
 import {
   readFileSync, writeFileSync, existsSync, statSync, readdirSync, mkdtempSync, mkdirSync,
-  rmSync, realpathSync, chmodSync,
+  rmSync, realpathSync, chmodSync, symlinkSync, lstatSync, readlinkSync,
 } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -379,6 +379,12 @@ describe("setup.sh --client", () => {
 
   describe("codex TOML that already names or inlines crosspad", () => {
     const cases: Record<string, [string, number]> = {
+      "single-quoted header": ["[mcp_servers.'crosspad']\ncommand = \"x\"\n", 1],
+      "single-quoted key under [mcp_servers]": ["[mcp_servers]\n'crosspad' = { command = \"x\" }\n", 1],
+      "spaced dotted key at root": ['mcp_servers . crosspad . command = "x"\n', 1],
+      "spaces inside the header": ['[ mcp_servers . crosspad ]\ncommand = "x"\n', 1],
+      "dotted key of another server at root": ['mcp_servers.other.command = "x"\n', 2],
+      "inline mcp_servers with crosspad single-quoted": ["mcp_servers = { 'crosspad' = { command = \"x\" } }\n", 1],
       "key under [mcp_servers]": ['[mcp_servers]\ncrosspad = { command = "x" }\n', 1],
       "inline mcp_servers with crosspad": ['mcp_servers = { crosspad = { command = "x" } }\n', 1],
       "dotted keys": ['mcp_servers.crosspad.command = "x"\n', 1],
@@ -396,6 +402,19 @@ describe("setup.sh --client", () => {
         expect(readFileSync(cfg, "utf8")).toBe(toml);
       });
     }
+    for (const other of ['[mcp_servers.crosspad-other]\ncommand = "x"\n', '[mcp_servers."crosspad2"]\ncommand = "x"\n']) {
+      it(`another server (${other.split("\n")[0]}) still lets the table be appended`, () => {
+        const { home, run } = sandbox();
+        const cfg = join(home, clients.codex.file);
+        mkdirSync(dirname(cfg), { recursive: true });
+        writeFileSync(cfg, other);
+        const r = run(setup, "--client", "codex", "--yes");
+        expect(r.status, r.stdout).toBe(0);
+        const text = readFileSync(cfg, "utf8");
+        expect(text.startsWith(other)).toBe(true);
+        expect(text).toContain("[mcp_servers.crosspad]");
+      });
+    }
     it("an unreadable config.toml is never appended to (exit 2, snippet printed)", () => {
       const { home, run } = sandbox();
       mkdirSync(join(home, clients.codex.file), { recursive: true }); // a directory where the file should be
@@ -405,26 +424,57 @@ describe("setup.sh --client", () => {
     });
   });
 
+  it("a symlinked JSON config stays a symlink and its target is the file that changes", () => {
+    const { home, run } = sandbox();
+    const cfg = join(home, clients.antigravity.file);
+    const target = join(home, "dotfiles", "mcp_config.json");
+    mkdirSync(dirname(cfg), { recursive: true });
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, JSON.stringify({ mcpServers: { other: { command: "o" } } }, null, 2) + "\n");
+    symlinkSync(target, cfg);
+    const r = run(setup, "--client", "antigravity", "--yes");
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    expect(lstatSync(cfg).isSymbolicLink()).toBe(true);
+    const j = JSON.parse(readFileSync(target, "utf8"));
+    expect(j.mcpServers.other).toEqual({ command: "o" });
+    expect(j.mcpServers.crosspad.command).toBe("node");
+    expect(readdirSync(dirname(target))).toEqual(["mcp_config.json"]);
+  });
+
+  it("a dangling symlink is not replaced: snippet printed, exit 2", () => {
+    const { home, run } = sandbox();
+    const cfg = join(home, clients.t3.file);
+    mkdirSync(dirname(cfg), { recursive: true });
+    const gone = join(home, "nowhere", "settings.json");
+    symlinkSync(gone, cfg);
+    const r = run(setup, "--client", "t3", "--yes");
+    expect(r.status).toBe(2);
+    expect(r.stdout).toMatch(/"crosspad"/);
+    expect(lstatSync(cfg).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(cfg)).toBe(gone);
+    expect(existsSync(gone)).toBe(false);
+  });
+
   it("rejects an unknown client", () => {
     const { run } = sandbox();
     expect(run(setup, "--client", "emacs", "--yes").status).toBe(2);
   });
 
   it("doctor.sh reports a server configured in T3 Code and in the agent under it", () => {
-    const { home, run } = sandbox();
+    const { home, run } = sandbox(true);
     expect(run(setup, "--client", "t3", "--yes").status).toBe(0);
     expect(run(setup, "--client", "codex", "--yes").status).toBe(0);
     const r = run(doctor);
     expect(r.stdout).toMatch(
       /DUPLICATE: crosspad-mcp is configured twice for T3 Code \(.*settings\.json and .*config\.toml\); remove the T3 Code entry/);
     // a clean sandbox says nothing of the kind, and skips clients that are not installed
-    const clean = sandbox();
+    const clean = sandbox(true);
     expect(clean.run(doctor).stdout).not.toMatch(/DUPLICATE/);
     expect(existsSync(join(home, ".claude"))).toBe(false);
   });
 
   it("doctor.sh reports a plugin plus a manual entry for Claude Code", () => {
-    const { home, run } = sandbox();
+    const { home, run } = sandbox(true);
     mkdirSync(join(home, ".claude/plugins"), { recursive: true });
     writeFileSync(join(home, ".claude/plugins/installed_plugins.json"),
       JSON.stringify({ version: 2, plugins: { "crosspad@crosspad": [{ scope: "user" }] } }));
