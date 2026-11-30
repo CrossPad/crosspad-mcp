@@ -17,7 +17,7 @@ import { registerKnowledgeResources } from "./resources/knowledge.js";
 import { registerPrompts } from "./prompts.js";
 import { registerIntrospectionResources } from "./resources/introspect.js";
 import { registerSkillResources } from "./resources/skills.js";
-import { extendOutputSchema, withExtras } from "./result-extras.js";
+import { extendedOutputSchema, withExtras } from "./result-extras.js";
 import { nextFor } from "./next-steps.js";
 
 /** A v10 tool module's registration entry point, plus where the tool belongs. */
@@ -143,7 +143,8 @@ export async function loadV10Modules(): Promise<V10Modules> {
  * schema is left as it is. Whatever the tool throws passes through untouched.
  */
 function addResultExtras(name: string, tool: RegisteredTool): void {
-  if (!extendOutputSchema(tool)) return;
+  const outputSchema = extendedOutputSchema(tool);
+  if (!outputSchema) return;
   const inner = tool.handler as unknown as (...a: unknown[]) => unknown;
   const finish = async (pending: unknown, args: Record<string, unknown>) => {
     const result = (await pending) as CallToolResult;
@@ -154,7 +155,7 @@ function addResultExtras(name: string, tool: RegisteredTool): void {
   const wrapped = tool.inputSchema
     ? (args: unknown, ctx: unknown) => finish(inner(args, ctx), (args ?? {}) as Record<string, unknown>)
     : (ctx: unknown) => finish(inner(ctx), {});
-  tool.update({ callback: wrapped as never });
+  tool.update({ outputSchema: outputSchema as never, callback: wrapped as never });
 }
 
 /** TOOLSETS key order, then the tool's position inside its toolset array. */

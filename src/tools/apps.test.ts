@@ -2,6 +2,10 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { AppsInput, defaultDeps, registerAppsTool, runApps, type AppsArgs, type AppsDeps } from "./apps.js";
 import type { AppActionResult, AppGuardVerdict, AppListResult, PlatformInfo } from "./app-manager.js";
 import { fakeServer, fakeExtra } from "../testing/fake-server.js";
+import { Client } from "@modelcontextprotocol/client";
+import { McpServer, InMemoryTransport } from "@modelcontextprotocol/server";
+import { registerAll } from "../registry.js";
+import { ToolsetManager } from "../toolsets.js";
 import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
 import type { Policy } from "../policy/policy.js";
@@ -116,7 +120,7 @@ describe("runApps dispatch", () => {
     const r = await runApps({ action: "install", platform: "idf", app_name: "sampler", ref: "v1.0", force: true }, deps);
     expect(deps.calls).toEqual(["install(sampler,idf,v1.0,true)"]);
     expect(r.success).toBe(true);
-    expect(r.next).toContain("idf.py fullclean && idf.py build");
+    expect(r.next).toEqual([expect.stringContaining("idf.py fullclean && idf.py build")]);
   });
 
   it("install defaults the ref to main", async () => {
@@ -338,5 +342,33 @@ describe("crosspad_apps log lines", () => {
     extra.mcpReq.notify = async (n: { method: string }) => { sent.push(n.method); };
     await runAppsWith(t, extra, ["a", "b"]);
     expect(sent).toEqual(["notifications/progress", "notifications/progress"]);
+  });
+});
+
+// The registered tool over a real client: the registration pass extends the
+// output schema and wraps the callback, which calling the tool function does not.
+describe("crosspad_apps through the registration pass", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const REMINDER = "idf.py -B build_<rev> fullclean && idf.py -B build_<rev> -DSDKCONFIG=sdkconfig.<rev> build (idf.py board names <rev>) — required after adding or removing an app directory";
+
+  it("a successful install is a valid result whose next is an array holding the fullclean reminder", async () => {
+    vi.spyOn(defaultDeps, "guard").mockResolvedValue(null);
+    vi.spyOn(defaultDeps, "install").mockResolvedValue(action({ action: "install", app_name: "sampler", platform: "idf", next: REMINDER }));
+    const policy: Policy = { mode: "lab", rules: [] };
+    const ctx: ToolContext = { daemon: (() => { throw new Error("none"); }) as never, policy, jobs: new JobRegistry(), handles: new HandleRegistry() };
+    const server = new McpServer({ name: "t", version: "0" });
+    registerAll(server, ctx, new ToolsetManager(policy), undefined, {
+      tools: [{ name: "crosspad_apps", toolset: "apps", register: registerAppsTool }],
+    });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    const client = new Client({ name: "t", version: "0" });
+    await client.connect(ct);
+    try {
+      const r = await client.callTool({ name: "crosspad_apps", arguments: { action: "install", platform: "idf", app_name: "sampler" } });
+      expect(r.isError).toBeFalsy();
+      expect((r.structuredContent as { next: unknown }).next).toEqual([REMINDER]);
+      expect(JSON.parse((r.content as Array<{ text: string }>)[0].text).next).toEqual([REMINDER]);
+    } finally { await client.close(); await server.close(); }
   });
 });

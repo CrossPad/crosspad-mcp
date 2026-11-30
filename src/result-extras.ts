@@ -5,8 +5,11 @@
 import { z } from "zod";
 import type { CallToolResult, RegisteredTool } from "@modelcontextprotocol/server";
 
+/** Longest follow-up a tool supplies itself (the app manager's fullclean reminder is 170); rule hints stay within 160. */
+export const NEXT_ITEM_MAX = 240;
+
 export const EXTRA_OUTPUT = {
-  next: z.array(z.string().max(160)).max(2).optional(),
+  next: z.array(z.string().max(NEXT_ITEM_MAX)).max(2).optional(),
   notice: z.string().max(400).optional(),
 };
 
@@ -27,10 +30,19 @@ export function withExtras<R extends CallToolResult>(result: R, extras: Extras):
   const sc = result.structuredContent as Record<string, unknown> | undefined;
   if (!sc || typeof sc !== "object" || sc.outcome !== undefined) return result;
 
-  const add: Extras = {};
-  if (extras.next && extras.next.length > 0) add.next = extras.next.slice(0, 2);
-  if (extras.notice) add.notice = extras.notice;
-  if (!add.next && !add.notice) return result;
+  // `next` is always an array. A tool's own follow-ups come first (a lone
+  // string is made an array), then the rule's, without repeats, two in all.
+  // Nothing a tool put in the result is overwritten.
+  const own = typeof sc.next === "string" ? [sc.next] : Array.isArray(sc.next) ? (sc.next as unknown[]) : undefined;
+  let next = own;
+  if (extras.next && extras.next.length > 0 && (own?.length ?? 0) < 2) {
+    const merged = [...(own ?? [])];
+    for (const n of extras.next) if (!merged.includes(n) && merged.length < 2) merged.push(n);
+    next = merged;
+  }
+  const nextChanged = next !== undefined && (next !== own || typeof sc.next === "string");
+  const addNotice = !!extras.notice && sc.notice === undefined;
+  if (!nextChanged && !addNotice) return result;
 
   // Find the text twin before the structured content changes: only a block
   // that holds exactly this JSON is rewritten; anything else is left alone.
@@ -45,27 +57,29 @@ export function withExtras<R extends CallToolResult>(result: R, extras: Extras):
   }
   const indented = twin ? twin.text.includes("\n") : false;
 
-  Object.assign(sc, add);
+  if (nextChanged) sc.next = next;
+  if (addNotice) sc.notice = extras.notice;
   if (twin) twin.text = JSON.stringify(sc, null, indented ? 2 : undefined);
   return result;
 }
 
 /**
- * Let a tool's output schema carry the extras. A zod object is extended, which
+ * The tool's output schema with the extras added (the caller installs it). A zod object is extended, which
  * keeps whatever it was (loose, strict). A tool with no output schema, or one
- * that cannot be extended (not an object), is left alone and reports false:
+ * that cannot be extended (not an object), is left alone and returns undefined:
  * its results then get no extras either, since an undeclared key is rejected
  * by a strict schema and the validator runs on every result.
  */
-export function extendOutputSchema(tool: RegisteredTool): boolean {
+export function extendedOutputSchema(tool: RegisteredTool): unknown | undefined {
   const schema = tool.outputSchema as unknown as
-    | { extend?: (shape: object) => unknown; _zod?: { def?: { type?: string } } }
+    | { extend?: (shape: object) => unknown; shape?: Record<string, unknown>; _zod?: { def?: { type?: string } } }
     | undefined;
-  if (!schema || schema._zod?.def?.type !== "object" || typeof schema.extend !== "function") return false;
+  if (!schema || schema._zod?.def?.type !== "object" || typeof schema.extend !== "function") return undefined;
+  // A tool that declares either field itself keeps its own meaning for it: no overwrite.
+  if (schema.shape && ("next" in schema.shape || "notice" in schema.shape)) return undefined;
   try {
-    tool.update({ outputSchema: schema.extend(EXTRA_OUTPUT) as never });
-    return true;
+    return schema.extend(EXTRA_OUTPUT);
   } catch {
-    return false;
+    return undefined;
   }
 }

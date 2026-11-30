@@ -24,7 +24,7 @@ function buildNext(args: Record<string, unknown>, out: Record<string, unknown>):
   if (out.success !== true) return [];
   switch (args.platform) {
     case "idf": return ["Firmware built: crosspad_flash target=esp transport=ota"];
-    case "pc": return ["Simulator built: crosspad_run platform=pc"];
+    case "pc": return ["Simulator built: crosspad_run platform=pc (crosspad_kill platform=pc first if one is already running)"];
     case "stm": return ["STM32 firmware built: crosspad_flash target=stm method=swd"];
     default: return [];
   }

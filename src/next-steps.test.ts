@@ -13,7 +13,8 @@ import { describe, it, expect } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createServer, loadShared } from "./index.js";
 import { NEXT_STEPS, nextFor } from "./next-steps.js";
-import { withExtras, EXTRA_OUTPUT } from "./result-extras.js";
+import { readFileSync, readdirSync } from "node:fs";
+import { withExtras, EXTRA_OUTPUT, NEXT_ITEM_MAX } from "./result-extras.js";
 
 const device = (over: Record<string, unknown> = {}) => ({ id: "dev_a1", usb_mode: "default", ...over });
 const hints = (tool: string, args: Record<string, unknown>, out: Record<string, unknown>) => nextFor(tool, args, out);
@@ -44,7 +45,7 @@ describe("crosspad_devices", () => {
 describe("crosspad_build", () => {
   it.each([
     ["idf", "crosspad_flash target=esp transport=ota"],
-    ["pc", "crosspad_run platform=pc"],
+    ["pc", "crosspad_run platform=pc (crosspad_kill platform=pc first if one is already running)"],
     ["stm", "crosspad_flash target=stm method=swd"],
   ])("a good %s build points at its next step", (platform, call) => {
     const h = keep(hints("crosspad_build", { platform }, { success: true }));
@@ -53,6 +54,31 @@ describe("crosspad_build", () => {
   });
   it("a failed build gets nothing", () => {
     expect(hints("crosspad_build", { platform: "idf" }, { success: false, errors: ["x"] })).toEqual([]);
+  });
+});
+
+describe("negative cases", () => {
+  it("devices: an audio row without a string id, bootloader or unknown rows, a missing list", () => {
+    expect(hints("crosspad_devices", {}, { success: true, devices: [{ usb_mode: "audio" }] })).toEqual([]);
+    expect(hints("crosspad_devices", {}, { success: true, devices: [device({ usb_mode: "bootloader" }), device({ id: "dev_b", usb_mode: "unknown" })] })).toEqual([]);
+    expect(hints("crosspad_devices", {}, { success: true })).toEqual([]);
+  });
+  it("build: platform absent or unknown, success undefined or not true", () => {
+    expect(hints("crosspad_build", {}, { success: true })).toEqual([]);
+    expect(hints("crosspad_build", { platform: "arduino" }, { success: true })).toEqual([]);
+    expect(hints("crosspad_build", { platform: "idf" }, {})).toEqual([]);
+    expect(hints("crosspad_build", { platform: "idf" }, { success: "yes" })).toEqual([]);
+  });
+  it("flash: stm still working, a cancelled status, working with no task", () => {
+    expect(hints("crosspad_flash", {}, { success: true, task: "task_1", status: { status: "working" }, target: "stm" })).toHaveLength(1);
+    expect(hints("crosspad_flash", {}, { success: true, task: "task_1", status: { status: "cancelled" }, target: "esp" })).toEqual([]);
+    expect(hints("crosspad_flash", {}, { success: true, status: { status: "working" }, target: "esp" })).toEqual([]);
+  });
+  it("trace: stop, read, running under another action, a suspected stop", () => {
+    for (const action of ["stop", "read", "status", "doctor"])
+      expect(hints("crosspad_trace", { action }, { success: true, device_state: "running" })).toEqual([]);
+    expect(hints("crosspad_trace", { action: "start" }, { success: true, device_state: "stop_suspected" })).toEqual([]);
+    expect(hints("crosspad_trace", { action: "start" }, { success: false, device_state: "running" })).toEqual([]);
   });
 });
 
@@ -127,14 +153,26 @@ describe("the guarantees of every hint", () => {
       for (const m of text.matchAll(/crosspad_[a-z_]+/g)) expect(names.has(m[0]), m[0]).toBe(true);
   });
 
-  it("every key= in a hint is a real parameter of the tool it calls", async () => {
+  it("every key= in a hint is a real parameter of the tool it calls, parenthetical calls included", async () => {
     const tools = new Map((await listed()).map((t) => [t.name, t]));
     for (const text of SAMPLES) {
-      const call = text.slice(text.lastIndexOf(": ") + 2).replace(/\s*\(.*\)$/, "");
-      const [name, ...pairs] = call.split(/\s+/);
-      const props = Object.keys((tools.get(name)?.inputSchema as { properties?: object })?.properties ?? {});
-      expect(props.length, name).toBeGreaterThan(0);
-      for (const p of pairs) expect(props, `${name} ${p}`).toContain(p.split("=")[0]);
+      for (const m of text.matchAll(/(crosspad_[a-z_]+)((?: [a-z_]+=\S+?)*)(?=\)| \(|$)/g)) {
+        const props = Object.keys((tools.get(m[1])?.inputSchema as { properties?: object })?.properties ?? {});
+        expect(props.length, m[1]).toBeGreaterThan(0);
+        for (const p of m[2].trim().split(/\s+/).filter(Boolean)) expect(props, `${m[1]} ${p}`).toContain(p.split("=")[0]);
+      }
+    }
+  });
+
+  it("no tool declares next or notice in its own output schema: the shared field is the only one", () => {
+    const files = [
+      "index.ts",
+      ...readdirSync(new URL("./tools/", import.meta.url)).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).map((f) => `tools/${f}`),
+      "policy/confirm.ts", "tool-result.ts", "response.ts",
+    ];
+    for (const f of files) {
+      const text = readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
+      expect(text, f).not.toMatch(/^\s*(next|notice)\s*:\s*z\./m);
     }
   });
 
@@ -178,9 +216,34 @@ describe("withExtras", () => {
       expect(JSON.stringify(r)).toBe(before);
     }
   });
+  it("a tool's own next (string or array) comes first, then the rule's, no repeats, two in all", () => {
+    const own = twin({ success: true, next: ["tool step"] });
+    withExtras(own, { next: ["rule a", "rule b"] });
+    expect(own.structuredContent.next).toEqual(["tool step", "rule a"]);
+    expect(JSON.parse(own.content[0].text)).toEqual(own.structuredContent);
+    const str = twin({ success: true, next: "tool step" });
+    withExtras(str, { next: ["tool step", "rule a"] });
+    expect(str.structuredContent.next).toEqual(["tool step", "rule a"]);
+    const full = twin({ success: true, next: ["one", "two"] });
+    withExtras(full, { next: ["rule a"] });
+    expect(full.structuredContent.next).toEqual(["one", "two"]);
+  });
+  it("a lone string next becomes an array even when the rule has nothing to add", () => {
+    const r = twin({ success: true, next: "tool step" });
+    withExtras(r, { next: [] });
+    expect(r.structuredContent.next).toEqual(["tool step"]);
+    expect(JSON.parse(r.content[0].text).next).toEqual(["tool step"]);
+  });
+  it("a tool-supplied follow-up of 170 characters is within the shared limit; notice never overwrites", () => {
+    expect(EXTRA_OUTPUT.next.safeParse(["x".repeat(170)]).success).toBe(true);
+    expect(NEXT_ITEM_MAX).toBe(240);
+    const r = twin({ success: true, notice: "tool's own" });
+    withExtras(r, { notice: "server's" });
+    expect(r.structuredContent.notice).toBe("tool's own");
+  });
   it("EXTRA_OUTPUT bounds what a hint can be", () => {
     expect(EXTRA_OUTPUT.next.safeParse(["a", "b", "c"]).success).toBe(false);
-    expect(EXTRA_OUTPUT.next.safeParse(["x".repeat(161)]).success).toBe(false);
+    expect(EXTRA_OUTPUT.next.safeParse(["x".repeat(241)]).success).toBe(false);
     expect(EXTRA_OUTPUT.notice.safeParse("x".repeat(401)).success).toBe(false);
   });
 });

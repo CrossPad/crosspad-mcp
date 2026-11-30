@@ -112,8 +112,6 @@ export const O_Apps = {
   app_name: z.string().optional(),
   /** The app-manager payload verbatim: apps/counts for list, output for the rest. */
   result: z.record(z.string(), z.unknown()).optional(),
-  /** What the caller must still do for the change to reach the firmware. */
-  next: z.string().optional(),
   /** The last 40 lines the app manager printed. */
   log_tail: z.array(z.string()).optional(),
   ts: z.number().optional(),
@@ -220,7 +218,7 @@ function fromAction(r: AppActionResult): Payload {
     ts: Date.now(),
   };
   if (r.app_name !== undefined) payload.app_name = r.app_name;
-  if (r.next !== undefined) payload.next = r.next;
+  if (r.next !== undefined) payload.next = [r.next];
   if (!r.success) payload.error = { code: "APP_MANAGER", message: r.error ?? r.output ?? "app manager failed" };
   return payload;
 }
