@@ -126,9 +126,11 @@ describe("renderToolReference", () => {
   });
 
   it("names the output fields, or says text only", () => {
-    const withOut = renderToolReference([fixture({ outputSchema: { type: "object", properties: { success: {}, tail: {} } } })], none);
-    expect(withOut).toContain("**Returns:** `success`, `tail`");
+    const withOut = renderToolReference([fixture({ outputSchema: { type: "object", properties: { success: {}, zeta: {}, next: {}, alpha: {}, outcome: {}, notice: {} } } })], none);
+    expect(withOut).toContain("**Returns:** `zeta`, `alpha`");
     expect(renderToolReference([fixture()], none)).toContain("**Returns:** text only");
+    const only = renderToolReference([fixture({ outputSchema: { type: "object", properties: { success: {}, next: {} } } })], none);
+    expect(only).toContain("**Returns:** the shared result fields only.");
   });
 
   it("writes the heading, the needs line and the description without its tag", () => {
@@ -169,6 +171,19 @@ describe("the real reference", () => {
     for (const name of ["crosspad_devices", "crosspad_check", "crosspad_search_symbols", "crosspad_stats"]) {
       expect(section(name), name).not.toContain("Asks first");
     }
+  });
+
+  it("Returns lists only a tool's own fields", () => {
+    const returns = [...md.matchAll(/^\*\*Returns:\*\* (.*)$/gm)].map((m) => m[1]);
+    expect(returns).toHaveLength(52);
+    for (const r of returns) expect(r).not.toMatch(/`(next|notice|error|outcome|confirmation)`/);
+  });
+
+  it("a section says 'Asks first' only when there is something to say", () => {
+    expect(md).not.toContain("Asks first:** nothing");
+    expect(section("crosspad_build")).toContain("Tier by `mode`");
+    expect(section("crosspad_check")).not.toContain("Asks first");
+    expect(section("crosspad_bench_claim")).not.toContain("Asks first");
   });
 
   it("sections come in TOOLSETS order and each heading is unique", () => {

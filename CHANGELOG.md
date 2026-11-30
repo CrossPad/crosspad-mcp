@@ -89,6 +89,7 @@ first item below.
   bind exits instead of running un-drivable.
 
 ### Added
+- **A per-tool reference**, `docs/TOOLS.md`: each tool's parameters, what it asks first, what it returns and one valid call, generated from the server's own tool list and linked from the catalog.
 - **A daily update check.** The server asks npm once a day, in the background,
   whether a newer `crosspad-mcp-server` exists (one GET for the latest version
   number, nothing about you or your project; silent offline). `crosspad_doctor`

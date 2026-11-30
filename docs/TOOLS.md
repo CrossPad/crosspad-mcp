@@ -6,6 +6,8 @@ Every tool of the server: what it needs, how it is gated, its parameters, what c
 
 **Needs** is the hardware or repo the tool needs (`—`: only the repos). **Tier** is how the server gates it: `read` changes nothing, `stimulus` drives a board or the simulator, `mutate-host` changes files on this computer, `danger` can brick or rewrite a board and is confirmed first; `by action` means the tier depends on the call. **Asks first** says what the tool asks before it acts (a policy rule can add a confirmation to any tool, see [Confirmation](USAGE.md#confirmation)).
 
+**Returns** lists a tool's own result fields. Every result can also carry the shared ones: `success` and `error`, `details`, `next` and `notice` (see [Results](USAGE.md#results)), and a gated tool can answer with `outcome`, `confirmation`, `elicitation`, `tool` and `hint` instead of acting (see [Confirmation](USAGE.md#confirmation)).
+
 An example is the body of a `tools/call` request. A value that only exists at run time (a confirmation token, a task id) is written as an obviously made-up one, and the example's note says so.
 
 ## `core`
@@ -22,7 +24,7 @@ List the CrossPad boards connected over USB, via the crosspad-hil daemon, with e
 
 No parameters.
 
-**Returns:** `success`, `devices`, `crosspad_count`, `selected`, `ts`, `error`, `details`, `next`, `notice`
+**Returns:** `devices`, `crosspad_count`, `selected`, `ts`
 
 **Example**
 
@@ -44,7 +46,7 @@ Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon,
 | `action` | string | no | `check` | `check`, `restart_daemon` | check: run every check; restart_daemon: stop and start the crosspad-hil daemon again — the way to pick up a newly installed crosspad-hil or a new scenario, and the repair when it has accumulated OS resources. Open console/cdc handles do not survive it |
 | `confirm_token` | string | no | — | — | Echo the token from a confirmation_required reply to proceed |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `action`, `ok`, `checks`, `daemon`, `dropped_handles`, `update`, `error`, `details`, `next`, `notice`
+**Returns:** `action`, `ok`, `checks`, `daemon`, `dropped_handles`, `update`
 
 **Example**
 
@@ -66,7 +68,7 @@ One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, k
 | `include` | string[] | no | — | `apps`, `ui`, `kit`, `leds`, `pads`, `mem`, `ble`, `console` | Sections to fill (default all). Fewer sections = fewer CDC round-trips. |
 | `diff_from` | string | no | — | — | Earlier snapshot_id; result.changed lists the top-level keys that differ. Unknown id → full snapshot. |
 
-**Returns:** `snapshot_id`, `device`, `usb_mode`, `apps`, `ui`, `kit`, `leds`, `pads`, `mem`, `ble`, `console`, `ts`, `changed`, `success`, `error`, `details`, `next`, `notice`
+**Returns:** `snapshot_id`, `device`, `usb_mode`, `apps`, `ui`, `kit`, `leds`, `pads`, `mem`, `ble`, `console`, `ts`, `changed`
 
 **Example**
 
@@ -81,7 +83,7 @@ Apps, kit and memory of the attached board in one call, without the slower secti
 
 Build CrossPad firmware or the simulator for one platform ('pc', 'idf' or 'stm'), streaming progress and returning parsed errors and warnings. 'pc' = CMake + Ninja host simulator (picks the MSVC env on Windows); 'idf' = idf.py build of the ESP32-S3 firmware (sources the IDF env, auto-fullcleans when new apps appear, passes -B build_&lt;rev&gt; -DSDKCONFIG=sdkconfig.&lt;rev&gt; for the board revision from tools/crosspad_board.py, refuses if no revision is known); 'stm' = CMake + Ninja + arm-none-eabi for the STM32G0 (CrossPad r20) via CMakePresets, output build/&lt;preset&gt;/CrossPad_STM32_r20.elf. Mode support: incremental and clean = all platforms; reconfigure = PC and STM; fullclean = IDF only.
 
-**Asks first:** nothing; no value of `mode` is danger tier. Tier by `mode`: mutate-host: `clean`, `fullclean`; stimulus: `incremental`, `reconfigure`.
+**Asks first:** no confirmation. Tier by `mode`: mutate-host: `clean`, `fullclean`; stimulus: `incremental`, `reconfigure`.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
@@ -90,7 +92,7 @@ Build CrossPad firmware or the simulator for one platform ('pc', 'idf' or 'stm')
 | `build_type` | string | no | `Debug` | `Debug`, `Release`, `RelWithDebInfo` | CMake build type — PC & STM (ignored for IDF; ESP32 build type comes from sdkconfig). STM maps to the Debug/Release preset (RelWithDebInfo→Release). Only honored on mode=clean\|reconfigure (incremental keeps existing cache). |
 | `board` | string | no | — | `v1`, `v2` | IDF only. Board revision. Default: the connected board (hardware revision from the STM bridge), else the last choice (tools/crosspad_board.py). |
 
-**Returns:** `success`, `duration_seconds`, `errors`, `warnings_count`, `output_path`, `warnings`, `tail`, `auto_reconfigured`, `board_rev`, `build_dir`, `error`, `next`, `notice`
+**Returns:** `duration_seconds`, `errors`, `warnings_count`, `output_path`, `warnings`, `tail`, `auto_reconfigured`, `board_rev`, `build_dir`
 
 **Examples**
 
@@ -130,7 +132,7 @@ Flash firmware to a CrossPad board (ESP over OTA or UART, STM32 over SWD or DFU)
 | `dry_run` | boolean | no | — | — | Run the preflight and stop: no confirmation token is minted and nothing is written. |
 | `confirm_token` | string | no | — | — | Token from a previous confirmation_required result. Re-issue the identical call with it to proceed. |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `preflight`, `task`, `status`, `target`, `transport`, `device`, `firmware_path`, `dry_run`, `ts`, `error`, `details`, `next`, `notice`
+**Returns:** `preflight`, `task`, `status`, `target`, `transport`, `device`, `firmware_path`, `dry_run`, `ts`
 
 **Examples**
 
@@ -152,7 +154,7 @@ Git status across all detected CrossPad repos in one call, returning each repo's
 
 No parameters.
 
-**Returns:** `success`, `repos`, `error`, `next`, `notice`
+**Returns:** `repos`
 
 **Example**
 
@@ -167,7 +169,7 @@ Branch, HEAD, dirty files and submodule sync of every detected CrossPad repo.
 
 Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). Handles are task_&lt;n&gt;; results are kept 1 h after completion. For clients without the MCP tasks capability, and for any handle another tool returned.
 
-**Asks first:** nothing; no value of `action` is danger tier. Tier by `action`: stimulus: `cancel`; read: `status`, `wait`, `list`.
+**Asks first:** no confirmation. Tier by `action`: stimulus: `cancel`; read: `status`, `wait`, `list`.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
@@ -175,7 +177,7 @@ Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run
 | `task` | string | no | — | — | Task handle (task_&lt;n&gt;). Required for status, wait and cancel; ignored by list |
 | `timeout_ms` | integer | no | `30000` | — | wait only: how long to block before returning the current status (max 600000) |
 
-**Returns:** `success`, `task`, `tasks`, `cancelled`, `error`, `next`, `notice`
+**Returns:** `task`, `tasks`, `cancelled`
 
 **Example**
 
@@ -218,8 +220,6 @@ Approves a pending action. Token and summary here are made up: copy both from th
 
 Claim the shared CrossPad bench before any hardware call; the reply says whether the lease is granted or your place in the queue. Several sessions use one board; opening its CDC port or flashing it breaks whoever is mid-test, so the board is leased: one holder, a queue behind it, expiry after the ttl without renewal. granted=true: you hold it; this server then sends your holder name with every hardware call and each call renews the lease. granted=false: another session holds it (`message` names it and its ETA, `position` is your place in the queue); hardware tools answer BENCH_BUSY until you hold it, so claim again later. A place not refreshed for an hour lapses; when the holder releases, the head of the queue has 10 minutes to claim. Calling it while you hold the board renews the lease. When done, call crosspad_bench_release.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `holder` | string | yes | — | — | Your session's name, e.g. 'platform-idf-cf' or 'crosspad-web-twin'. Use the same name every time: it is how the lease knows you. |
@@ -228,7 +228,7 @@ Claim the shared CrossPad bench before any hardware call; the reply says whether
 | `device` | string | no | — | — | Device id (dev_xxxx) or one of its port paths; omit when one CrossPad is connected. An id works even while the board is unplugged or in DFU. |
 | `force` | boolean | no | — | — | Take the board from its current holder. Only for a holder that is gone (no answer, long past its ETA); it is logged in the board's history. |
 
-**Returns:** `success`, `granted`, `released`, `left_queue`, `holder`, `device`, `position`, `message`, `lease`, `queue`, `reserved_for`, `firmware`, `history`, `devices`, `now`, `now_at`, `path`, `session_holder`, `hint`, `ts`, `error`, `details`, `next`, `notice`
+**Returns:** `granted`, `released`, `left_queue`, `holder`, `device`, `position`, `message`, `lease`, `queue`, `reserved_for`, `firmware`, `history`, `devices`, `now`, `now_at`, `path`, `session_holder`, `ts`
 
 **Example**
 
@@ -250,8 +250,6 @@ Takes the shared board for half an hour; the purpose is what other sessions read
 
 Give the shared CrossPad bench back after crosspad_bench_claim, recording the firmware you left on it (firmware_left). The head of the queue gets the board next. Called while you are only queued, it takes you out of the queue.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `firmware_left` | string | yes | — | — | What is on the board now — repo, branch, commit (ESP and STM) — e.g. 'ESP: platform-idf feat/fw-homebrew-r2 eac76e8; STM unchanged'. The next session reads it instead of guessing. |
@@ -259,7 +257,7 @@ Give the shared CrossPad bench back after crosspad_bench_claim, recording the fi
 | `device` | string | no | — | — | Device id (dev_xxxx) or one of its port paths; omit when one CrossPad is connected. An id works even while the board is unplugged or in DFU. |
 | `force` | boolean | no | — | — | Release somebody else's lease (a session that died holding it). Logged in the board's history. |
 
-**Returns:** `success`, `granted`, `released`, `left_queue`, `holder`, `device`, `position`, `message`, `lease`, `queue`, `reserved_for`, `firmware`, `history`, `devices`, `now`, `now_at`, `path`, `session_holder`, `hint`, `ts`, `error`, `details`, `next`, `notice`
+**Returns:** `granted`, `released`, `left_queue`, `holder`, `device`, `position`, `message`, `lease`, `queue`, `reserved_for`, `firmware`, `history`, `devices`, `now`, `now_at`, `path`, `session_holder`, `ts`
 
 **Example**
 
@@ -284,7 +282,7 @@ Who holds the shared CrossPad bench, until when, who is queued, what firmware th
 | `device` | string | no | — | — | Device id (dev_xxxx) or one of its port paths; omit when one CrossPad is connected. An id works even while the board is unplugged or in DFU. |
 | `history` | integer | no | — | — | How many past leases to include per board (default 10). |
 
-**Returns:** `success`, `granted`, `released`, `left_queue`, `holder`, `device`, `position`, `message`, `lease`, `queue`, `reserved_for`, `firmware`, `history`, `devices`, `now`, `now_at`, `path`, `session_holder`, `hint`, `ts`, `error`, `details`, `next`, `notice`
+**Returns:** `granted`, `released`, `left_queue`, `holder`, `device`, `position`, `message`, `lease`, `queue`, `reserved_for`, `firmware`, `history`, `devices`, `now`, `now_at`, `path`, `session_holder`, `ts`
 
 **Example**
 
@@ -332,7 +330,7 @@ Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the cr
 | `timeout_ms` | integer | no | — | — | raw: reply timeout |
 | `follow` | boolean | no | — | — | raw: also collect the lines the reply continues on (they start with a space, e.g. COREDUMP_INFO bt:/exc:) into more_lines; default from the verb catalog |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `device`, `verb`, `result`, `line`, `parsed`, `rtt_ms`, `more_lines`, `extra_lines`, `ts`, `error`, `details`, `next`, `notice`
+**Returns:** `device`, `verb`, `result`, `line`, `parsed`, `rtt_ms`, `more_lines`, `extra_lines`, `ts`
 
 **Examples**
 
@@ -352,7 +350,7 @@ Starts an app by the name `app list` shows and waits up to 3 s for the board to 
 
 Read the STM32-bridge console of a CrossPad (boot log, panics, PerfMon) through the crosspad-hil daemon. open returns a con_N handle (DTR/RTS stay deasserted so opening never reboots the board; reset=true pulses reset on purpose); read {since_seq, wait_ms, match, limit} returns {lines: [[seq, line]], next_seq, lines_lost}; expect {patterns, reject, timeout_ms} returns which pattern hit first (or which reject) with 20 lines of context; reset; snapshot (parsed fatals, reboots, markers, heap, cdc_drops); close. Handles expire after 30 min idle. The full log is persisted to hil_logs/ and linked as crosspad://device/{id}/console/log, never inlined.
 
-**Asks first:** nothing; no value of `action` is danger tier. Tier by `action`: stimulus: `reset`; read: `open`, `read`, `expect`, `snapshot`, `close`.
+**Asks first:** no confirmation. Tier by `action`: stimulus: `reset`; read: `open`, `read`, `expect`, `snapshot`, `close`.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
@@ -369,7 +367,7 @@ Read the STM32-bridge console of a CrossPad (boot log, panics, PerfMon) through 
 | `reject` | string[] | no | — | — | expect: regexes that end the wait as a failure (e.g. 'Guru Meditation') |
 | `timeout_ms` | integer | no | — | — | expect: default 30000 |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `action`, `device`, `handle`, `port`, `log_path`, `log_uri`, `lines`, `next_seq`, `lines_lost`, `truncated`, `hit`, `rejected`, `seq`, `context`, `elapsed_s`, `ts`, `error`, `details`, `snapshot`, `fatals`, `reboots`, `cdc_drops`, `next`, `notice`
+**Returns:** `action`, `device`, `handle`, `port`, `log_path`, `log_uri`, `lines`, `next_seq`, `lines_lost`, `truncated`, `hit`, `rejected`, `seq`, `context`, `elapsed_s`, `ts`, `snapshot`, `fatals`, `reboots`, `cdc_drops`
 
 **Example**
 
@@ -384,8 +382,6 @@ Opens the STM console and reboots the board so the log starts at boot; the reply
 
 Drive the CrossPad's on-screen UI by snapshot refs and, by default, return a fresh snapshot after each action. focus ref=e&lt;i&gt; moves the encoder focus to that group entry, press clicks the encoder, rotate turns it, back is the app's own Back, start_app name opens an app, stop_app closes it and rebuilds the launcher. Every action returns a fresh snapshot by default; use its ui.group refs for the next step, old refs are invalid.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `action` | string | yes | — | `focus`, `press`, `rotate`, `back`, `start_app`, `stop_app` | focus ref=e&lt;i&gt;; press [ms]; rotate delta; back; start_app name; stop_app |
@@ -398,7 +394,7 @@ Drive the CrossPad's on-screen UI by snapshot refs and, by default, return a fre
 | `return_snapshot` | boolean | no | — | — | Take a fresh crosspad_snapshot after the action (default true) |
 | `include` | string[] | no | — | `apps`, `ui`, `kit`, `leds`, `pads`, `mem`, `ble`, `console` | Snapshot sections (default all) |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `action`, `device`, `delta`, `from_index`, `to_index`, `result`, `snapshot`, `ts`, `error`, `details`, `next`, `notice`
+**Returns:** `action`, `device`, `delta`, `from_index`, `to_index`, `result`, `snapshot`, `ts`
 
 **Example**
 
@@ -412,8 +408,6 @@ Opens an app by name and returns a fresh snapshot, whose `ui.group` refs drive t
 **Needs:** PC sim | ESP HW · **Tier:** stimulus · **Toolset:** device
 
 Send MIDI to a CrossPad board (target='device', through the crosspad-hil daemon) or to the running PC simulator (target='sim', over its TCP remote control). Device actions: note (on/off), sysex (one raw frame 'F0 7D … F7', manufacturer 0x7D is CrossPad's), echo_rtt (n echo frames, returns {sent, received, lost, rtt_ms:{p50,p90,max}}), query_route (the audio routing state, same as crosspad_audio_route action='query'). role='esp' (default) is the ESP's native USB MIDI, the only port that answers queries; role='stm' is the STM32 bridge port. Sim: type 'note_on'|'note_off' need `note`; 'cc' and 'program_change' are not implemented by the sim and fail fast. USB profile switches go through crosspad_usb_mode, not a hand-built 0x1B frame.
-
-**Asks first:** nothing.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
@@ -433,7 +427,7 @@ Send MIDI to a CrossPad board (target='device', through the crosspad-hil daemon)
 | `value` | integer | no | — | — | sim/cc: controller value. |
 | `program` | integer | no | — | — | sim/program_change: program number. |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `target`, `action`, `device`, `role`, `result`, `type`, `channel`, `details`, `ts`, `error`, `next`, `notice`
+**Returns:** `target`, `action`, `device`, `role`, `result`, `type`, `channel`, `ts`
 
 **Example**
 
@@ -457,7 +451,7 @@ Sends a note on, middle C at velocity 100, to the board's USB MIDI. Send `on: fa
 
 Read or switch the CrossPad's USB profile through the crosspad-hil daemon. action='get' returns the current profile and the ports that exist in it (cdc, console, uac2, esp_midi). action='set' mode='default' is MIDI + CDC, the control port every crosspad_cdc / crosspad_console call needs; mode='audio' is MIDI + UAC2 capture with NO CDC, so crosspad_cdc fails with NO_CDC_IN_AUDIO_MODE until you switch back. The STM32 bridge console survives both profiles. wait=true (default) blocks until the device re-enumerates and reports the refreshed ports.
 
-**Asks first:** nothing; no value of `action` is danger tier. Tier by `action`: stimulus: `set`; read: `get`.
+**Asks first:** no confirmation. Tier by `action`: stimulus: `set`; read: `get`.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
@@ -466,7 +460,7 @@ Read or switch the CrossPad's USB profile through the crosspad-hil daemon. actio
 | `mode` | string | no | — | `default`, `audio` | Required for action='set'. 'default' = MIDI + CDC (control port available); 'audio' = MIDI + UAC2 (NO CDC — crosspad_cdc stops working until you switch back). |
 | `wait` | boolean | no | — | — | action='set': wait for the device to re-enumerate in the new profile before returning (default true). false returns immediately and the reported ports are the pre-switch ones. |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `action`, `device`, `mode`, `requested_mode`, `ports`, `ts`, `error`, `details`, `next`, `notice`
+**Returns:** `action`, `device`, `mode`, `requested_mode`, `ports`, `ts`
 
 **Example**
 
@@ -481,7 +475,7 @@ Switches back to the profile with a CDC port, which every cdc and console call n
 
 Read or set the runtime audio routing of a CrossPad (the ES8388 codecs' ADC inputs, DAC outputs, volumes and mutes) over USB MIDI SysEx. It is sent as CROSSPAD_CMD_AUDIO_ROUTE 0x1D through the crosspad-hil daemon and works in both USB profiles. action='query' reads the full state; action='set' applies any subset of adc_input, mic_src, dac_output, volume, mute (per-codec fields need `codec` 0|1). Codec 0 LINE2 is the built-in mics; every other input is the DAC-to-ADC loop, and codec 1 LINE1 is the near-unity path with the better SNR (compresses above ~0.2 FS input). Routing reverts to firmware defaults on device reset; only the named preset is persisted, by the firmware.
 
-**Asks first:** nothing; no value of `action` is danger tier. Tier by `action`: stimulus: `set`; read: `query`.
+**Asks first:** no confirmation. Tier by `action`: stimulus: `set`; read: `query`.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
@@ -494,7 +488,7 @@ Read or set the runtime audio routing of a CrossPad (the ES8388 codecs' ADC inpu
 | `volume` | integer | no | — | — | Codec output volume 0-100. |
 | `mute` | boolean | no | — | — | Codec output mute. |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `sent`, `state`, `port`, `error`, `next`, `notice`
+**Returns:** `sent`, `state`, `port`
 
 **Example**
 
@@ -519,7 +513,7 @@ Diagnose a CrossPad panic in one call: reset reason, panic registers, decoded ba
 | `decode` | boolean | no | `true` | — | Set false to skip addr2line and just report the raw frames |
 | `context_lines` | integer | no | — | — | — |
 
-**Returns:** `success`, `found`, `backtrace`, `likely_cause`, `report`, `ts`, `error`, `next`, `notice`
+**Returns:** `found`, `backtrace`, `likely_cause`, `report`, `ts`
 
 **Example**
 
@@ -550,7 +544,7 @@ Run a hardware-in-the-loop (HIL) test scenario on a real CrossPad board; these a
 | `device` | string | no | — | — | Device id (dev_xxxx); implicit when one board is attached |
 | `confirm_token` | string | no | — | — | Echo the token from a confirmation_required reply to proceed |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `action`, `scenarios`, `scenario`, `device`, `task`, `poll`, `ts`, `error`, `next`, `notice`
+**Returns:** `action`, `scenarios`, `scenario`, `device`, `task`, `poll`, `ts`
 
 **Examples**
 
@@ -577,7 +571,7 @@ Advisory second opinion on a finished HIL report: classifies the cause as firmwa
 | `console_lines` | integer | no | `60` | — | How many lines from the end of console.log to include as evidence |
 | `model` | string | no | `jev-latest` | — | TypeSafe model alias |
 
-**Returns:** `success`, `advisory`, `report`, `scenario`, `exit_code`, `verdict`, `cause`, `cause_probabilities`, `cause_confidence`, `exit_code_consistent`, `board_reset`, `model`, `usage`, `ts`, `error`, `next`, `notice`
+**Returns:** `advisory`, `report`, `scenario`, `exit_code`, `verdict`, `cause`, `cause_probabilities`, `cause_confidence`, `exit_code_consistent`, `board_reset`, `model`, `usage`, `ts`
 
 **Example**
 
@@ -592,8 +586,6 @@ Second opinion on a finished run. `task_7` is made up: use the task a hil_run re
 
 Record the audio a CrossPad plays, through its own UAC2 endpoint (one cable, no external interface). start returns a cap_N handle and records in the background so you can drive pads meanwhile; stop returns the WAV as a link with peak/rms dBFS, overruns and whether the take was silent. The audio profile parks the RT mixer and removes the CDC endpoint; this tool resumes the mixer and restores the default profile for you. `silent: true` means no signal: resume the mixer or check the preset, do not report it as a failed performance.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `action` | string | yes | — | `start`, `health`, `stop` | start → cap_N handle; health while it runs; stop → the WAV and its stats |
@@ -607,7 +599,7 @@ Record the audio a CrossPad plays, through its own UAC2 endpoint (one cable, no 
 | `sample_rate` | integer | no | — | — | start: capture rate (default 48000, the only rate the device offers) |
 | `out` | string | no | — | — | start: where to write the WAV (default under hil_logs/) |
 
-**Returns:** `success`, `action`, `handle`, `device`, `wav`, `seconds`, `peak_dbfs`, `rms_dbfs`, `overruns`, `silent`, `running`, `preset`, `result`, `ts`, `error`, `next`, `notice`
+**Returns:** `action`, `handle`, `device`, `wav`, `seconds`, `peak_dbfs`, `rms_dbfs`, `overruns`, `silent`, `running`, `preset`, `result`, `ts`
 
 **Example**
 
@@ -629,7 +621,7 @@ Analyze a recorded WAV offline (no hardware) with the check you pick, and return
 | `expected` | any | no | — | — | onset/velocity: what you played — the schedule (ms) or the velocity list |
 | `options` | object | no | — | — | Kind-specific thresholds, e.g. {tolerance_ms: 40} |
 
-**Returns:** `success`, `kind`, `wav`, `verdict`, `ts`, `error`, `next`, `notice`
+**Returns:** `kind`, `wav`, `verdict`, `ts`
 
 **Example**
 
@@ -643,8 +635,6 @@ Checks a recording for silence. The path is the one `crosspad_capture` returns o
 **Needs:** ESP HW · **Tier:** stimulus · **Toolset:** hil
 
 Play the CrossPad's pads from the host: a rate across a pad set, or a pattern with real timings ({t_ms, pad, vel, gate_ms}) to play something. Runs in the background behind a stim_N handle so you can record or read state meanwhile. status reports what was sent, the PAD_STATS delta the device actually registered and any CDC drops, so transport loss and engine loss are separated. The CDC path is clamped to the rate the 64-deep command queue sustains and says so in `plan.throttled`.
-
-**Asks first:** nothing.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
@@ -663,7 +653,7 @@ Play the CrossPad's pads from the host: a rate across a pad set, or a pattern wi
 | `seed` | integer | no | — | — | start: makes humanize reproducible |
 | `cdc_handle` | string | no | — | — | start: play through an already-open CDC session, so you can still read state while it runs |
 
-**Returns:** `success`, `action`, `handle`, `device`, `ts`, `error`, `plan`, `status`, `result`, `next`, `notice`
+**Returns:** `action`, `handle`, `device`, `ts`, `plan`, `status`, `result`
 
 **Example**
 
@@ -686,8 +676,6 @@ Plays pads 0 to 3 in turn, four hits a second for five seconds, as a background 
 
 Talk to the CrossPad's BLE MIDI from this machine's Bluetooth radio: scan, connect, send notes, listen to what the board sends and measure round-trip latency. It matches the board by the address the board reports and refuses to guess between look-alikes. Needs the `ble` extra installed and a firmware with BLE compiled in; both are reported as environment errors, not a silent pass.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `action` | string | yes | — | `scan`, `connect`, `status`, `send`, `listen`, `latency`, `disconnect` | Drive the HOST radio: scan for the board, connect, send notes to it, listen for what it sends, measure round-trip |
@@ -698,7 +686,7 @@ Talk to the CrossPad's BLE MIDI from this machine's Bluetooth radio: scan, conne
 | `velocity` | integer | no | — | — | — |
 | `count` | integer | no | — | — | latency: how many probes |
 
-**Returns:** `success`, `action`, `handle`, `device`, `ts`, `error`, `result`, `peripherals`, `count`, `next`, `notice`
+**Returns:** `action`, `handle`, `device`, `ts`, `result`, `peripherals`, `count`
 
 **Example**
 
@@ -719,8 +707,6 @@ PC simulator: run/kill/check, screenshot, input, stats, settings, test runner.
 
 Launch the built PC simulator (crosspad-pc) in the background. Returns pid, exe_path and port. Refuses to start a duplicate when one already answers on the control port; a second instance needs its own `port` (the simulator exits with code 3 when it cannot bind, and the reply carries its log tail). Fails if the binary is not built: call crosspad_build first. The simulator manipulates the desktop's audio sinks on start, so do not launch one beside a user's session without need.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `platform` | string | no | `pc` | `pc` | Platform — currently only 'pc' is supported here. |
@@ -728,7 +714,7 @@ Launch the built PC simulator (crosspad-pc) in the background. Returns pid, exe_
 | `port` | integer | no | — | — | Simulator control port (default: CROSSPAD_REMOTE_PORT of this server, else 19840). Needed to address a second instance. |
 | `no_midi` | boolean | no | `false` | — | Open no MIDI port (CROSSPAD_NO_MIDI=1). A scripted run should, or it can play a real CrossPad on USB. |
 
-**Returns:** `success`, `pid`, `exe_path`, `already_running`, `port`, `responsive`, `log_path`, `log_tail`, `error`, `next`, `notice`
+**Returns:** `pid`, `exe_path`, `already_running`, `port`, `responsive`, `log_path`, `log_tail`
 
 **Example**
 
@@ -743,8 +729,6 @@ Starts the built simulator without opening a MIDI port, so it cannot play a real
 
 Stop one PC simulator: the process listening on the control port (`port`, default 19840 / CROSSPAD_REMOTE_PORT) or the exact `pid`. Never matches by name; a process holding the port that is not a CrossPad binary is reported and left alone, so another instance (the user's own) survives. `all=true` is the explicit sweep over every process running the built binary. SIGTERM, waits up to 3 s, then SIGKILL. Returns the killed PIDs and whether anything still answers on the port.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `platform` | string | no | `pc` | `pc` | Platform — currently only 'pc' is supported here. |
@@ -752,7 +736,7 @@ Stop one PC simulator: the process listening on the control port (`port`, defaul
 | `pid` | integer | no | — | — | Stop exactly this PID (it must be a CrossPad simulator). For an instance that never got its control port. |
 | `all` | boolean | no | `false` | — | Stop every process running the built simulator binary, whatever its port. Default false — it takes the user's instance too. |
 
-**Returns:** `success`, `killed_pids`, `was_running`, `error`, `next`, `notice`
+**Returns:** `killed_pids`, `was_running`
 
 **Example**
 
@@ -771,7 +755,7 @@ Check whether the PC simulator build is current: detects a stale exe, new source
 |---|---|---|---|---|---|
 | `platform` | string | no | `pc` | `pc` | Platform — currently only 'pc' is supported here. |
 
-**Returns:** `success`, `needs_rebuild`, `reasons`, `exe_exists`, `exe_path`, `error`, `next`, `notice`
+**Returns:** `needs_rebuild`, `reasons`, `exe_exists`, `exe_path`
 
 **Example**
 
@@ -793,7 +777,7 @@ Screenshot of the running PC simulator as a PNG, of the whole window or the 320x
 | `region` | string | no | `full` | `full`, `lcd` | 'full' (default) = the whole emulator window. 'lcd' = only the 320x240 screen, cropped by this server (the simulator's own lcd crop is 18 px stale). |
 | `port` | integer | no | — | — | Simulator control port (default: CROSSPAD_REMOTE_PORT of this server, else 19840). Needed to address a second instance. |
 
-**Returns:** `success`, `width`, `height`, `format`, `file_path`, `size`, `region`, `lcd_origin`, `scale`, `error`, `next`, `notice`
+**Returns:** `width`, `height`, `format`, `file_path`, `size`, `region`, `lcd_origin`, `scale`
 
 **Example**
 
@@ -807,8 +791,6 @@ Saves the 320x240 screen of the running simulator as launcher.png under the repo
 **Needs:** PC sim · **Tier:** stimulus · **Toolset:** sim
 
 Send one input event to the running PC simulator (crosspad_run first): pad_press / pad_release, encoder_rotate / encoder_press / encoder_release, click, drag, key. `action` picks the event; fields it does not use are ignored. x, y (click) and x1..y2 (drag) are in LCD space by default (the 320x240 panel, as in a region='lcd' screenshot and the ENC_GROUP labels); space='window' means pixels of a region='full' capture. A click's reply reports where it landed in both spaces (`window`, `lcd`, `in_lcd`) and `hit`, the LVGL object class and LCD-space rect the press is delivered to (null = nothing under the pointer), so a click on empty background is not mistaken for one on a widget. A drag's reply comes at once, before the drag finishes (it takes ms + rest_ms); swipes (the top bar, the drawer) are drags, read the result with crosspad_stats view=top_bar.
-
-**Asks first:** nothing.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
@@ -830,7 +812,7 @@ Send one input event to the running PC simulator (crosspad_run first): pad_press
 | `port` | integer | no | — | — | Simulator control port (default: CROSSPAD_REMOTE_PORT of this server, else 19840). Needed to address a second instance. |
 | `keycode` | integer | no | — | — | Required for action=key. SDL keycode (e.g. 27=ESC, 32=SPACE, 13=RETURN). |
 
-**Returns:** `success`, `action`, `response`, `error`, `next`, `notice`
+**Returns:** `action`, `response`
 
 **Example**
 
@@ -850,7 +832,7 @@ Read runtime state from the running PC simulator: pad state, capabilities, heap,
 | `view` | string | no | `stats` | `stats`, `top_bar` | Which state to read. |
 | `port` | integer | no | — | — | Simulator control port (default: CROSSPAD_REMOTE_PORT of this server, else 19840). Needed to address a second instance. |
 
-**Returns:** `success`, `stats`, `error`, `next`, `notice`
+**Returns:** `stats`
 
 **Example**
 
@@ -870,7 +852,7 @@ Read settings from the running PC simulator (all, or one category).
 | `port` | integer | no | — | — | Simulator control port (default: CROSSPAD_REMOTE_PORT of this server, else 19840). Needed to address a second instance. |
 | `category` | string | no | `all` | — | Settings category, one per group CrosspadSettings declares — currently all, audio, audioengine, display, esp32routing, imumidi, keypad, masterfx, previewaudio, stm, stmrouting, system, vibration, wireless. Use 'all' to fetch everything. |
 
-**Returns:** `success`, `category`, `settings`, `error`, `next`, `notice`
+**Returns:** `category`, `settings`
 
 **Example**
 
@@ -885,15 +867,13 @@ Reads the display settings of the running simulator.
 
 Write one setting on the running PC simulator by key and return the key and the value it now holds. The key is a flat name or a dotted category.field; use crosspad_settings_get to discover valid keys. It fails when the simulator is not running.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `key` | string | yes | — | — | Setting key. Either a flat name ('lcd_brightness') or dotted category.field ('keypad.eco_mode', 'vibration.enable'). Use crosspad_settings_get to discover valid keys. |
 | `port` | integer | no | — | — | Simulator control port (default: CROSSPAD_REMOTE_PORT of this server, else 19840). Needed to address a second instance. |
 | `value` | number \| boolean | yes | — | — | The value, matching the field's type in the CrosspadSettings schema: a number, or true/false for a bool field (encoded as 1/0 on the wire for you). |
 
-**Returns:** `success`, `key`, `value`, `error`, `next`, `notice`
+**Returns:** `key`, `value`
 
 **Example**
 
@@ -908,15 +888,13 @@ Sets the LCD brightness to 80 on the running simulator and returns the value it 
 
 Build and run the Catch2 test suite of crosspad-pc: configures cmake with BUILD_TESTING=ON, parses the output into passed/failed counts and errors, supports filter and list_only. Pass `labels` to run the GUI harness instead; those cases live in a second executable that only CTest knows how to launch.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `filter` | string | no | `""` | — | Catch2 test filter (e.g. '[core]', 'PadManager*'). Default '' (empty) runs ALL tests — there is no opt-out for 'no tests'. With `labels` it becomes a regex over CTest entry names instead. |
 | `list_only` | boolean | no | `false` | — | If true, list discovered tests matching `filter` without running them. Default false. |
 | `labels` | string[] | no | `[]` | `gui`, `flaky` | CTest labels to run instead of the Catch2 binary. 'gui' = the simulator harness ([gui] cases), which excludes the flaky entries unless 'flaky' is listed too. Default [] = the crosspad_tests binary, as before. |
 
-**Returns:** `success`, `tests_found`, `build_output`, `test_output`, `passed`, `failed`, `errors`, `duration_seconds`, `runner`, `labels`, `error`, `next`, `notice`
+**Returns:** `tests_found`, `build_output`, `test_output`, `passed`, `failed`, `errors`, `duration_seconds`, `runner`, `labels`
 
 **Example**
 
@@ -940,7 +918,7 @@ Capture a log from the PC simulator (target='pc') or from a connected ESP32-S3's
 | `filter` | string | no | — | — | idf only. Case-insensitive substring filter — only matching lines returned. MUST be omitted for target=pc. |
 | `reset_to_boot` | boolean | no | — | — | idf only. Pulse the device reset (esptool DTR/RTS sequence, works through the STM bridge) before capturing, so the log starts at boot t=0. Use for boot-time profiling. Default false (passive read of the running device). |
 
-**Returns:** `success`, `exe_path`, `stdout`, `stderr`, `exit_code`, `duration_seconds`, `truncated`, `port`, `lines`, `line_count`, `error`, `next`, `notice`
+**Returns:** `exe_path`, `stdout`, `stderr`, `exit_code`, `duration_seconds`, `truncated`, `port`, `lines`, `line_count`
 
 **Example**
 
@@ -966,7 +944,7 @@ Search the CrossPad prose (crosspad-docs, the BSP guides, the bundled skill page
 | `query` | string | yes | — | — | Words to look for, e.g. 'kit load async' or 'DTR RTS reset' |
 | `limit` | integer | no | `5` | — | How many sections to return (default 5) |
 
-**Returns:** `success`, `query`, `count`, `searched`, `hits`, `error`, `next`, `notice`
+**Returns:** `query`, `count`, `searched`, `hits`
 
 **Example**
 
@@ -986,7 +964,7 @@ Explore the crosspad-core abstraction layer: list its interfaces, find their imp
 | `action` | string | yes | — | `interfaces`, `implementations`, `capabilities` | interfaces = list crosspad-core interfaces; implementations = find classes implementing one; capabilities = platform capability flags |
 | `interface_name` | string | no | — | — | Required by action=implementations; ignored otherwise |
 
-**Returns:** `success`, `action`, `result`, `error`, `next`, `notice`
+**Returns:** `action`, `result`
 
 **Example**
 
@@ -1017,7 +995,7 @@ Compiler-backed symbol intelligence via clangd: references, implementations, hov
 | `project` | string | no | — | `pc`, `idf` | Which compilation database to index (default: the most recently built) |
 | `limit` | integer | no | `30` | — | Maximum results (default 30) |
 
-**Returns:** `success`, `action`, `project`, `compile_commands`, `resolved`, `candidates`, `count`, `truncated`, `indexing`, `locations`, `hover`, `calls`, `symbols`, `error`, `next`, `notice`
+**Returns:** `action`, `project`, `compile_commands`, `resolved`, `candidates`, `count`, `truncated`, `indexing`, `locations`, `hover`, `calls`, `symbols`
 
 **Example**
 
@@ -1048,7 +1026,7 @@ Search symbol DEFINITIONS (classes, functions, macros, enums, typedefs) across t
 | `context_lines` | integer | no | `0` | — | Surrounding lines per match (like grep -C). 0 = no context. |
 | `include_vendored` | boolean | no | `false` | — | Scan vendored/generated trees too (lvgl, managed_components, STM Drivers/Middlewares, build, …). Default false — these are almost always noise. |
 
-**Returns:** `success`, `matches`, `total`, `truncated`, `error`, `next`, `notice`
+**Returns:** `matches`, `total`, `truncated`
 
 **Example**
 
@@ -1072,7 +1050,7 @@ List the crosspad-core interfaces (I*-prefixed classes in crosspad-core/include/
 
 No parameters.
 
-**Returns:** `success`, `interfaces`, `implementations`, `capabilities`, `platforms`, `error`, `next`, `notice`
+**Returns:** `interfaces`, `implementations`, `capabilities`, `platforms`
 
 **Example**
 
@@ -1091,7 +1069,7 @@ Find the classes implementing a crosspad-core interface across the CrossPad repo
 |---|---|---|---|---|---|
 | `interface_name` | string | yes | — | — | Interface name — MUST start with 'I' and use the exact crosspad-core casing (e.g. 'IDisplay', 'IPadLogicHandler', 'IKeyValueStore'). Not 'Display', not 'iDisplay'. |
 
-**Returns:** `success`, `interfaces`, `implementations`, `capabilities`, `platforms`, `error`, `next`, `notice`
+**Returns:** `interfaces`, `implementations`, `capabilities`, `platforms`
 
 **Example**
 
@@ -1108,7 +1086,7 @@ List the platform capability flags (Capability enum) and which capabilities each
 
 No parameters.
 
-**Returns:** `success`, `interfaces`, `implementations`, `capabilities`, `platforms`, `error`, `next`, `notice`
+**Returns:** `interfaces`, `implementations`, `capabilities`, `platforms`
 
 **Example**
 
@@ -1127,7 +1105,7 @@ List the apps registered in source with the REGISTER_APP() macro, found by scann
 |---|---|---|---|---|---|
 | `platform` | string | no | `all` | `pc`, `idf`, `arduino`, `all` | — |
 
-**Returns:** `success`, `apps`, `error`, `next`, `notice`
+**Returns:** `apps`
 
 **Example**
 
@@ -1153,7 +1131,7 @@ Show submodule drift in a parent repo (crosspad-pc or platform-idf): commits ahe
 | `submodule` | string | no | `both` | `crosspad-core`, `crosspad-gui`, `both` | Which submodule to inspect. |
 | `parent` | string | no | `crosspad-pc` | `crosspad-pc`, `platform-idf` | Parent repo containing the submodule. Defaults to crosspad-pc. |
 
-**Returns:** `success`, `parent`, `submodules`, `error`, `next`, `notice`
+**Returns:** `parent`, `submodules`
 
 **Example**
 
@@ -1168,15 +1146,13 @@ Shows how far crosspad-core has drifted from the commit platform-idf pins.
 
 Update a submodule in a parent repo to the latest commit on a tracking branch (git fetch + checkout origin/&lt;branch&gt; + stage). Destructive: discards local commits in the submodule that are not on the remote branch.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `submodule` | string | yes | — | `crosspad-core`, `crosspad-gui`, `crosspad-instructions`, `crosspad-sampler` | Which submodule to operate on |
 | `repo` | string | yes | — | `idf`, `pc`, `arduino`, `core`, `gui`, `platform-idf`, `crosspad-pc`, `ESP32-S3`, `crosspad-core`, `crosspad-gui` | Parent repo containing the submodule (idf, pc, arduino, or full name) |
 | `branch` | string | no | `main` | — | Remote branch to track (e.g. main, develop) |
 
-**Returns:** `success`, `submodule`, `repo`, `old_sha`, `new_sha`, `commits_pulled`, `changed_files`, `staged`, `error`, `next`, `notice`
+**Returns:** `submodule`, `repo`, `old_sha`, `new_sha`, `commits_pulled`, `changed_files`, `staged`
 
 **Example**
 
@@ -1198,15 +1174,13 @@ Moves crosspad-core in platform-idf to origin/main and stages it; local commits 
 
 Commit staged changes in one CrossPad repo; repo aliases idf/pc/arduino/core/gui work. Refuses on merge conflicts, writes the message through a 0600 tempfile (quotes, newlines and backticks are safe) and never pushes. Stages files[] first if supplied.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `repo` | string | yes | — | `idf`, `pc`, `arduino`, `core`, `gui`, `platform-idf`, `crosspad-pc`, `ESP32-S3`, `crosspad-core`, `crosspad-gui` | Repo to target. Aliases: idf=platform-idf, pc=crosspad-pc, arduino=ESP32-S3, core=crosspad-core, gui=crosspad-gui. |
 | `message` | string | yes | — | — | Commit message. Newlines/quotes/backticks are safe — passed via 0600 tempfile, not shell-quoted. |
 | `files` | string[] | no | — | — | If supplied: stage exactly these files (repo-relative paths) then commit. If omitted: commit whatever is currently staged in the repo (no auto-stage). |
 
-**Returns:** `success`, `repo`, `commit_hash`, `message`, `files_committed`, `error`, `next`, `notice`
+**Returns:** `repo`, `commit_hash`, `message`, `files_committed`
 
 **Example**
 
@@ -1234,7 +1208,7 @@ App package manager (crosspad-apps registry): list/install/remove/update/sync.
 
 Manage CrossPad apps from the crosspad-apps registry (git submodules under components/). action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to &lt;repo&gt;/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.
 
-**Asks first:** nothing; no value of `action` is danger tier. Tier by `action`: mutate-host: `install`, `remove`, `update`, `sync`; read: `list`.
+**Asks first:** no confirmation. Tier by `action`: mutate-host: `install`, `remove`, `update`, `sync`; read: `list`.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
@@ -1247,7 +1221,7 @@ Manage CrossPad apps from the crosspad-apps registry (git submodules under compo
 | `force` | boolean | no | — | — | install: install even if the registry marks the app incompatible |
 | `update_all` | boolean | no | — | — | update: update every installed app instead of one named app |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `action`, `platform`, `app_name`, `result`, `log_tail`, `ts`, `error`, `next`, `notice`
+**Returns:** `action`, `platform`, `app_name`, `result`, `log_tail`, `ts`
 
 **Examples**
 
@@ -1271,7 +1245,7 @@ List apps from the crosspad-apps registry with their installation status across 
 |---|---|---|---|---|---|
 | `show_all` | boolean | no | `false` | — | Include apps incompatible with detected platforms. |
 
-**Returns:** `success`, `apps`, `installed_count`, `total_count`, `error`, `next`, `notice`
+**Returns:** `apps`, `installed_count`, `total_count`
 
 **Example**
 
@@ -1286,8 +1260,6 @@ Lists the registry's apps with their installation status on every detected platf
 
 Install an app from the crosspad-apps registry as a git submodule. Needs the gh CLI authenticated. Delegates to &lt;repo&gt;/{tools|scripts}/app_manager.py.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `platform` | string | yes | — | `idf`, `pc`, `arduino` | Platform repo (idf=platform-idf, pc=crosspad-pc, arduino=ESP32-S3) |
@@ -1295,7 +1267,7 @@ Install an app from the crosspad-apps registry as a git submodule. Needs the gh 
 | `ref` | string | no | `main` | — | Git ref (branch, tag, or commit SHA) |
 | `force` | boolean | no | `false` | — | Install even if marked incompatible. |
 
-**Returns:** `success`, `action`, `platform`, `app_name`, `output`, `log_tail`, `error`, `next`, `notice`
+**Returns:** `action`, `platform`, `app_name`, `output`, `log_tail`
 
 **Example**
 
@@ -1310,14 +1282,12 @@ Installs the metronome app as a submodule of platform-idf; needs the gh CLI sign
 
 Remove an installed app submodule from a platform repo and return the app manager's output, with a reminder to fullclean before the next build. Delegates to app_manager.py.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `platform` | string | yes | — | `idf`, `pc`, `arduino` | Platform repo (idf=platform-idf, pc=crosspad-pc, arduino=ESP32-S3) |
 | `app_name` | string | yes | — | — | — |
 
-**Returns:** `success`, `action`, `platform`, `app_name`, `output`, `log_tail`, `error`, `next`, `notice`
+**Returns:** `action`, `platform`, `app_name`, `output`, `log_tail`
 
 **Example**
 
@@ -1332,15 +1302,13 @@ Removes the metronome submodule from platform-idf; run a fullclean before the ne
 
 Update one installed app, or all installed apps, on a platform and return the app manager's output. Supply exactly one of `app_name` (a single app) or `update_all=true` (every installed app); both or neither is an error.
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `platform` | string | yes | — | `idf`, `pc`, `arduino` | Platform repo (idf=platform-idf, pc=crosspad-pc, arduino=ESP32-S3) |
 | `app_name` | string | no | — | — | App ID (e.g. 'metronome') to update one app. Mutually exclusive with update_all=true. |
 | `update_all` | boolean | no | `false` | — | If true, update all installed apps on `platform`. Mutually exclusive with app_name. |
 
-**Returns:** `success`, `action`, `platform`, `app_name`, `output`, `log_tail`, `error`, `next`, `notice`
+**Returns:** `action`, `platform`, `app_name`, `output`, `log_tail`
 
 **Example**
 
@@ -1355,13 +1323,11 @@ Updates every installed app of platform-idf; one app is `app_name` instead.
 
 Sync a platform's apps.json manifest with the existing submodules (rebuilds the manifest from disk state).
 
-**Asks first:** nothing.
-
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `platform` | string | yes | — | `idf`, `pc`, `arduino` | Platform repo (idf=platform-idf, pc=crosspad-pc, arduino=ESP32-S3) |
 
-**Returns:** `success`, `action`, `platform`, `app_name`, `output`, `log_tail`, `error`, `next`, `notice`
+**Returns:** `action`, `platform`, `app_name`, `output`, `log_tail`
 
 **Example**
 
@@ -1405,7 +1371,7 @@ Real-time SWD trace of STM32G0B1 firmware variables over ST-Link: non-halting RA
 | `timeout` | number | no | — | — | call: max seconds to wait for the function to return (default 2). |
 | `confirm_token` | string | no | — | — | write/call: token from a previous confirmation_required result. Re-issue the identical call with it to proceed. Each token is good for exactly one call. |
 
-**Returns:** `outcome`, `elicitation`, `confirmation`, `tool`, `hint`, `success`, `action`, `ok`, `issues`, `symbols`, `device_state`, `actual_fs`, `sample_count`, `signals`, `series`, `stats`, `file_path`, `ui_url`, `key`, `stderr_tail`, `error`, `next`, `notice`
+**Returns:** `action`, `ok`, `issues`, `symbols`, `device_state`, `actual_fs`, `sample_count`, `signals`, `series`, `stats`, `file_path`, `ui_url`, `key`, `stderr_tail`
 
 **Examples**
 
