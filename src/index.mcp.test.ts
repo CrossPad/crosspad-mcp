@@ -1052,3 +1052,33 @@ describe("both protocol eras", () => {
     expect(seen).not.toContain("notifications/message");
   });
 });
+
+describe("result extras over the wire (both eras)", () => {
+  it.each(["modern", "legacy"] as Era[])("a real call carries next in the structured content and in the text block (%s)", async (era) => {
+    mockedIdfBuild.mockResolvedValueOnce({ success: true, duration_seconds: 1, errors: [], warnings: [], tail: [] });
+    const res = await onEra(era, (c) => c.callTool({ name: "crosspad_build", arguments: { platform: "idf", mode: "incremental" } })) as any;
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent.next).toEqual(["Firmware built: crosspad_flash target=esp transport=ota"]);
+    expect(JSON.parse(res.content[0].text)).toEqual(res.structuredContent);
+  });
+
+  it.each(["modern", "legacy"] as Era[])("a failed build and a confirmation carry no next (%s)", async (era) => {
+    mockedIdfBuild.mockResolvedValueOnce({ success: false, duration_seconds: 1, errors: ["e"], warnings: [], tail: [] });
+    const failed = await onEra(era, (c) => c.callTool({ name: "crosspad_build", arguments: { platform: "idf", mode: "incremental" } })) as any;
+    expect(failed.structuredContent.next).toBeUndefined();
+    const conf = await onEra(era, (c) => c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE })) as any;
+    expect(conf.structuredContent.outcome).toBe("confirmation_required");
+    expect(conf.structuredContent.next).toBeUndefined();
+  });
+
+  it.each(["modern", "legacy"] as Era[])("every listed output schema stays a JSON Schema object that declares next and notice (%s)", async (era) => {
+    const tools = await onEra(era, async (c) => (await c.listTools()).tools);
+    expect(tools).toHaveLength(COUNT);
+    for (const t of tools.filter((x) => x.outputSchema)) {
+      const s = t.outputSchema as any;
+      expect(s.type, t.name).toBe("object");
+      expect(s.properties.next, t.name).toMatchObject({ type: "array", maxItems: 2 });
+      expect(s.properties.notice, t.name).toBeDefined();
+    }
+  });
+});

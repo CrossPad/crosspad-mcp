@@ -422,6 +422,17 @@ All tools return a uniform envelope: `{ "success": boolean, ...data, "error"?: s
 
 Each tool carries [MCP annotations](https://modelcontextprotocol.io/specification) (`readOnlyHint`, `destructiveHint`, `openWorldHint`) — clients use these for confirmation prompts. Read-only tools (status, search, list) skip the prompt; destructive tools (commit, flash, build_idf clean, apps_install) trigger one.
 
+### Follow-up hints (`next`)
+
+A successful result can carry `next`, an array of at most two short suggestions
+for the call that usually follows it, for example `crosspad_flash target=esp
+transport=ota` after a firmware build, or `crosspad_hil_run scenario=smoke`
+after an ESP flash. A board found in the audio USB profile gets
+`crosspad_usb_mode action=set mode=default` (the CDC profile). It is a
+suggestion: the server never runs it, an error or a confirmation carries none,
+and a result that already has its own `hint` keeps that alone. `next` sits in
+`structuredContent` and in the JSON text block.
+
 ## Configuration
 
 Each repo path is individually configurable via env vars. If not set, falls back to `$CROSSPAD_GIT_DIR/<repo-name>` (flat layout).

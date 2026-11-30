@@ -121,3 +121,79 @@ describe("loadV10Registrars", () => {
     expect(typeof found[0].register).toBe("function");
   });
 });
+
+describe("registerAll: result extras", () => {
+  const sc = (r: unknown) => (r as { structuredContent?: Record<string, unknown> }).structuredContent;
+  const result = (data: Record<string, unknown>) => ({
+    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+    structuredContent: data,
+  });
+
+  async function connected(register: (legacy: Map<string, LegacyRegistrar>, extras: ToolRegistrar[]) => void) {
+    const server = new McpServer({ name: "t", version: "0" });
+    const manager = new ToolsetManager(policy);
+    const legacy = new Map<string, LegacyRegistrar>();
+    const extras: ToolRegistrar[] = [];
+    register(legacy, extras);
+    registerAll(server, ctx, manager, legacy, { tools: extras });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    const client = new Client({ name: "t", version: "0" });
+    await client.connect(ct);
+    return { client, close: async () => { await client.close(); await server.close(); } };
+  }
+
+  it("a raw-shape and a zod-object output schema both learn next and notice; a tool with none is left alone", async () => {
+    const { client, close } = await connected((legacy) => {
+      legacy.set("crosspad_build", (s) => s.registerTool("crosspad_build",
+        { inputSchema: { platform: z.string() }, outputSchema: { success: z.boolean() } },
+        async () => result({ success: true })));
+      legacy.set("crosspad_run", (s) => s.registerTool("crosspad_run",
+        { inputSchema: z.object({}), outputSchema: z.object({ success: z.boolean() }) },
+        async () => result({ success: true })));
+      legacy.set("crosspad_log", (s) => stub(s, "crosspad_log"));
+    });
+    const tools = (await client.listTools()).tools;
+    for (const n of ["crosspad_build", "crosspad_run"]) {
+      const props = (tools.find((t) => t.name === n)!.outputSchema as { properties: Record<string, unknown> }).properties;
+      expect(Object.keys(props), n).toEqual(expect.arrayContaining(["success", "next", "notice"]));
+    }
+    expect(tools.find((t) => t.name === "crosspad_log")!.outputSchema).toBeUndefined();
+    const r = await client.callTool({ name: "crosspad_build", arguments: { platform: "pc" } });
+    expect(sc(r)!.next).toEqual([expect.stringContaining("crosspad_run platform=pc")]);
+    expect(JSON.parse((r.content as Array<{ text: string }>)[0].text)).toEqual(sc(r));
+    const plain = await client.callTool({ name: "crosspad_log", arguments: {} });
+    expect((plain.content as Array<{ text: string }>)[0].text).toBe("crosspad_log");
+    await close();
+  });
+
+  it("a strict output schema is extended too, so a result with next is not rejected", async () => {
+    const { client, close } = await connected((legacy) => {
+      legacy.set("crosspad_build", (s) => s.registerTool("crosspad_build",
+        { inputSchema: { platform: z.string() }, outputSchema: z.strictObject({ success: z.boolean() }) },
+        async () => result({ success: true })));
+    });
+    const r = await client.callTool({ name: "crosspad_build", arguments: { platform: "idf" } });
+    expect(r.isError).toBeFalsy();
+    expect(sc(r)!.next).toBeDefined();
+    await close();
+  });
+
+  it("an error result and a tool that throws are passed through exactly as the tool made them", async () => {
+    const { client, close } = await connected((legacy) => {
+      legacy.set("crosspad_build", (s) => s.registerTool("crosspad_build",
+        { inputSchema: { platform: z.string() }, outputSchema: { success: z.boolean(), error: z.string().optional() } },
+        async () => ({ ...result({ success: false, error: "boom" }), isError: true })));
+      legacy.set("crosspad_commit", (s) => s.registerTool("crosspad_commit",
+        { inputSchema: z.object({}), outputSchema: { success: z.boolean() } },
+        async () => { throw new Error("tool bug"); }));
+    });
+    const failed = await client.callTool({ name: "crosspad_build", arguments: { platform: "pc" } });
+    expect(failed.isError).toBe(true);
+    expect(sc(failed)).toEqual({ success: false, error: "boom" });
+    const thrown = await client.callTool({ name: "crosspad_commit", arguments: {} });
+    expect(thrown.isError).toBe(true);
+    expect((thrown.content as Array<{ text: string }>)[0].text).toContain("tool bug");
+    await close();
+  });
+});

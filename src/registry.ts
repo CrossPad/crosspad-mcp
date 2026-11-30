@@ -8,7 +8,7 @@
 // The v10 tool modules land across several plan tasks, so they are looked up by
 // specifier at startup rather than statically imported: a module that has not
 // been written yet is skipped, and the server still starts with everything else.
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
+import type { CallToolResult, McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { ToolsetManager, toolsetOf, toolsetOrder, toolOrder } from "./toolsets.js";
 import type { ToolContext } from "./tool-context.js";
 import { registerTaskTool } from "./tools/task.js";
@@ -17,6 +17,8 @@ import { registerKnowledgeResources } from "./resources/knowledge.js";
 import { registerPrompts } from "./prompts.js";
 import { registerIntrospectionResources } from "./resources/introspect.js";
 import { registerSkillResources } from "./resources/skills.js";
+import { extendOutputSchema, withExtras } from "./result-extras.js";
+import { nextFor } from "./next-steps.js";
 
 /** A v10 tool module's registration entry point, plus where the tool belongs. */
 export interface ToolRegistrar {
@@ -134,6 +136,27 @@ export async function loadV10Modules(): Promise<V10Modules> {
   return { tools, resources };
 }
 
+/**
+ * The one place results get their server-side extras: the tool's output schema
+ * learns `next` / `notice`, and its callback is wrapped so a successful result
+ * carries the hints its rule writes (src/next-steps.ts). A tool with no output
+ * schema is left as it is. Whatever the tool throws passes through untouched.
+ */
+function addResultExtras(name: string, tool: RegisteredTool): void {
+  if (!extendOutputSchema(tool)) return;
+  const inner = tool.handler as unknown as (...a: unknown[]) => unknown;
+  const finish = async (pending: unknown, args: Record<string, unknown>) => {
+    const result = (await pending) as CallToolResult;
+    const sc = result?.structuredContent as Record<string, unknown> | undefined;
+    if (!sc) return result;
+    return withExtras(result, { next: nextFor(name, args, sc) });
+  };
+  const wrapped = tool.inputSchema
+    ? (args: unknown, ctx: unknown) => finish(inner(args, ctx), (args ?? {}) as Record<string, unknown>)
+    : (ctx: unknown) => finish(inner(ctx), {});
+  tool.update({ callback: wrapped as never });
+}
+
 /** TOOLSETS key order, then the tool's position inside its toolset array. */
 function byToolsetOrder(a: ToolRegistrar, b: ToolRegistrar): number {
   return toolsetOrder(a.toolset) - toolsetOrder(b.toolset) || toolOrder(a.name) - toolOrder(b.name);
@@ -176,7 +199,11 @@ export function registerAll(
   for (const r of all.sort(byToolsetOrder)) {
     if (seen.has(r.name)) continue;
     seen.add(r.name);
-    manager.register(r.name, r.toolset, () => r.register(server, ctx));
+    manager.register(r.name, r.toolset, () => {
+      const tool = r.register(server, ctx);
+      addResultExtras(r.name, tool);
+      return tool;
+    });
   }
 
   // ── resources (not toolset-gated: a resource costs no tool-schema context) ──

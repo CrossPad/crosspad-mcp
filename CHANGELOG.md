@@ -110,6 +110,14 @@ first item below.
   to claim before any hardware call.
 - `crosspad_input action=drag` (x1,y1,x2,y2, space, ms, steps, rest_ms) and
   `crosspad_stats view=top_bar` expose the simulator's `drag` and `top_bar` verbs.
+- **Results suggest the next call (`next`).** A successful result can now carry
+  `next`: at most two one-line suggestions for what to call after it, in the
+  structured content and the text block alike. A board in the audio USB profile
+  gets the call that brings back the CDC profile, a finished build the flash
+  or run that follows it, an ESP flash the smoke run, a running trace
+  `crosspad_trace action=read`. They are suggestions, never run for you; errors
+  and confirmations carry none. Every tool's output schema declares `next` (and
+  a `notice` field later releases use), which adds about 6 kB to `tools/list`.
 
 ### Fixed
 - **The Claude Code plugin starts its server.** Its `.mcp.json` ran
