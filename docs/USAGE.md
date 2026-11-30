@@ -294,7 +294,7 @@ claude mcp add --transport http crosspad <url> --header "Authorization: Bearer $
 # T3 Code: configure the agent it runs.
 ```
 
-A smoke test (a 2025-era `initialize`; the answer names the server `crosspad`):
+A smoke test (a 2025-era `initialize`; the answer names the server `crosspad`). `$CROSSPAD_MCP_TOKEN` is the token you set; if you did not, the server generated one and printed it once on stderr at start (`Authorization: Bearer <token>`):
 
 ```bash
 curl -s -X POST http://127.0.0.1:3000/mcp -H "Authorization: Bearer $CROSSPAD_MCP_TOKEN" \

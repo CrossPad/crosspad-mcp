@@ -98,7 +98,9 @@ jobs run as tasks to wait on or cancel. The skills teach the agent the project:
   defaults to no. Otherwise the call returns a one-time token that only
   `crosspad_confirm` redeems, and your client's own permission prompt for that
   tool is where you say yes. If you let your client auto-approve
-  `crosspad_confirm`, nobody is asked. A no is final for that call
+  `crosspad_confirm`, nobody is asked. A no is final for that call, except one
+  that comes back in under half a second: that is a client dismissing the form
+  unseen, so the one-time token is offered instead
   ([how it works](docs/USAGE.md#confirmation)).
 - It **never pushes**. A commit stops on merge conflicts; installing, updating
   or removing an app stops when that app has uncommitted or unpushed work.
@@ -112,8 +114,9 @@ jobs run as tasks to wait on or cancel. The skills teach the agent the project:
 ## Transport
 
 stdio, which every install above sets up; `--http <port>` serves `127.0.0.1` only,
-with a bearer token, for a TLS proxy in front. Remote testing is not built yet:
-[Transport](docs/USAGE.md#transport).
+with a bearer token, for a TLS proxy in front. The token is `CROSSPAD_MCP_TOKEN`;
+when that is not set the server generates one and prints it once on stderr at
+start. Remote testing is not built yet: [Transport](docs/USAGE.md#transport).
 
 ## Where to go next
 
