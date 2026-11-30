@@ -180,7 +180,7 @@ function summarize(args: CdcArgs): string {
   const dev = args.device ?? "the only CrossPad";
   const target = clip(dev, 32);
   if (args.verb === "raw") {
-    return withHeadline(headline("Send raw CDC '", args.cmd, `' to ${target}?`), `send raw CDC '${args.cmd}' to ${dev}`);
+    return withHeadline(headline("Send raw CDC '", args.cmd, `' to ${target}?`), `Command: ${args.cmd}\nDevice: ${dev}`);
   }
   if (args.verb === "system" && args.action === "bootloader_request") {
     return withHeadline(headline("Put ", target, " into the ROM bootloader?"),

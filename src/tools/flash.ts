@@ -18,7 +18,7 @@ import { pumpDaemonTask, type ProgressFn } from "../tasks.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationWith, confirmationUnresolved, fileName, headline, withHeadline, clip, clipMiddle } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationWith, confirmationUnresolved, fileName, headline, withHeadline, clip, clipMiddle, HEADLINE_MAX } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { assertAllowedPath } from "../utils/paths.js";
 import { CROSSPAD_IDF_ROOT, CROSSPAD_STM_ROOT, stmArtifact, type StmPreset } from "../config.js";
@@ -476,6 +476,11 @@ export function flashRiskMarker(pf: FlashPreflight): string {
   return parts.length ? `⚠ ${parts.join(", ")} — ` : "";
 }
 
+/** `prefix` + `text`, the whole line within HEADLINE_MAX: the text gives way, the prefix (with its count) never. */
+function clipTo(prefix: string, text: string): string {
+  return prefix + clip(text, Math.max(8, HEADLINE_MAX - prefix.length));
+}
+
 /**
  * What the confirmation says about a flash: a headline (marker, object, target),
  * then the preflight's warnings, then the rest. Pure: the image's SHA-256 and
@@ -487,18 +492,23 @@ export function summarizeFlash(args: FlashArgs, pf: FlashPreflight, sha: string 
   const lead = flashRiskMarker(pf) + "Flash ";
   // One fact a line: a client that cuts a long line at the terminal width hides what is past it.
   const facts = (...rest: Array<string | null>): string[] => rest.filter((l): l is string => l !== null);
-  const common = (version: string | null) => facts(
-    version ? `Version: ${version}` : null,
-    `File: ${pf.firmware_path}`,
-    `SHA-256: ${sha ?? "unreadable"}`,
-  );
+  const rest = () => facts(`File: ${pf.firmware_path}`, `SHA-256: ${sha ?? "unreadable"}`);
   const warnings = pf.warnings.map((w) => `Warning: ${w}`);
+  // Claude Code folds a form after its third line, so line 3 carries the warnings: the count and the first
+  // text (the first forced blocker when one was forced), clipped to 100 characters, the count never. The
+  // full list follows further down, so that first warning appears twice on purpose.
+  const first = pf.forced > 0 ? (pf.warnings.find((w) => w.startsWith("forced past")) ?? pf.warnings[0]) : pf.warnings[0];
+  const count = Math.max(pf.warnings.length, pf.stale ? 1 : 0);
+  const warnLine = count === 0 ? "Warnings: none"
+    : pf.forced > 0 ? clipTo(`FORCED (${pf.forced}): `, first ?? "")
+    : clipTo(`Warnings (${count}): `, first ?? "this binary is older than the newest source file");
   if (args.target === "stm") {
     const head = args.method === "swd"
       ? headline(lead, name, shaShort + ` to the STM32 over SWD (${probe ? "probe " + clipMiddle(probe, 10) : "first probe found"})?`)
       : headline(lead, name, shaShort + " to the STM32 over DFU?");
     return withHeadline(head, [
-      ...common(null),
+      warnLine,
+      ...rest(),
       ...(args.method === "swd" ? [`Probe: ${probe || "(first probe found)"}`] : []),
       `Transport: ${String(args.method).toUpperCase()}`,
       ...warnings,
@@ -510,7 +520,9 @@ export function summarizeFlash(args: FlashArgs, pf: FlashPreflight, sha: string 
   return withHeadline(
     headline(lead, name, shaShort + ` to ${target} over ${String(args.transport).toUpperCase()}?`),
     [
-      ...common(pf.firmware_version),
+      ...facts(pf.firmware_version ? `Version: ${pf.firmware_version}` : null),
+      warnLine,
+      ...rest(),
       `Device: ${pf.device ?? "the only CrossPad"}${pf.port ? ` (${pf.port}, role ${pf.port_role})` : ""}`,
       `Transport: ${String(args.transport).toUpperCase()}`,
       ...facts(pf.build_board_rev ? `Board revision: ${pf.build_board_rev}` : null),

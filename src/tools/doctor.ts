@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { DoctorCheckSchema, type DoctorCheck } from "../hil/schemas.js";
 import { ALSA_SEQ_BUDGET, type DaemonStats } from "../hil/daemon.js";
-import { requireConfirmation, confirmationWith, confirmationUnresolved, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
+import { requireConfirmation, confirmationWith, confirmationUnresolved, CONFIRMATION_OUTPUT, headline, withHeadline } from "../policy/confirm.js";
 import { knowledgeCache } from "../resources/knowledge.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
@@ -341,7 +341,8 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
           if (dropped > 0) {
             const outcome = await requireConfirmation(
               server, extra, TOOL_NAME, (args ?? {}) as Record<string, unknown>,
-              `Restart the crosspad-hil daemon. ${dropped} open handle(s) (${handleSummary(before?.handles ?? {})}) will be dropped.`,
+              withHeadline(headline("Restart the crosspad-hil daemon, dropping ", `${dropped} open handle(s)`, "?"),
+                `Dropped: ${handleSummary(before?.handles ?? {})}`),
             );
             if (outcome.status === "input_required") return outcome.result as ToolResult;
             if (outcome.status === "token") return confirmationWith(outcome.result) as ToolResult;

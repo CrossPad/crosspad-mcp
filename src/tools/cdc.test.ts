@@ -118,7 +118,7 @@ describe("the confirmation leads with a headline", () => {
   it("bootloader_request: what and where in the first line, details after", async () => {
     const s = await first({ verb: "system", action: "bootloader_request", device: "dev_a001" });
     expect(s.split("\n")[0]).toBe("Put dev_a001 into the ROM bootloader?");
-    expect(s).toContain("\n\nBOOTLOADER_REQUEST on dev_a001: the ESP reboots into download mode");
+    expect(s).toContain("\nBOOTLOADER_REQUEST on dev_a001: the ESP reboots into download mode");
   });
   it("stm_dfu names the bridge and the board", async () => {
     const s = await first({ verb: "system", action: "stm_dfu", device: "dev_a001" });

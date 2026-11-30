@@ -192,7 +192,7 @@ const confirmForm = z.object({ confirm: z.boolean().meta({ title: APPROVE_TITLE,
 // A client may cut the form's text to a few words (Claude Code showed
 // "This overwrite…"), so the message leads with a headline that names the action,
 // its object and its target. The convention every summary follows: the first line
-// is the headline, the details come after a blank line (`withHeadline`).
+// is the headline, the details start on the next line (`withHeadline`).
 // A summary that is a plain string gets a headline derived from its first sentence.
 
 /** The longest first line of a confirmation. */
@@ -236,9 +236,9 @@ export function headline(before: string, flex: string, after: string): string {
   return clip(before + clipMiddle(flex, room) + after);
 }
 
-/** Headline first, then the details after a blank line. */
+/** Headline first, the details from the next line: a client that folds a form shows only its first few lines, and a blank one would use one up. */
 export function withHeadline(head: string, details: string): string {
-  return `${clip(head)}\n\n${details}`;
+  return `${clip(head)}\n${details}`;
 }
 
 function firstSentence(line: string): string {
@@ -263,7 +263,7 @@ function formBody(summary: string): string {
   const first = (nl < 0 ? text : text.slice(0, nl)).trim();
   if (nl >= 0 && first.length > 0 && first.length <= HEADLINE_MAX) return text;
   const head = clip(firstSentence(first) || "Confirm this action?");
-  return nl < 0 && head === text ? text : `${head}\n\n${text}`;
+  return nl < 0 && head === text ? text : `${head}\n${text}`;
 }
 
 /** Output-schema fields a confirmation gate adds to any tool's result. */

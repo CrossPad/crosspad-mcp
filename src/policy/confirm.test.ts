@@ -493,7 +493,7 @@ describe("the form leads with a headline and defaults to no", () => {
     const s = withHeadline("Flash a.bin to dev_a001?", "Flash /x/a.bin (sha256 ab12…) to dev_a001 over OTA.");
     expect(formMessage(s)).toBe(s);
     const plain = "Update the foo submodule on idf. It rewrites the checkout and runs git.";
-    expect(formMessage(plain)).toBe(`Update the foo submodule on idf.\n\n${plain}`);
+    expect(formMessage(plain)).toBe(`Update the foo submodule on idf.\n${plain}`);
     expect(formMessage("Flash esp over OTA on dev_a001")).toBe("Flash esp over OTA on dev_a001");
     const long = "x".repeat(300);
     const m = formMessage(long);

@@ -733,14 +733,14 @@ function summarizeTrace(a: Record<string, unknown>): string {
     const writes = (a.writes as string[] | undefined) ?? [];
     const count = writes.length > 1 ? ` (${writes.length} writes)` : "";
     return withHeadline(headline("Write ", writes.length === 0 ? "(none)" : writes.join(", "), count + where),
-      `Poke the STM32 through SWD: ${writes.join(", ") || "(none)"}. ` +
-      "These are raw memory writes to live SRAM or peripheral registers on a running board.");
+      "Raw memory writes to live SRAM or peripheral registers on a running board.\n" +
+      `Writes: ${writes.join(", ") || "(none)"}`);
   }
   if (action === "call") {
     const call = `${String(a.func)}(${((a.args as number[] | undefined) ?? []).join(", ")})`;
     return withHeadline(headline("Call ", call, where),
-      `HALT the STM32 core and call ${call} in firmware, ` +
-      "then resume. Anything the function touches happens for real, and the halt itself stops pad scanning and charging.");
+      `HALTS the STM32 core, calls ${call} in firmware, then resumes.\n` +
+      "Anything the function touches happens for real, and the halt itself stops pad scanning and charging.");
   }
   return `crosspad_trace ${action}`;
 }
