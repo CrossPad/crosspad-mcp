@@ -139,6 +139,8 @@ first item below.
   a `notice` field later releases use), which adds about 6 kB to `tools/list`.
 
 ### Fixed
+- **A confirmation request from `crosspad_flash`, `crosspad_hil_run`, `crosspad_doctor` and `crosspad_apps` is no longer an `isError` result.** It is a
+  question, as `crosspad_cdc` already answered it; a model read the flagged one as a failed flash.
 - **A `confirm: true` policy rule on a tool that does not ask was silently ignored.** The docs now name the eleven tools that act on one
   (`crosspad_flash`, `crosspad_cdc`, `crosspad_trace`, `crosspad_hil_run`, `crosspad_console`, `crosspad_ui`, `crosspad_midi`,
   `crosspad_usb_mode`, `crosspad_audio_route`, `crosspad_apps`, `crosspad_task`), and start-up prints one stderr line for each such rule that

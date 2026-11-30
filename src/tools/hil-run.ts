@@ -11,7 +11,7 @@ import type { ToolContext } from "../tool-context.js";
 import { ScenarioInfoSchema } from "../hil/schemas.js";
 import { jsonResponse, errorResult, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation, confirmationUnresolved, CONFIRMATION_OUTPUT, headline, withHeadline } from "../policy/confirm.js";
+import { requireConfirmation, confirmationWith, confirmationUnresolved, CONFIRMATION_OUTPUT, headline, withHeadline } from "../policy/confirm.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 
 const TOOL = "crosspad_hil_run";
@@ -130,9 +130,7 @@ export function registerHilRunTool(server: McpServer, ctx: ToolContext): Registe
       if (decision === "confirm") {
         const outcome = await requireConfirmation(server, extra, TOOL, argsRec, summarize(args));
         if (outcome.status === "input_required") return outcome.result as ToolResult;
-        if (outcome.status === "token") {
-          return jsonResponse(outcome.result.structuredContent as Record<string, unknown>);
-        }
+        if (outcome.status === "token") return confirmationWith(outcome.result) as ToolResult;
         if (outcome.status === "declined") {
           return jsonResponse({
             success: false,

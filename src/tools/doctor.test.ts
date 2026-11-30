@@ -1,7 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { O_Doctor, runDoctorChecks, compareVersions, registerDoctorTool, type DoctorProbe } from "./doctor.js";
 import { fakeDaemon } from "../testing/fake-daemon.js";
-import { fakeServer, fakeExtra } from "../testing/fake-server.js";
+import { fakeServer, fakeExtra, modernExtra } from "../testing/fake-server.js";
+import { setServerEra } from "../policy/confirm.js";
 import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
 import { HilError } from "../hil/daemon.js";
@@ -274,5 +275,21 @@ describe("update in the result", () => {
     expect((await run()).structuredContent.update).toEqual(info);
     _setUpdateForTest(null);
     expect("update" in (await run()).structuredContent).toBe(false);
+  });
+});
+
+describe("a token result is a question, not a failure (crosspad_doctor)", () => {
+  it.each(["legacy", "modern"] as const)("%s era in token mode: no isError, passes the schema, carries the docs field", async (era) => {
+    vi.stubEnv("CROSSPAD_MCP_CONFIRM", "token");
+    try {
+      const fs = fakeServer();
+      registerDoctorTool(fs.server, ctxWith(fakeDaemon({ "serve.stats": () => ({ ...DSTATS, handles: { con: 1 }, handles_total: 1 }) })), probe());
+      if (era === "modern") setServerEra(fs.server, "modern");
+      const res = await fs.tools.get("crosspad_doctor")!.cb({ action: "restart_daemon" }, era === "modern" ? modernExtra() : fakeExtra());
+      expect(res.structuredContent.outcome).toBe("confirmation_required");
+      expect(res.isError).not.toBe(true);
+      expect(String(res.structuredContent.docs)).toContain("crosspad_doctor");
+      expect(res.content[0].text).toContain("crosspad_doctor");
+    } finally { vi.unstubAllEnvs(); }
   });
 });

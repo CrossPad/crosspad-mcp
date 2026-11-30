@@ -374,6 +374,16 @@ function tokenResult(
 }
 
 /**
+ * A token result with fields of the tool's own merged in (flash's preflight). It
+ * stays a question: `jsonResponse` would set `isError` because the payload says
+ * `success: false`, and a model reads that as a failed flash.
+ */
+export function confirmationWith(result: CallToolResult, extra: Record<string, unknown> = {}): CallToolResult {
+  const payload = { ...(result.structuredContent as Record<string, unknown>), ...extra };
+  return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }], structuredContent: payload };
+}
+
+/**
  * `CROSSPAD_MCP_CONFIRM=token` forces the token round-trip even where the client
  * advertises elicitation — for a client that declares the capability and then
  * answers the form itself instead of showing it to anybody.

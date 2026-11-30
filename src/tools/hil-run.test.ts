@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
 import { registerHilRunTool, scenarioIsDanger } from "./hil-run.js";
@@ -193,5 +193,21 @@ describe("crosspad_hil_run on a modern connection", () => {
     expect(res.resultType).toBe("input_required");
     expect(res.inputRequests.confirm.params.message).toContain("overwrites the running firmware");
     expect(t.daemon.calls.some((c: { op: string }) => c.op === "scenario.run")).toBe(false);
+  });
+});
+
+describe("a token result is a question, not a failure (crosspad_hil_run)", () => {
+  it.each(["legacy", "modern"] as const)("%s era in token mode: no isError, passes the schema, carries the docs field", async (era) => {
+    vi.stubEnv("CROSSPAD_MCP_CONFIRM", "token");
+    try {
+      const t = mk({}, { mode: "strict", rules: [] });
+      const fs = t.fs;
+      if (era === "modern") setServerEra(fs.server, "modern");
+      const res = await fs.tools.get("crosspad_hil_run")!.cb({ action: "run", scenario: "smoke", params: { flash: true } }, era === "modern" ? modernExtra() : fakeExtra());
+      expect(res.structuredContent.outcome).toBe("confirmation_required");
+      expect(res.isError).not.toBe(true);
+      expect(String(res.structuredContent.docs)).toContain("crosspad_hil_run");
+      expect(res.content[0].text).toContain("crosspad_hil_run");
+    } finally { vi.unstubAllEnvs(); }
   });
 });

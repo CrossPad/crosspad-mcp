@@ -16,7 +16,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation, confirmationUnresolved, CONFIRMATION_OUTPUT, headline, withHeadline } from "../policy/confirm.js";
+import { requireConfirmation, confirmationWith, confirmationUnresolved, CONFIRMATION_OUTPUT, headline, withHeadline } from "../policy/confirm.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import type { OnLine } from "../utils/exec.js";
@@ -358,9 +358,7 @@ export function registerAppsTool(server: McpServer, ctx: ToolContext): Registere
       if (decision === "confirm") {
         const outcome = await requireConfirmation(server, extra, TOOL_NAME, argsRec, summarizeApps(args));
         if (outcome.status === "input_required") return outcome.result as ToolResult;
-        if (outcome.status === "token") {
-          return jsonResponse(outcome.result.structuredContent as Record<string, unknown>);
-        }
+        if (outcome.status === "token") return confirmationWith(outcome.result) as ToolResult;
         if (outcome.status === "declined") {
           return jsonResponse(fail(
             args.action,

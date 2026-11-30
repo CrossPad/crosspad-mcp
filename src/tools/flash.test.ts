@@ -511,3 +511,20 @@ describe("summarizeFlash (pure): the headline and the marker", () => {
     expect(stmH.endsWith(")?")).toBe(true);
   });
 });
+
+describe("a token result is a question, not a failure (crosspad_flash)", () => {
+  it.each(["legacy", "modern"] as const)("%s era in token mode: no isError, passes the schema, carries the docs field", async (era) => {
+    vi.stubEnv("CROSSPAD_MCP_CONFIRM", "token");
+    try {
+      const fs = fakeServer();
+      setFlashProbeForTest(goodProbe());
+      registerFlashTool(fs.server, ctxFor(fakeDaemon({ "devices.list": () => ({ devices: [DEV] }) })));
+      if (era === "modern") setServerEra(fs.server, "modern");
+      const res = await fs.tools.get("crosspad_flash")!.cb({ target: "esp", transport: "ota" }, era === "modern" ? modernExtra() : fakeExtra());
+      expect(res.structuredContent.outcome).toBe("confirmation_required");
+      expect(res.isError).not.toBe(true);
+      expect(String(res.structuredContent.docs)).toContain("crosspad_flash");
+      expect(res.content[0].text).toContain("crosspad_flash");
+    } finally { vi.unstubAllEnvs(); }
+  });
+});

@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { AppsInput, defaultDeps, registerAppsTool, runApps, type AppsArgs, type AppsDeps } from "./apps.js";
 import type { AppActionResult, AppGuardVerdict, AppListResult, PlatformInfo } from "./app-manager.js";
-import { fakeServer, fakeExtra } from "../testing/fake-server.js";
+import { fakeServer, fakeExtra, modernExtra } from "../testing/fake-server.js";
+import { setServerEra } from "../policy/confirm.js";
 import { Client } from "@modelcontextprotocol/client";
 import { McpServer, InMemoryTransport } from "@modelcontextprotocol/server";
 import { registerAll } from "../registry.js";
@@ -370,5 +371,22 @@ describe("crosspad_apps through the registration pass", () => {
       expect((r.structuredContent as { next: unknown }).next).toEqual([REMINDER]);
       expect(JSON.parse((r.content as Array<{ text: string }>)[0].text).next).toEqual([REMINDER]);
     } finally { await client.close(); await server.close(); }
+  });
+});
+
+const confirmInstall: Policy = { mode: "strict", rules: [{ tool: "crosspad_apps", when: { action: "install" }, confirm: true }] };
+describe("a token result is a question, not a failure (crosspad_apps)", () => {
+  it.each(["legacy", "modern"] as const)("%s era in token mode: no isError, passes the schema, carries the docs field", async (era) => {
+    vi.stubEnv("CROSSPAD_MCP_CONFIRM", "token");
+    try {
+      const fs = fakeServer();
+      registerAppsTool(fs.server, { daemon: (() => { throw new Error("no daemon"); }) as never, policy: confirmInstall, jobs: new JobRegistry(), handles: new HandleRegistry() });
+      if (era === "modern") setServerEra(fs.server, "modern");
+      const res = await fs.tools.get("crosspad_apps")!.cb({ action: "install", platform: "idf", app_name: "sampler" }, era === "modern" ? modernExtra() : fakeExtra());
+      expect(res.structuredContent.outcome).toBe("confirmation_required");
+      expect(res.isError).not.toBe(true);
+      expect(String(res.structuredContent.docs)).toContain("crosspad_apps");
+      expect(res.content[0].text).toContain("crosspad_apps");
+    } finally { vi.unstubAllEnvs(); }
   });
 });

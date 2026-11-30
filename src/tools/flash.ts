@@ -18,7 +18,7 @@ import { pumpDaemonTask, type ProgressFn } from "../tasks.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved, fileName, headline, withHeadline, clip, clipMiddle } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationWith, confirmationUnresolved, fileName, headline, withHeadline, clip, clipMiddle } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { assertAllowedPath } from "../utils/paths.js";
 import { CROSSPAD_IDF_ROOT, CROSSPAD_STM_ROOT, stmArtifact, type StmPreset } from "../config.js";
@@ -620,9 +620,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
           `${preflight.device ?? ""}#sha256:${imageSha ?? "unreadable"}`,
         );
         if (c.status === "input_required") return c.result as ToolResult;
-        if (c.status === "token") {
-          return jsonResponse({ ...(c.result.structuredContent as Record<string, unknown>), preflight });
-        }
+        if (c.status === "token") return confirmationWith(c.result, { preflight }) as ToolResult;
         if (c.status === "declined") {
           return jsonResponse({
             success: false,
