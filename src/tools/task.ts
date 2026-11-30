@@ -6,7 +6,7 @@ import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprot
 import type { ToolContext } from "../tool-context.js";
 import { jsonResponse, errorResult, type ToolResult } from "../tool-result.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation } from "../policy/confirm.js";
+import { requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 
 const TOOL = "crosspad_task";
 
@@ -87,10 +87,12 @@ export function registerTaskTool(server: McpServer, ctx: ToolContext): Registere
           argRec,
           `${TOOL} ${input.action}${input.action === "list" ? "" : " " + input.task}`,
         );
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") {
           return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: "confirmation declined" } });
         }
+        if (c.status !== "approved") return confirmationUnresolved(TOOL) as ToolResult;
       }
       try {
         switch (input.action) {

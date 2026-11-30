@@ -11,7 +11,7 @@ import type { ToolContext } from "../tool-context.js";
 import { ScenarioInfoSchema } from "../hil/schemas.js";
 import { jsonResponse, errorResult, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
+import { requireConfirmation, confirmationUnresolved, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 
 const TOOL = "crosspad_hil_run";
@@ -129,6 +129,7 @@ export function registerHilRunTool(server: McpServer, ctx: ToolContext): Registe
       }
       if (decision === "confirm") {
         const outcome = await requireConfirmation(server, extra, TOOL, argsRec, summarize(args));
+        if (outcome.status === "input_required") return outcome.result as ToolResult;
         if (outcome.status === "token") {
           return jsonResponse(outcome.result.structuredContent as Record<string, unknown>);
         }
@@ -139,6 +140,7 @@ export function registerHilRunTool(server: McpServer, ctx: ToolContext): Registe
             error: { code: "CANCELLED_BY_USER", message: `${TOOL} was declined by the user.`, hint: "Do not retry automatically; ask before issuing this call again." },
           });
         }
+        if (outcome.status !== "approved") return confirmationUnresolved(TOOL) as ToolResult;
       }
 
       try {

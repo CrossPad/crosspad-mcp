@@ -162,3 +162,21 @@ export function fakeExtra(): any {
     },
   };
 }
+
+/**
+ * A ServerContext as a 2026-07-28 request carries it: client capabilities in the
+ * per-request envelope, and on a retry the person's answer and the echoed
+ * (already verified) requestState.
+ */
+export function modernExtra(o: { declare?: boolean; answer?: Record<string, unknown>; state?: unknown } = {}): any {
+  const base = fakeExtra();
+  return {
+    ...base,
+    mcpReq: {
+      ...base.mcpReq,
+      envelope: o.declare === false ? {} : { "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } } },
+      inputResponses: o.answer ? { confirm: o.answer } : undefined,
+      requestState: () => o.state,
+    },
+  };
+}

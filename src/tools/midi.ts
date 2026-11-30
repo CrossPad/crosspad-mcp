@@ -11,7 +11,7 @@ import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import { decide } from "../policy/policy.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { HilError } from "../hil/daemon.js";
 
@@ -354,10 +354,12 @@ export function registerMidiTool(server: McpServer, ctx: ToolContext): Registere
       }
       if (decision === "confirm") {
         const c = await requireConfirmation(server, extra, TOOL_NAME, argsRec, summarizeMidi(args));
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") {
           return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: `${TOOL_NAME} was declined by the user.` } });
         }
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       if (args.target === "sim") return runSim(args);
       try {

@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
 import { registerHilRunTool, scenarioIsDanger } from "./hil-run.js";
-import { normalizeObjectSchema, fakeServer, fakeExtra } from "../testing/fake-server.js";
+import { normalizeObjectSchema, fakeServer, fakeExtra, modernExtra } from "../testing/fake-server.js";
 import { fakeDaemon } from "../testing/fake-daemon.js";
 import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
+import { setServerEra } from "../policy/confirm.js";
 import { loadPolicy, type Policy } from "../policy/policy.js";
 import type { ToolContext } from "../tool-context.js";
 
@@ -165,5 +166,17 @@ describe("crosspad_hil_run annotations", () => {
   it("says in the description which variant that is", () => {
     const t = mk({});
     expect(String(t.fs.tools.get("crosspad_hil_run")!.config.description)).toContain("params.flash");
+  });
+});
+
+describe("crosspad_hil_run on a modern connection", () => {
+  it("(k) a flashing run answers with the form itself, and nothing is started", async () => {
+    const t = mk({ "scenario.run": () => ({ task: "task_9" }) });
+    setServerEra(t.fs.server, "modern");
+    const res = await (t.fs.tools.get("crosspad_hil_run")!.cb as (a: unknown, e: unknown) => Promise<any>)(
+      { action: "run", scenario: "smoke", params: { flash: true } }, modernExtra());
+    expect(res.resultType).toBe("input_required");
+    expect(res.inputRequests.confirm.params.message).toContain("overwrites the running firmware");
+    expect(t.daemon.calls.some((c: { op: string }) => c.op === "scenario.run")).toBe(false);
   });
 });

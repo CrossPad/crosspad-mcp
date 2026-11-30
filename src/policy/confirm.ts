@@ -142,11 +142,12 @@ export interface FormState {
 /**
  * Goes into McpServer's `requestState.verify`. The codec's own expiry is only a
  * ceiling past our CONFIRM_TTL_S, which `requireConfirmation` enforces itself so
- * that an old form is answered with a fresh one, not with a -32602 error.
+ * that an old form is answered with a fresh one, not with a -32602 error (24 h:
+ * no realistic client holds a form longer; a tampered or unsigned state is still -32602).
  */
 export const confirmStateCodec = createRequestStateCodec<FormState>({
   key: createHmac("sha256", SECRET).update("crosspad-mcp requestState v1").digest(),
-  ttlSeconds: CONFIRM_TTL_S * 8,
+  ttlSeconds: 24 * 3600,
   bind: (ctx) => ctx.http?.authInfo?.clientId ?? "",
 });
 
@@ -191,7 +192,14 @@ export const CONFIRMATION_OUTPUT = {
 export type ConfirmationOutcome =
   | { status: "approved" }
   | { status: "declined" }
-  | { status: "token"; result: CallToolResult };
+  | { status: "token"; result: CallToolResult }
+  /** 2026-07-28: the form itself (an `input_required` result). Callers return it exactly as it is. */
+  | { status: "input_required"; result: CallToolResult };
+
+/** Last line of every caller's gate: whatever is not `approved` and was not handled above must not run the tool. */
+export function confirmationUnresolved(tool: string): CallToolResult {
+  return errorResult("CONFIRMATION_UNRESOLVED", `${tool} was not confirmed.`, "Nothing was performed.");
+}
 
 // ── pending actions for crosspad_confirm ────────────────────────────────────
 // A confirmation_required result leaves the call it stands for here, keyed by
@@ -386,8 +394,7 @@ export async function requireConfirmation(
 
 /**
  * 2026-07-28 has no server-initiated requests: the form is an `input_required`
- * result the tool callback returns (every caller returns `outcome.result` for the
- * "token" status, which is why it travels in that variant), and the person's
+ * result the tool callback returns (callers return it as it is), and the person's
  * answer comes back on a retry. Anything short of a bound, fresh, unspent
  * answer from a person leaves the tool unrun.
  */
@@ -434,7 +441,7 @@ async function confirmModern(
     }
     // Decline or cancel: a person's only if it took long enough to read the form
     // (Antigravity and headless Claude Code cancel in 2-4 ms without showing it).
-    if (note.ms >= minHumanMs() || process.env.CROSSPAD_MCP_CONFIRM === "form") return { status: "declined" };
+    if (note.ms >= minHumanMs()) return { status: "declined" };
     return toToken(`${view.action} in ${note.ms} ms: nobody saw the form`);
   }
 
@@ -444,7 +451,7 @@ async function confirmModern(
     ctx,
   );
   return {
-    status: "token",
+    status: "input_required",
     result: inputRequired({
       inputRequests: { confirm: inputRequired.elicit({ message: summary, requestedSchema: confirmForm }) },
       requestState,
@@ -489,5 +496,6 @@ export async function enforce(
   const outcome = await requireConfirmation(server, extra, tool, args, summary, device);
   if (outcome.status === "approved") return null;
   if (outcome.status === "declined") return confirmationDeclined(tool);
-  return outcome.result;
+  if (outcome.status === "token" || outcome.status === "input_required") return outcome.result;
+  return confirmationUnresolved(tool);
 }

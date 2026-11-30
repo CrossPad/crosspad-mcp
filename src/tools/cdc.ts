@@ -7,7 +7,7 @@ import { ReplySchema } from "../hil/schemas.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 
 export const TOOL_NAME = "crosspad_cdc";
@@ -214,8 +214,10 @@ export function registerCdcTool(server: McpServer, ctx: ToolContext): Registered
           argsRec,
           summarize(args),
         );
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: "declined by the user" } });
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       const call = toVerbCall(args);
       try {

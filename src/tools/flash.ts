@@ -18,7 +18,7 @@ import { pumpDaemonTask, type ProgressFn } from "../tasks.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { assertAllowedPath } from "../utils/paths.js";
 import { CROSSPAD_IDF_ROOT, CROSSPAD_STM_ROOT, stmArtifact, type StmPreset } from "../config.js";
@@ -597,6 +597,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
           server, extra, TOOL_NAME, confirmArgs, summarizeFlash(args, preflight),
           `${preflight.device ?? ""}#sha256:${imageSha ?? "unreadable"}`,
         );
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") {
           return jsonResponse({ ...(c.result.structuredContent as Record<string, unknown>), preflight });
         }
@@ -611,6 +612,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
             },
           });
         }
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
 
         // ── the job ───────────────────────────────────────────────────
         const bootTimeout = args.boot_timeout_s ?? 45;

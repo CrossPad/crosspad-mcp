@@ -12,7 +12,7 @@ import { listHilDevices, pickDevice } from "../hil/select.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 
 export const TOOL_NAME = "crosspad_usb_mode";
@@ -104,10 +104,12 @@ export function registerUsbModeTool(server: McpServer, ctx: ToolContext): Regist
           ? `read the USB profile of ${args.device ?? "the only CrossPad"}`
           : `switch ${args.device ?? "the only CrossPad"} to USB profile "${args.mode}"`;
         const c = await requireConfirmation(server, extra, TOOL_NAME, argsRec, summary);
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") {
           return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: `${TOOL_NAME} was declined by the user.` } });
         }
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       try {
         if (args.action === "get") {

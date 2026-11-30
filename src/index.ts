@@ -15,7 +15,7 @@ import { z } from "zod";
 // file each into its toolset.
 import { jsonResponse, ok, err } from "./response.js";
 import { decide, loadPolicy } from "./policy/policy.js";
-import { CONFIRMATION_OUTPUT, confirmStateCodec, requireConfirmation, setServerEra, type ServerEra } from "./policy/confirm.js";
+import { CONFIRMATION_OUTPUT, confirmStateCodec, confirmationUnresolved, requireConfirmation, setServerEra, type ServerEra } from "./policy/confirm.js";
 import { streamLines, withLogTail, CACHE_HINT } from "./tool-stream.js";
 import type { LegacyRegistrar } from "./registry.js";
 import { ToolsetManager, parseToolsets, hasReadOnlyFlag } from "./toolsets.js";
@@ -764,7 +764,8 @@ async function gateTrace(rawArgs: Record<string, unknown>, extra: ServerContext)
   if (c.status === "declined") {
     return err(`crosspad_trace ${action} was declined by the user — do not retry without asking again.`, { action });
   }
-  return c.result;
+  if (c.status === "token" || c.status === "input_required") return c.result;
+  return confirmationUnresolved("crosspad_trace");
 }
 
 registerLegacy(

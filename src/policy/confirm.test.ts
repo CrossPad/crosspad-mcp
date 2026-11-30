@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { CLIENT_CAPABILITIES_META_KEY, type McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import {
   mintToken, verifyToken, consumeToken, resetSpentTokens, canonicalJson,
-  requireConfirmation, setServerEra, enforce, confirmStateCodec, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
+  requireConfirmation, setServerEra, enforce, confirmStateCodec, confirmationUnresolved, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
 } from "./confirm.js";
 import type { Policy } from "./policy.js";
 
@@ -227,7 +227,7 @@ describe("requireConfirmation by protocol era", () => {
     setServerEra(server, "modern");
     const out = await requireConfirmation(server, modernCtx(), "crosspad_flash", ARGS, "Flash esp over ota");
     expect(elicitInput).not.toHaveBeenCalled();
-    expect(out.status).toBe("token");
+    expect(out.status).toBe("input_required");
     expect(asResult(out).resultType).toBe("input_required");
   });
 
@@ -291,11 +291,15 @@ describe("modern: multi-round-trip confirmation", () => {
   const accept = { action: "accept", content: { confirm: true } };
 
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0); vi.spyOn(console, "error").mockImplementation(() => {}); });
-  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+  afterEach(() => {
+    vi.useRealTimers(); vi.restoreAllMocks();
+    process.env.CROSSPAD_MCP_ELICIT_MIN_MS = "0"; // the file-wide baseline, set back after the guard tests
+    delete process.env.CROSSPAD_MCP_CONFIRM;
+  });
 
   it("(a) first call: input_required with the summary as the form's message and a signed state", async () => {
     const { out, r, state } = await firstRound();
-    expect(out.status).toBe("token");
+    expect(out.status).toBe("input_required");
     expect(r.resultType).toBe("input_required");
     expect(r.inputRequests.confirm.params.message).toBe(SUMMARY);
     expect(state).toMatchObject({ tool: "crosspad_flash", issuedAt: T0 });
@@ -314,7 +318,7 @@ describe("modern: multi-round-trip confirmation", () => {
     vi.setSystemTime(T0 + 3000);
     expect((await ask(modernCtx({ answer: accept, state }))).status).toBe("approved");
     const again = await ask(modernCtx({ answer: accept, state }));
-    expect(again.status).toBe("token");
+    expect(again.status).toBe("input_required");
     expect(asResult(again).resultType).toBe("input_required");
   });
 
@@ -330,11 +334,34 @@ describe("modern: multi-round-trip confirmation", () => {
     expect((await ask(modernCtx({ answer: accept, state: edge }))).status).toBe("approved");
   });
 
+  it("a state older than 8 x the TTL (960 s) is still a fresh form, not a protocol error", async () => {
+    const { state } = await firstRound();
+    // the SDK's verify hook runs before the handler: a state this old must still pass it
+    const aged = await confirmStateCodec.mint(state, modernCtx());
+    vi.setSystemTime(T0 + 2000 * 1000);
+    await expect(confirmStateCodec.verify(aged, modernCtx())).resolves.toMatchObject({ tool: "crosspad_flash" });
+    expect(asResult(await ask(modernCtx({ answer: accept, state }))).resultType).toBe("input_required");
+  });
+
+  it("CROSSPAD_MCP_CONFIRM=form does not make an instant decline a person's on a modern connection", async () => {
+    process.env.CROSSPAD_MCP_ELICIT_MIN_MS = "500";
+    process.env.CROSSPAD_MCP_CONFIRM = "form";
+    const { state } = await firstRound();
+    vi.setSystemTime(T0 + 3);
+    expect((await ask(modernCtx({ answer: { action: "decline" }, state }))).status).toBe("token");
+  });
+
+  it("an outcome of an unknown kind through enforce is never a pass", async () => {
+    const unresolved = confirmationUnresolved("crosspad_flash");
+    expect(unresolved.isError).toBe(true);
+    expect((unresolved.structuredContent as { error: { code: string } }).error.code).toBe("CONFIRMATION_UNRESOLVED");
+  });
+
   it("(g) an accept whose state was minted for other arguments is refused", async () => {
     const { state } = await firstRound({ ...ARGS, transport: "uart" });
     vi.setSystemTime(T0 + 3000);
     const out = await ask(modernCtx({ answer: accept, state }));
-    expect(out.status).toBe("token");
+    expect(out.status).toBe("input_required");
     expect(asResult(out).resultType).toBe("input_required");
   });
 

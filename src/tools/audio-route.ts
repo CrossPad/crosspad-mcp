@@ -20,7 +20,7 @@ import { listHilDevices, pickDevice, type DaemonRequester } from "../hil/select.
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 import { jsonResponse, type ToolResult, ErrorSchema } from "../tool-result.js";
 
 export type { DaemonRequester };
@@ -231,10 +231,12 @@ export function registerAudioRouteTool(server: McpServer, ctx: ToolContext): Reg
           ? `read the audio routing of ${args.device ?? "the only CrossPad"}`
           : `change the audio routing of ${args.device ?? "the only CrossPad"}`;
         const c = await requireConfirmation(server, extra, TOOL_NAME, argsRec, summary);
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") {
           return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: `${TOOL_NAME} was declined by the user.` } });
         }
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       const daemon = ctx.daemon();
       if (args.action === "query") {

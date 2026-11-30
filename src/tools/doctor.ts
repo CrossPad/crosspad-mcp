@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { DoctorCheckSchema, type DoctorCheck } from "../hil/schemas.js";
 import { ALSA_SEQ_BUDGET, type DaemonStats } from "../hil/daemon.js";
-import { requireConfirmation, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
+import { requireConfirmation, confirmationUnresolved, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
 import { knowledgeCache } from "../resources/knowledge.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
@@ -341,6 +341,7 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
               server, extra, TOOL_NAME, (args ?? {}) as Record<string, unknown>,
               `Restart the crosspad-hil daemon. ${dropped} open handle(s) (${handleSummary(before?.handles ?? {})}) will be dropped.`,
             );
+            if (outcome.status === "input_required") return outcome.result as ToolResult;
             if (outcome.status === "token") {
               return jsonResponse(outcome.result.structuredContent as Record<string, unknown>);
             }
@@ -350,6 +351,7 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
                 error: { code: "CANCELLED_BY_USER", message: `${TOOL_NAME} action=restart_daemon was declined by the user.`, hint: "Do not retry automatically; ask before issuing this call again." },
               });
             }
+            if (outcome.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
           }
           await d.restart();
           // The scenario catalog is cached on the premise that it cannot change

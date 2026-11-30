@@ -16,7 +16,7 @@ import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
+import { requireConfirmation, confirmationUnresolved, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import type { OnLine } from "../utils/exec.js";
@@ -351,6 +351,7 @@ export function registerAppsTool(server: McpServer, ctx: ToolContext): Registere
       // `confirm` on this tool installed or removed a submodule anyway.
       if (decision === "confirm") {
         const outcome = await requireConfirmation(server, extra, TOOL_NAME, argsRec, summarizeApps(args));
+        if (outcome.status === "input_required") return outcome.result as ToolResult;
         if (outcome.status === "token") {
           return jsonResponse(outcome.result.structuredContent as Record<string, unknown>);
         }
@@ -363,6 +364,7 @@ export function registerAppsTool(server: McpServer, ctx: ToolContext): Registere
             "Do not retry automatically; ask before issuing this call again.",
           ));
         }
+        if (outcome.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       try {
         const lines = streamLines(extra);

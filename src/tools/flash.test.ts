@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fakeDaemon } from "../testing/fake-daemon.js";
-import { fakeServer, fakeExtra } from "../testing/fake-server.js";
+import { fakeServer, fakeExtra, modernExtra } from "../testing/fake-server.js";
+import { confirmStateCodec, setServerEra } from "../policy/confirm.js";
 import { registerFlashTool, TOOL_NAME, setFlashProbeForTest, type FlashProbe } from "./flash.js";
 import { JobRegistry } from "../tasks.js";
 import { HandleRegistry } from "../handles.js";
@@ -352,5 +353,38 @@ describe("crosspad_flash", () => {
     expect(sc.outcome).toBe("confirmation_required");
     expect(sc.preflight.device).toBe("dev_b7c1");
     expect(d.calls.filter((c) => c.op === "ota.flash")).toHaveLength(0);
+  });
+
+  // ── 2026-07-28: the form is what flash answers with, not a token with a preflight ──
+  it("(j) modern client that declares elicitation: the first answer is the form, an accept flashes once", async () => {
+    setServerEra(fs.server, "modern");
+    const d = fakeDaemon({
+      "devices.list": () => ({ devices: [DEV] }),
+      "ota.flash": () => ({ task: "task_9" }),
+      "task.status": () => ({ task: "task_9", status: "completed", result: { bytes: 1_200_000, seconds: 9.4, kbps: 128, version: "v20-a001", mode: "full" } }),
+    });
+    registerFlashTool(fs.server, ctxFor(d));
+    const args = { target: "esp", transport: "ota", wait_seconds: 5 };
+    const first = await fs.tools.get(TOOL_NAME)!.cb(args, modernExtra());
+    expect(first.resultType).toBe("input_required");
+    expect(first.preflight).toBeUndefined();
+    expect(first.structuredContent).toBeUndefined();
+    const message = first.inputRequests.confirm.params.message as string;
+    expect(message).toContain("CrossPad.bin");
+    expect(message).toContain("dev_a001");
+    expect(message).toContain("v20-a001");
+    expect(d.calls.some((c) => c.op === "ota.flash")).toBe(false);
+
+    const state = await confirmStateCodec.verify(first.requestState, modernExtra());
+    const second = await fs.tools.get(TOOL_NAME)!.cb(args,
+      modernExtra({ answer: { action: "accept", content: { confirm: true } }, state }));
+    expect((second.structuredContent as Record<string, any>).success).toBe(true);
+    expect(d.calls.filter((c) => c.op === "ota.flash")).toHaveLength(1);
+
+    // the same accept again is spent: a fresh form, no second flash
+    const replay = await fs.tools.get(TOOL_NAME)!.cb(args,
+      modernExtra({ answer: { action: "accept", content: { confirm: true } }, state }));
+    expect(replay.resultType).toBe("input_required");
+    expect(d.calls.filter((c) => c.op === "ota.flash")).toHaveLength(1);
   });
 });
