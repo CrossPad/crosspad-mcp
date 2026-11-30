@@ -26,6 +26,7 @@ vi.mock("./utils/remote-client.js", async (orig) => {
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { _setUpdateForTest, markNoticeSent } from "./update-check.js";
+import { DOCS_TOOLS_URL, releaseNotesUrl, toolDocsUrl } from "./docs-links.js";
 
 // Mock the build implementations BEFORE importing index.ts so the registered
 // handlers route through these stubs. Mock factories run hoisted by vitest.
@@ -242,6 +243,14 @@ describe("instructions and descriptions fit the clients", () => {
     for (const n of ["crosspad_devices", "crosspad_doctor"])
       expect(tools.find((t) => t.name === n)!._meta?.["anthropic/alwaysLoad"], n).toBe(true);
     expect(tools.filter((t) => t._meta?.["anthropic/alwaysLoad"]).map((t) => t.name).sort()).toEqual(["crosspad_devices", "crosspad_doctor"]);
+  });
+
+  it.each(["modern", "legacy"] as Era[])("every tool links its reference entry in _meta and the server names the page (%s)", async (era) => {
+    const { tools, info } = await onEra(era, async (c) => ({ tools: (await c.listTools()).tools, info: c.getServerVersion() }));
+    expect(tools.length).toBe(COUNT);
+    for (const t of tools) expect(t._meta?.["crosspad.app/docs"], t.name).toBe(toolDocsUrl(t.name));
+    expect(tools.find((t) => t.name === "crosspad_devices")!._meta?.["anthropic/alwaysLoad"]).toBe(true);
+    expect(info?.websiteUrl).toBe(DOCS_TOOLS_URL);
   });
 
   it("an inline screenshot is an image block, never base64 in text", async () => {
@@ -1127,7 +1136,8 @@ describe("update notice over the wire", () => {
     build(true);
     const first = await callTool(createServer(shared), "crosspad_build", BUILD);
     expect(first.structuredContent.notice).toBe(
-      "crosspad-mcp 11.1.0 is available (this is 11.0.0). Tell the user; do not update by yourself. To update: " + UPDATE.how);
+      "crosspad-mcp 11.1.0 is available (this is 11.0.0). Tell the user; do not update by yourself. To update: " + UPDATE.how
+      + ". Release notes: " + releaseNotesUrl("11.1.0"));
     expect(JSON.parse(first.content[0].text).notice).toBe(first.structuredContent.notice);
     build(true);
     const second = await callTool(createServer(shared), "crosspad_build", BUILD);

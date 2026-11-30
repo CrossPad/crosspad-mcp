@@ -6,7 +6,7 @@ Every tool of the server: what it needs, how it is gated, its parameters, what c
 
 **Needs** is the hardware or repo the tool needs (`—`: only the repos). **Tier** is how the server gates it: `read` changes nothing, `stimulus` drives a board or the simulator, `mutate-host` changes files on this computer, `danger` can brick or rewrite a board and is confirmed first (in the default `strict` policy); `by action` means the tier depends on the call. **Asks first** says what the tool asks before it acts (a policy rule can add a confirmation to any tool, see [Confirmation](USAGE.md#confirmation)).
 
-**Returns** lists a tool's own result fields. Every result can also carry the shared ones: `success`, `error`, `next` and `notice` (see [Results](USAGE.md#results)), and a gated tool can answer with `outcome`, `confirmation` and `elicitation` instead of acting (its refusal can carry a `hint`) (see [Confirmation](USAGE.md#confirmation)).
+**Returns** lists a tool's own result fields. Every result can also carry the shared ones: `success`, `error`, `next`, `notice` and `docs` (see [Results](USAGE.md#results)), and a gated tool can answer with `outcome`, `confirmation` and `elicitation` instead of acting (its refusal can carry a `hint`) (see [Confirmation](USAGE.md#confirmation)).
 
 An example is the body of a `tools/call` request. A value that only exists at run time (a confirmation token, a task id) is written as an obviously made-up one, and the example's note says so.
 

@@ -11,6 +11,7 @@ import path from "path";
 import { createRequire } from "module";
 import { fileURLToPath } from "url";
 import { userConfigPath } from "./utils/userConfig.js";
+import { releaseNotesUrl } from "./docs-links.js";
 
 export type InstallKind = "plugin" | "npx" | "npm" | "checkout";
 
@@ -271,6 +272,9 @@ export function pendingUpdateNotice(): string | null {
   if (!known || noticeSent) return null;
   const head = `crosspad-mcp ${known.latest} is available (this is ${known.current}). Tell the user; do not update by yourself.`;
   const full = `${head} To update: ${known.how}`;
+  // The release notes go last and only whole: a link that would not fit is dropped, never cut.
+  const withNotes = `${full}. Release notes: ${releaseNotesUrl(known.latest)}`;
+  if (withNotes.length <= NOTICE_MAX) return withNotes;
   // A truncated command would be a wrong one: a very long path gets a pointer to the full text in the doctor.
   return full.length <= NOTICE_MAX ? full : `${head} ${NOTICE_FALLBACK}`.slice(0, NOTICE_MAX);
 }

@@ -5,6 +5,7 @@ import {
   requireConfirmation, formMessage, withHeadline, headline, clip, clipMiddle, HEADLINE_MAX, setServerEra, enforce, confirmStateCodec, confirmationUnresolved, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
 } from "./confirm.js";
 import type { Policy } from "./policy.js";
+import { toolDocsUrl } from "../docs-links.js";
 
 const T0 = 1_700_000_000_000;
 const ARGS = { target: "esp", transport: "ota", device: "dev_a001", delta: { base_fw: "old.bin" } };
@@ -135,7 +136,7 @@ describe("requireConfirmation — token path (no elicitation capability)", () =>
     expect(sc.confirmation.expires_in_s).toBe(120);
     expect(sc.confirmation.summary).toBe("Flash esp over OTA on dev_a001");
     expect(sc.confirmation.token).toMatch(/^cfm_/);
-    expect(JSON.parse((r.result.content[0] as { text: string }).text).outcome).toBe("confirmation_required");
+    expect(JSON.parse((r.result.content[0] as { text: string }).text.split("\nDocs: ")[0]).outcome).toBe("confirmation_required");
     // the token it handed out approves the identical call
     const again = await requireConfirmation(server, extra, "crosspad_flash", { ...ARGS, confirm_token: sc.confirmation.token }, "x");
     expect(again.status).toBe("approved");
@@ -301,7 +302,7 @@ describe("modern: multi-round-trip confirmation", () => {
     const { out, r, state } = await firstRound();
     expect(out.status).toBe("input_required");
     expect(r.resultType).toBe("input_required");
-    expect(r.inputRequests.confirm.params.message).toBe(SUMMARY);
+    expect(r.inputRequests.confirm.params.message).toBe(`${SUMMARY}\n\nDocs: ${toolDocsUrl("crosspad_flash")}`);
     expect(state).toMatchObject({ tool: "crosspad_flash", issuedAt: T0 });
     expect(state.argsHash).toMatch(/^[0-9a-f]{64}$/);
     expect(state.nonce).toMatch(/^[0-9a-f]{16}$/);
@@ -498,6 +499,35 @@ describe("the form leads with a headline and defaults to no", () => {
     const m = formMessage(long);
     expect(m.split("\n")[0].length).toBeLessThanOrEqual(HEADLINE_MAX);
     expect(m.endsWith(long)).toBe(true);
+  });
+
+  it("the form's detail text ends with the tool's Docs link and the headline is unchanged", () => {
+    const s = withHeadline("Flash a.bin to dev_a001?", "Flash /x/a.bin (sha256 ab12…) to dev_a001 over OTA.");
+    const m = formMessage(s, "crosspad_flash");
+    expect(m).toBe(`${s}\n\nDocs: ${toolDocsUrl("crosspad_flash")}`);
+    expect(m.split("\n")[0]).toBe("Flash a.bin to dev_a001?");
+    const long = formMessage("x".repeat(300), "crosspad_flash");
+    expect(long.split("\n")[0].length).toBeLessThanOrEqual(HEADLINE_MAX);
+    expect(long.endsWith(`Docs: ${toolDocsUrl("crosspad_flash")}`)).toBe(true);
+    expect(formMessage(s, "crosspad_flash", "Approve to run it.")).toBe(`${s}\n\nApprove to run it.\n\nDocs: ${toolDocsUrl("crosspad_flash")}`);
+    expect(formMessage(s)).toBe(s);
+  });
+
+  it("the 2025 form's message ends with the Docs link too", async () => {
+    const { server, elicitInput } = fakeServer({ elicitation: {} }, async () => ({ action: "accept", content: { approve: true } }));
+    await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash esp over OTA on dev_a001");
+    const msg = (elicitInput.mock.calls[0][0] as { message: string }).message;
+    expect(msg.endsWith(`\n\nDocs: ${toolDocsUrl("crosspad_flash")}`)).toBe(true);
+    expect(msg.split("\n")[0]).toBe("Flash esp over OTA on dev_a001");
+  });
+
+  it("the token-path result carries the visible link", async () => {
+    const { server } = fakeServer({});
+    const r = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash esp over OTA on dev_a001");
+    if (r.status !== "token") throw new Error("expected token");
+    const url = toolDocsUrl("crosspad_flash");
+    expect((r.result.structuredContent as { docs?: string }).docs).toBe(url);
+    expect((r.result.content.at(-1) as { text: string }).text.endsWith(`\nDocs: ${url}`)).toBe(true);
   });
 
   it("headline() holds the limit for any input and keeps the fixed ends", () => {

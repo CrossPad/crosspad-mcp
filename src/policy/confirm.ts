@@ -22,6 +22,8 @@ import {
 } from "@modelcontextprotocol/server";
 import { jsonResponse, errorResult } from "../response.js";
 import { decide, type Policy, type PolicyMode } from "./policy.js";
+import { toolDocsUrl } from "../docs-links.js";
+import { addVisibleDocs } from "../result-extras.js";
 
 export const CONFIRM_TTL_S = 120;
 const TOKEN_ARG = "confirm_token";
@@ -242,8 +244,18 @@ function firstSentence(line: string): string {
   return m ? line.slice(0, m.index + 1) : line;
 }
 
-/** The text of the form (and the token's summary): a headline of at most HEADLINE_MAX characters, then the rest. */
-export function formMessage(summary: string): string {
+/**
+ * The text of the form (and the token's summary): a headline of at most HEADLINE_MAX characters, then the rest.
+ * With `tool`, an optional closing paragraph `tail` and the tool's `Docs:` link follow the details: a client
+ * that cuts the text keeps the headline, one that shows it all ends on where to read more.
+ */
+export function formMessage(summary: string, tool?: string, tail?: string): string {
+  const body = formBody(summary);
+  if (tool === undefined) return body;
+  return `${body}${tail ? `\n\n${tail}` : ""}\n\nDocs: ${toolDocsUrl(tool)}`;
+}
+
+function formBody(summary: string): string {
   const text = summary.trim();
   const nl = text.indexOf("\n");
   const first = (nl < 0 ? text : text.slice(0, nl)).trim();
@@ -255,6 +267,7 @@ export function formMessage(summary: string): string {
 /** Output-schema fields a confirmation gate adds to any tool's result. */
 export const CONFIRMATION_OUTPUT = {
   outcome: z.string().optional(),
+  docs: z.string().url().max(200).optional(),
   elicitation: z.record(z.string(), z.unknown()).optional(),
   confirmation: z
     .object({ token: z.string(), expires_in_s: z.number(), summary: z.string() })
@@ -352,10 +365,12 @@ function tokenResult(
   // Deliberately NOT isError: a confirmation gate is a question, not a failure,
   // and a model that reads it as a failure will report the flash as broken
   // instead of asking for approval.
-  return {
+  const result: CallToolResult = {
     content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
     structuredContent: payload,
   };
+  addVisibleDocs(result, toolDocsUrl(tool));
+  return result;
 }
 
 /**
@@ -424,8 +439,8 @@ export async function requireConfirmation(
     try {
       const res = await server.server.elicitInput({
         message:
-          `${formMessage(summary)}\n\nThis is a "danger"-tier operation (irreversible or brick-risk). ` +
-          `Approve to run ${tool} now; decline to abort.`,
+          formMessage(summary, tool,
+            `This is a "danger"-tier operation (irreversible or brick-risk). Approve to run ${tool} now; decline to abort.`),
         requestedSchema: {
           type: "object",
           properties: {
@@ -529,7 +544,7 @@ async function confirmModern(
   return {
     status: "input_required",
     result: inputRequired({
-      inputRequests: { confirm: inputRequired.elicit({ message: formMessage(summary), requestedSchema: confirmForm }) },
+      inputRequests: { confirm: inputRequired.elicit({ message: formMessage(summary, tool), requestedSchema: confirmForm }) },
       requestState,
     }) as unknown as CallToolResult,
   };

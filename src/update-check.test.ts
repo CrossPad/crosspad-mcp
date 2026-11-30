@@ -6,6 +6,7 @@ import {
   _setUpdateForTest, checkForUpdate, fetchLatestFromRegistry, ciSet, inNpxCache, installKind, isNewer, isSafePath, quote, markNoticeSent,
   pendingUpdateNotice, startUpdateCheck, updateInstructions, commandPath,
 } from "./update-check.js";
+import { releaseNotesUrl } from "./docs-links.js";
 
 const NOW = Date.parse("2026-11-30T12:00:00Z");
 const HOUR = 3_600_000;
@@ -165,9 +166,27 @@ describe("the notice", () => {
 
   it("has the documented shape and goes once", () => {
     _setUpdateForTest(info("npm install -g crosspad-mcp-server@latest, then restart the MCP connection"));
-    expect(pendingUpdateNotice()).toBe("crosspad-mcp 11.1.0 is available (this is 11.0.0). Tell the user; do not update by yourself. To update: npm install -g crosspad-mcp-server@latest, then restart the MCP connection");
+    expect(pendingUpdateNotice()).toBe("crosspad-mcp 11.1.0 is available (this is 11.0.0). Tell the user; do not update by yourself. To update: npm install -g crosspad-mcp-server@latest, then restart the MCP connection. Release notes: https://github.com/CrossPad/crosspad-mcp/releases/tag/v11.1.0");
     markNoticeSent();
     expect(pendingUpdateNotice()).toBeNull();
+  });
+
+  it("a notice about a newer version links its release notes", () => {
+    _setUpdateForTest(info("npm install -g crosspad-mcp-server@latest, then restart the MCP connection"));
+    const n = pendingUpdateNotice()!;
+    expect(n).toContain(releaseNotesUrl("11.1.0"));
+    expect(n.length).toBeLessThanOrEqual(400);
+  });
+
+  it("when the link does not fit, the instruction stays and the link goes, never a cut URL", () => {
+    const head = "crosspad-mcp 11.1.0 is available (this is 11.0.0). Tell the user; do not update by yourself. To update: ";
+    const link = `. Release notes: ${releaseNotesUrl("11.1.0")}`;
+    const how = "x".repeat(400 - head.length - 5); // fits alone, not with the link
+    expect((head + how).length + link.length).toBeGreaterThan(400);
+    _setUpdateForTest(info(how));
+    const n = pendingUpdateNotice()!;
+    expect(n).toBe(head + how);
+    expect(n).not.toContain("github.com");
   });
 
   it("stays within the 400-character schema limit with a 300-character install path, without cutting the command", () => {

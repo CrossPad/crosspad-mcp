@@ -14,6 +14,7 @@ import { z } from "zod";
 // release unreviewable); registerLegacy() captures them so registerAll() can
 // file each into its toolset.
 import { jsonResponse, ok, err } from "./response.js";
+import { DOCS_TOOLS_URL } from "./docs-links.js";
 import { decide, loadPolicy } from "./policy/policy.js";
 import { CONFIRMATION_OUTPUT, confirmStateCodec, confirmationUnresolved, requireConfirmation, setServerEra, headline, withHeadline, clip, type ServerEra } from "./policy/confirm.js";
 import { streamLines, withLogTail, CACHE_HINT } from "./tool-stream.js";
@@ -124,7 +125,7 @@ function buildServer(shared: SharedState, era: ServerEra): { server: McpServer; 
 const toolContext = shared.ctx;
 const policy = toolContext.policy;
 const server = new McpServer(
-  { name: "crosspad", version },
+  { name: "crosspad", version, websiteUrl: DOCS_TOOLS_URL },
   {
     capabilities: { tools: { listChanged: false }, resources: {}, prompts: {} },
     instructions: SERVER_INSTRUCTIONS,

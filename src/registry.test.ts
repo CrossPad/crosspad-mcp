@@ -179,7 +179,7 @@ describe("registerAll: result extras", () => {
     await close();
   });
 
-  it("an error result and a tool that throws are passed through exactly as the tool made them", async () => {
+  it("an error result and a tool that throws are passed through as the tool made them, an error with its reference link added", async () => {
     const { client, close } = await connected((legacy) => {
       legacy.set("crosspad_build", (s) => s.registerTool("crosspad_build",
         { inputSchema: { platform: z.string() }, outputSchema: { success: z.boolean(), error: z.string().optional() } },
@@ -190,7 +190,7 @@ describe("registerAll: result extras", () => {
     });
     const failed = await client.callTool({ name: "crosspad_build", arguments: { platform: "pc" } });
     expect(failed.isError).toBe(true);
-    expect(sc(failed)).toEqual({ success: false, error: "boom" });
+    expect(sc(failed)).toEqual({ success: false, error: "boom", docs: "https://crosspad.app/docs/reference/mcp-tools/#crosspad_build" });
     const thrown = await client.callTool({ name: "crosspad_commit", arguments: {} });
     expect(thrown.isError).toBe(true);
     expect((thrown.content as Array<{ text: string }>)[0].text).toContain("tool bug");

@@ -20,6 +20,7 @@ import { registerSkillResources } from "./resources/skills.js";
 import { extendedOutputSchema, withExtras } from "./result-extras.js";
 import { nextFor } from "./next-steps.js";
 import { pendingUpdateNotice, markNoticeSent } from "./update-check.js";
+import { DOCS_META_KEY, toolDocsUrl } from "./docs-links.js";
 
 /** A v10 tool module's registration entry point, plus where the tool belongs. */
 export interface ToolRegistrar {
@@ -140,21 +141,25 @@ export async function loadV10Modules(): Promise<V10Modules> {
 /**
  * The one place results get their server-side extras: the tool's output schema
  * learns `next` / `notice`, and its callback is wrapped so a successful result
- * carries the hints its rule writes (src/next-steps.ts). A tool with no output
+ * carries the hints its rule writes (src/next-steps.ts) and every result the tool's
+ * reference link (`_meta`; also in the text of an error or a confirmation). A tool with no output
  * schema is left as it is. Whatever the tool throws passes through untouched.
  */
 function addResultExtras(name: string, tool: RegisteredTool): void {
+  // tools/list carries the tool's reference link in `_meta`, beside whatever the tool set (alwaysLoad).
+  const docs = toolDocsUrl(name);
+  tool.update({ _meta: { ...tool._meta, [DOCS_META_KEY]: tool._meta?.[DOCS_META_KEY] ?? docs } });
   const outputSchema = extendedOutputSchema(tool);
   if (!outputSchema) return;
   const inner = tool.handler as unknown as (...a: unknown[]) => unknown;
   const finish = async (pending: unknown, args: Record<string, unknown>) => {
     const result = (await pending) as CallToolResult;
+    // A confirmation form (`input_required`) is a protocol result, not a tool result: withExtras leaves it alone.
     const sc = result?.structuredContent as Record<string, unknown> | undefined;
-    if (!sc) return result;
     // The update notice rides on the first result that can carry it (never an error, a
     // confirmation or a form): it counts as sent only when withExtras actually added it.
     const notice = pendingUpdateNotice() ?? undefined;
-    const out = withExtras(result, { next: nextFor(name, args, sc), notice });
+    const out = withExtras(result, { next: sc ? nextFor(name, args, sc) : undefined, notice, docs });
     if (notice && (out.structuredContent as Record<string, unknown> | undefined)?.notice === notice) markNoticeSent();
     return out;
   };

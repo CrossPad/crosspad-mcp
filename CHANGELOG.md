@@ -89,6 +89,7 @@ first item below.
   bind exits instead of running un-drivable.
 
 ### Added
+- **A link to the tool's documentation on every tool and every result.** Each tool in `tools/list` carries `_meta["crosspad.app/docs"]` and the server names the reference page as its `websiteUrl`. An ordinary result carries the link in `_meta` only (no tokens spent); an error or a confirmation also says it in `docs` and as a last `Docs: <url>` line of its text, the confirmation form ends with it, and the update notice links the release notes.
 - **A per-tool reference**, `docs/TOOLS.md`: each tool's parameters, what it asks first, what it returns and one valid call, generated from the server's own tool list and linked from the catalog.
 - **A daily update check.** The server asks npm once a day, in the background,
   whether a newer `crosspad-mcp-server` exists (one GET for the latest version
