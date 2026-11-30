@@ -169,13 +169,13 @@ if (text.trim() !== "") {
 }
 doc.mcpServers = Object.assign({}, doc.mcpServers, { crosspad: entry });
 const out = JSON.stringify(doc, null, indent) + (text === "" || /\n$/.test(text) ? "\n" : "");
-fs.mkdirSync(path.dirname(real), { recursive: true });
 // Temp file next to the real file, then rename onto it: a crash or a full disk
 // leaves the original as it was. The mode of an existing file is kept; the temp
 // name is unique per run and only a temp file this run created is removed.
 const tmp = real + ".crosspad-tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8);
 let created = false;
 try {
+  fs.mkdirSync(path.dirname(real), { recursive: true });
   let mode = 0o644;
   try { mode = fs.statSync(real).mode & 0o7777; } catch {}
   const fd = fs.openSync(tmp, "wx", mode);
@@ -199,11 +199,16 @@ process.stdout.write(b);
 
 # Exit 0: no crosspad server and appending a table is valid; 1: one is there
 # (any of the TOML spellings); 2: the file cannot be read or has an inline
-# `mcp_servers = {...}` that an appended table would make invalid TOML.
+# `mcp_servers = {...}` that an appended table would make invalid TOML, or a
+# multi-line string next to mcp_servers (the reader does not track those).
 TOML_CHECK='
 const fs = require("fs");
 let t; try { t = fs.readFileSync(process.argv[1], "utf8"); } catch (e) { process.exit(e.code === "ENOENT" ? 0 : 2); }
 const SQ = String.fromCharCode(39), DQ = String.fromCharCode(34), MS = "mcp_servers";
+// The reader below works line by line and does not track multi-line strings:
+// a header-looking line inside one would be taken for a table. Refuse when the
+// file has such a string and talks about mcp_servers at all.
+if (t.includes(MS) && (t.includes(DQ + DQ + DQ) || t.includes(SQ + SQ + SQ))) process.exit(2);
 // Conservative on purpose: a false "already there" only makes setup refuse, a
 // false "absent" would append a table that breaks the user config.
 const strip = (l) => { let q = ""; for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === q) q = ""; } else if (c === SQ || c === DQ) q = c; else if (c === "#") return l.slice(0, i); } return l; };
@@ -262,7 +267,7 @@ write_toml() {
     echo "Not overwritten. Edit or remove the table yourself, then re-run."
     return 1
   elif [ "$rc" != "0" ]; then
-    echo "Cannot tell whether $cfg can take a new table safely (unreadable, or mcp_servers is written inline)."
+    echo "Cannot tell whether $cfg can take a new table safely (unreadable, mcp_servers written inline, or a multi-line string in it)."
     echo "Not changed. Add this by hand:"
     echo "$block"
     return 2

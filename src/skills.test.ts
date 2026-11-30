@@ -424,6 +424,45 @@ describe("setup.sh --client", () => {
     });
   });
 
+  describe("a config that cannot be edited safely is refused, not guessed at", () => {
+    for (const q of ['"""', "'''"]) {
+      it(`codex: a ${q} string in a file that mentions mcp_servers is refused (exit 2), byte for byte untouched`, () => {
+        const { home, run } = sandbox();
+        const cfg = join(home, clients.codex.file);
+        mkdirSync(dirname(cfg), { recursive: true });
+        // the header-looking line inside the string would reset a line-based reader's table state
+        const toml = `notes = ${q}\n[mcp_servers.crosspad]\n${q}\n[mcp_servers.other]\ncommand = "x"\n`;
+        writeFileSync(cfg, toml);
+        const r = run(setup, "--client", "codex", "--yes");
+        expect(r.status, r.stdout).toBe(2);
+        expect(r.stdout).toMatch(/Cannot tell whether .* can take a new table safely/);
+        expect(r.stdout).toMatch(/Not changed/);
+        expect(readFileSync(cfg, "utf8")).toBe(toml);
+      });
+    }
+    it("codex: a multi-line string in a file that never mentions mcp_servers still lets the table be appended", () => {
+      const { home, run } = sandbox();
+      const cfg = join(home, clients.codex.file);
+      mkdirSync(dirname(cfg), { recursive: true });
+      const toml = 'notes = """\nhello\n"""\n';
+      writeFileSync(cfg, toml);
+      expect(run(setup, "--client", "codex", "--yes").status).toBe(0);
+      expect(readFileSync(cfg, "utf8").startsWith(toml)).toBe(true);
+    });
+    it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("a JSON config whose directory cannot be created exits 2 with the script's message, not 1", () => {
+      const { home, run } = sandbox();
+      const parent = join(home, ".gemini");
+      mkdirSync(parent);
+      chmodSync(parent, 0o555); // .gemini/config cannot be created inside it
+      try {
+        const r = run(setup, "--client", "antigravity", "--yes");
+        expect(r.status, r.stdout + r.stderr).toBe(2);
+        expect(r.stdout).toMatch(/could not write .*mcp_config\.json/);
+        expect(r.stdout).toContain('"crosspad"');
+      } finally { chmodSync(parent, 0o755); }
+    });
+  });
+
   it("a symlinked JSON config stays a symlink and its target is the file that changes", () => {
     const { home, run } = sandbox();
     const cfg = join(home, clients.antigravity.file);
