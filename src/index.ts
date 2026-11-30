@@ -1709,24 +1709,34 @@ export function bearerMatches(header: string | string[] | undefined, token: stri
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-/** `host`, `host:port`, `[::1]:port` -> lower-case hostname without the port. */
+/**
+ * `host`, `host:port`, `[::1]:port` or a URL -> lower-case hostname without the
+ * port; "" for anything that cannot be a host name (it would never match).
+ */
 function bareHostname(value: string): string {
-  const v = value.trim().toLowerCase();
-  const bracketed = /^(\[[^\]]*\])(?::\d+)?$/.exec(v);
+  let v = value.trim().toLowerCase();
+  if (v.includes("://")) {
+    try { v = new URL(v).host; } catch { return ""; }
+  }
+  const bracketed = /^(\[[0-9a-f:.]+\])(?::\d+)?$/.exec(v);
   if (bracketed) return bracketed[1];
-  return v.replace(/:\d+$/, "");
+  v = v.replace(/:\d+$/, "");
+  return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(v) ? v : "";
 }
 
 /**
  * Host names accepted on /mcp, without a port (what hostHeaderValidation
  * compares): the loopback names plus `extra`, for a reverse proxy or tunnel
- * that forwards its public name in Host.
+ * that forwards its public name in Host. An entry that is not a host name is
+ * dropped with a warning on stderr.
  */
 export function httpAllowedHosts(extra: string[]): string[] {
   const out = ["127.0.0.1", "localhost", "[::1]"];
   for (const e of extra) {
+    if (e.trim() === "") continue;
     const h = bareHostname(e);
-    if (h && !out.includes(h)) out.push(h);
+    if (!h) console.error(`crosspad-mcp: ignoring allowed host ${JSON.stringify(e)}: not a host name`);
+    else if (!out.includes(h)) out.push(h);
   }
   return out;
 }

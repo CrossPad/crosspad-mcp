@@ -452,6 +452,8 @@ describe("--http is loopback + bearer only (S1, spec §3.6/§4.3)", () => {
     expect(httpAllowedHosts([])).toEqual(["127.0.0.1", "localhost", "[::1]"]);
     expect(httpAllowedHosts([" Bench.Example.org ", "bench.example.org:443", "", "localhost", "other.example"]))
       .toEqual(["127.0.0.1", "localhost", "[::1]", "bench.example.org", "other.example"]);
+    expect(httpAllowedHosts(["https://Bench.Example.org:8443/mcp", "http://[::1]:3000/", "a b", "x/y"]))
+      .toEqual(["127.0.0.1", "localhost", "[::1]", "bench.example.org"]);
   });
 
   it("parses --http-allowed-host twice and the env list", () => {
@@ -496,6 +498,7 @@ const raw = (srv: HttpServer, opts: { method?: string; path?: string; headers?: 
     req.on("error", reject);
     req.end(opts.body ?? (opts.method === "GET" || opts.method === "DELETE" ? undefined : INIT_2025));
   });
+const noCors = (r: Raw) => expect(r.headers["access-control-allow-origin"]).toBeUndefined();
 const authed = (extra: Record<string, string> = {}) => ({ authorization: `Bearer ${TOKEN}`, ...extra });
 
 describe("HTTP transport: checks in front of the MCP handler", () => {
@@ -565,6 +568,25 @@ describe("HTTP transport: checks in front of the MCP handler", () => {
     expect((await raw(await listen(), { headers: authed({ origin: "https://bench.example.org" }) })).status).toBe(403);
   });
 
+  it("never grants CORS: not on 200, 401, 403 or 404", async () => {
+    const srv = await listen();
+    const ok = await raw(srv, { headers: authed({ origin: "http://localhost:5173" }) });
+    expect(ok.status).toBe(200);
+    noCors(ok);
+    const unauthorised = await raw(srv, { headers: { origin: "http://localhost:5173" } });
+    expect(unauthorised.status).toBe(401);
+    noCors(unauthorised);
+    const foreign = await raw(srv, { headers: authed({ origin: "http://evil.example" }) });
+    expect(foreign.status).toBe(403);
+    noCors(foreign);
+    const wrongHost = await raw(srv, { headers: authed({ host: "evil.example", origin: "http://localhost:5173" }) });
+    expect(wrongHost.status).toBe(403);
+    noCors(wrongHost);
+    const missing = await raw(srv, { path: "/nope", headers: { origin: "http://localhost:5173" } });
+    expect(missing.status).toBe(404);
+    noCors(missing);
+  });
+
   it("serves a 2025 initialize statelessly: no session id", async () => {
     const srv = await listen();
     const res = await raw(srv, { headers: authed() });
@@ -600,6 +622,25 @@ describe("HTTP transport: MCP round trips with the SDK client", () => {
       expect(sessionHeaders.length).toBeGreaterThan(0);
       expect(sessionHeaders.every((h) => h === null)).toBe(true);
       expect(era === "modern" ? c.getNegotiatedProtocolVersion() === "2026-07-28" : c.getNegotiatedProtocolVersion() !== "2026-07-28").toBe(true);
+    } finally { await c.close(); }
+  });
+
+  it("a modern client that declares elicitation gets the form over HTTP; an accept runs the write once", async () => {
+    const srv = await listen();
+    const asked: unknown[] = [];
+    const c = clientFor("modern", { elicitation: {} });
+    c.setRequestHandler("elicitation/create", async (r) => { asked.push(r); return { action: "accept", content: { confirm: true } }; });
+    const t = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${portOf(srv)}/mcp`), {
+      requestInit: { headers: { authorization: `Bearer ${TOKEN}` } },
+    } as never);
+    await c.connect(t);
+    traceWriteSpy.mockClear();
+    try {
+      const res = await c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE }) as any;
+      expect(c.getNegotiatedProtocolVersion()).toBe("2026-07-28");
+      expect(asked).toHaveLength(1);
+      expect(res.isError).toBeFalsy();
+      expect(traceWriteSpy).toHaveBeenCalledTimes(1);
     } finally { await c.close(); }
   });
 

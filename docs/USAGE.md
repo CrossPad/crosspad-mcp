@@ -436,12 +436,13 @@ Repos are discovered dynamically — only repos that exist on disk appear in too
 
 **stdio (default)** — `npx crosspad-mcp-server`. Standard MCP transport for Claude Code / Claude Desktop / IDE plugins.
 
-**HTTP (`--http <port>`)** — `npx crosspad-mcp-server --http 3000`. Exposes a Streamable HTTP endpoint at `http://localhost:<port>/mcp` for remote dev boxes or browser-based MCP clients. Stateful sessions (`Mcp-Session-Id` header echoed after `initialize`). One transport, multi-session multiplexed internally.
+**HTTP (`--http <port>`)** — `npx crosspad-mcp-server --http 3000`. Exposes a Streamable HTTP endpoint at `http://127.0.0.1:<port>/mcp` (loopback only, `Authorization: Bearer $CROSSPAD_MCP_TOKEN` required). Stateless: both protocol eras are served, each request by a fresh server instance, and no `Mcp-Session-Id` is issued. Behind a TLS-terminating proxy, name its public host with `--http-allowed-host <name>` or `CROSSPAD_MCP_ALLOWED_HOSTS`; see the README's Transport section.
 
 ```bash
 # Minimal HTTP smoke test:
 npx crosspad-mcp-server --http 3000
 curl -X POST http://localhost:3000/mcp \
+  -H "Authorization: Bearer $CROSSPAD_MCP_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"x","version":"0"}}}'

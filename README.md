@@ -116,9 +116,12 @@ repositories on the machine they run on, so the listener is locked down:
 - A `Host` header that is not an allowed name is refused with 403, and so is any
   `Origin` header that is not one (MCP clients send none; browsers always do).
 - Both protocol eras are served, and there are no HTTP sessions: every request is
-  answered by a fresh server instance and no `Mcp-Session-Id` is issued. A
-  dangerous action (flash, trace write) cannot ask the client a question
-  mid-request over HTTP, so it returns a one-time confirmation token for
+  answered by a fresh server instance and no `Mcp-Session-Id` is issued.
+  Confirmation of a dangerous action (flash, trace write) depends on the era.
+  A 2026-07-28 client that declares elicitation gets the confirmation form: the
+  server answers `input_required` and the client's retried request carries the
+  answer, so nothing is sent from the server unasked. A 2025 client cannot be
+  asked mid-request without a session, so it gets a one-time token for
   `crosspad_confirm` instead.
 
 **HTTPS and remote use.** The server speaks plain HTTP on loopback. For a remote
