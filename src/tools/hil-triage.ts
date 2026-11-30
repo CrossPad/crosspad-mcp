@@ -252,7 +252,7 @@ export function registerHilTriageTool(server: McpServer, ctx: ToolContext): Regi
     TOOL,
     {
       title: "Triage a HIL report (advisory, via TypeSafe)",
-      description: "Advisory second opinion on a finished HIL report: classifies the cause as firmware_regression / bench_environment / known_baseline / inconclusive with a probability distribution, and says whether the exit code's attribution agrees with the evidence and whether the board reset unexpectedly. The exit code stays the verdict. Takes the report.json path or a finished crosspad_hil_run task. Sends the report's summary, error, data and the console tail to api.typesafe.ai (needs TYPESAFE_API_KEY in the server's environment); touches nothing on the board or the host.",
+      description: "Advisory second opinion on a finished HIL report: classifies the cause as firmware_regression, bench_environment, known_baseline or inconclusive. The class comes with a probability distribution, and the reply says whether the exit code's attribution agrees with the evidence and whether the board reset unexpectedly. The exit code stays the verdict. Takes the report.json path or a finished crosspad_hil_run task. Sends the report's summary, error, data and the console tail to api.typesafe.ai (needs TYPESAFE_API_KEY in the server's environment); touches nothing on the board or the host.",
       inputSchema: InputShape,
       outputSchema: O_HilTriage,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },

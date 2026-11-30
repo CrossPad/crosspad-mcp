@@ -211,7 +211,7 @@ export function registerDiagnoseCrashTool(server: McpServer, ctx: ToolContext): 
     DIAG,
     {
       title: "Explain a crash",
-      description: "[ESP HW] Diagnose a CrossPad panic in one call: reset reason, panic registers, the backtrace decoded to source lines against the ELF of the build actually flashed, the heap after the restart and the surrounding console lines as a link. Point it at a log file, an open console handle or a device (it listens briefly). Read the frames from the bottom up: the deepest CrossPad frame, not the LVGL ones above it, is where to look. Tells PANIC/WDT/BROWNOUT faults apart from ordinary restarts.",
+      description: "[ESP HW] Diagnose a CrossPad panic in one call: reset reason, panic registers, decoded backtrace, heap after the restart and the console lines around it. The backtrace is decoded to source lines against the ELF of the build actually flashed, and the surrounding console lines come as a link. Point it at a log file, an open console handle or a device (it listens briefly). Read the frames from the bottom up: the deepest CrossPad frame, not the LVGL ones above it, is where to look. Tells PANIC/WDT/BROWNOUT faults apart from ordinary restarts.",
       inputSchema: z.object({
               device: z.string().optional().describe("Listen on this board's console for a moment"),
               console_handle: z.string().optional().describe("Use an already-open console (con_N) — it has the history"),

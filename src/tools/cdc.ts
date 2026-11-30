@@ -193,7 +193,7 @@ export function registerCdcTool(server: McpServer, ctx: ToolContext): Registered
   return server.registerTool(
     TOOL_NAME,
     {
-      description: "[ESP HW] Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the crosspad-hil daemon: apps, kits, pads, encoder, LEDs, memory, audio tasks, BLE, system, plus `raw` for any literal command line. Typed verbs return parsed objects; raw returns the line, a best-effort parse and more_lines (the lines the reply continues on, e.g. COREDUMP_INFO bt:/exc:, RESET_LOG rows). `action` picks the operation inside a verb family (listed on that parameter). system bootloader_request / stm_dfu are danger tier and need confirmation. To drive the UI use crosspad_ui; USB profile switches go through crosspad_usb_mode, not raw USB_AUDIO. No CDC exists in the audio USB profile.",
+      description: "[ESP HW] Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the crosspad-hil daemon and return the parsed replies. The verb families are apps, kits, pads, encoder, LEDs, memory, audio tasks, BLE and system, plus `raw` for any literal command line. Typed verbs return parsed objects; raw returns the line, a best-effort parse and more_lines (the lines the reply continues on, e.g. COREDUMP_INFO bt:/exc:, RESET_LOG rows). `action` picks the operation inside a verb family (listed on that parameter). system bootloader_request / stm_dfu are danger tier and need confirmation. To drive the UI use crosspad_ui; USB profile switches go through crosspad_usb_mode, not raw USB_AUDIO. No CDC exists in the audio USB profile.",
       inputSchema: CdcInputShape,
       outputSchema: O_Cdc,
       annotations: annotationsFor(tierOf(TOOL_NAME, { verb: "pad", action: "press" })),

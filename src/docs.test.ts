@@ -118,6 +118,26 @@ describe("docs/USAGE.md tool reference", () => {
     const generated = renderToolTables(await listServerTools());
     expect(extractBlock(read("docs/USAGE.md"))).toBe(generated);
   });
+
+  it("the first sentence of every tool description says what it does in 60-180 characters", async () => {
+    const tools = await listServerTools();
+    expect(tools).toHaveLength(52);
+    const off = tools.map((t) => ({ name: t.name, n: firstSentence(t.description ?? "").length })).filter((t) => t.n < 60 || t.n > 180);
+    expect(off).toEqual([]);
+  });
+
+  it("the descriptions that name what they accept match the code", async () => {
+    const by = new Map((await listServerTools()).map((t) => [t.name, t.description ?? ""]));
+    // force never overrides the two refusals UNFORCEABLE_BLOCKERS lists
+    expect(by.get("crosspad_flash")).toMatch(/except the port-role refusal \(PORT_ROLE\) and the no-board refusal \(NO_BOARD\)/);
+    // the scenario names ride near the top, after the first sentence
+    const hil = by.get("crosspad_hil_run") ?? "";
+    const rest = hil.slice(firstSentence(hil).length, firstSentence(hil).length + 300);
+    for (const name of ["smoke", "stability", "rt_glitch", "app_churn", "kit_churn"]) expect(rest).toContain(name);
+    // crosspad_log's target enum is pc | idf
+    expect(by.get("crosspad_log")).toContain("target='pc'");
+    expect(by.get("crosspad_log")).toContain("target='idf'");
+  });
 });
 
 describe("links", () => {

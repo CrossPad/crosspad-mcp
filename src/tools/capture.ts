@@ -192,7 +192,7 @@ export function registerAnalyzeTool(server: McpServer, ctx: ToolContext): Regist
     ANALYZE,
     {
       title: "Analyse a recording",
-      description: "Analyze a recorded WAV offline (no hardware): onset (did the hits land, and when; pass the times you played as `expected`), click (glitches in the render), silence (is this path dead), multitone (does the loopback reproduce the tones), velocity (does loudness track velocity), psd (spectral content and sidebands). Pair it with crosspad_capture to check that what you played came out.",
+      description: "Analyze a recorded WAV offline (no hardware) with the check you pick, and return what it measured. The checks are onset (did the hits land, and when; pass the times you played as `expected`), click (glitches in the render), silence (is this path dead), multitone (does the loopback reproduce the tones), velocity (does loudness track velocity) and psd (spectral content and sidebands). Pair it with crosspad_capture to check that what you played came out.",
       inputSchema: z.object({
               kind: z.enum(KINDS).describe("What question to ask of the recording"),
               wav: z.string().describe("Path to the WAV, as returned by crosspad_capture stop"),

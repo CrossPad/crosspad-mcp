@@ -31,36 +31,36 @@ left out is a protocol error.
 ### `core`
 | Tool | Needs | Tier | What it does |
 |---|---|---|---|
-| `crosspad_devices` | ESP HW | read | List the CrossPad boards connected over USB, via the crosspad-hil daemon: id (dev_xxxx, stable per USB serial), usb_mode (default\|audio\|bootloader\|unknown), every port role (cdc, console = STM VCP, esp_midi, stm_midi, uac2, bootloader) and `kind` ('esp-native' = rev &lt;2.0, ESP32-S3 native USB; 'stm-bridge' = rev 2.0, STM32 composite CDC+MIDI). |
-| `crosspad_doctor` | — | read | Environment doctor for the CrossPad toolchain and bench: host checks (hil_python interpreter, crosspad-hil version against what this server needs, platform-idf and crosspad-pc roots, ESP-IDF env, per-revision build dirs and firmware age, simulator binary staleness), daemon checks (udev/dialout, port locks with holder PID and purpose, rtmidi/ALSA/sounddevice) and the daemon itself (uptime, ops served, open handles, ALSA clients, fds). |
-| `crosspad_snapshot` | ESP HW \| PC sim | read | One-call state snapshot of the board or the simulator (~300 tokens): apps {running, available}, ui {focus {ref,label}, group [{ref,label}], drawer, theme, app}, kit, leds, pads, mem, ble, console counters. |
-| `crosspad_build` | PC \| ESP \| STM HW | by action | Build CrossPad firmware or the simulator for one platform: 'pc' = CMake + Ninja host simulator (picks the MSVC env on Windows); 'idf' = idf.py build of the ESP32-S3 firmware (sources the IDF env, auto-fullcleans when new apps appear, passes -B build_&lt;rev&gt; -DSDKCONFIG=sdkconfig.&lt;rev&gt; for the board revision from tools/crosspad_board.py, refuses if no revision is known); 'stm' = CMake + Ninja + arm-none-eabi for the STM32G0 (CrossPad r20) via CMakePresets, output build/&lt;preset&gt;/CrossPad_STM32_r20.elf. |
-| `crosspad_flash` | ESP HW \| STM HW | danger | Flash firmware to a CrossPad board. |
-| `crosspad_repo_status` | — | read | Git status across all detected CrossPad repos in one call: branch, HEAD, dirty files and submodule sync state of crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules. |
+| `crosspad_devices` | ESP HW | read | List the CrossPad boards connected over USB, via the crosspad-hil daemon, with each board's id, USB mode, port roles and kind. |
+| `crosspad_doctor` | — | read | Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. |
+| `crosspad_snapshot` | ESP HW \| PC sim | read | One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory, BLE and console counters. |
+| `crosspad_build` | PC \| ESP \| STM HW | by action | Build CrossPad firmware or the simulator for one platform ('pc', 'idf' or 'stm'), streaming progress and returning parsed errors and warnings. |
+| `crosspad_flash` | ESP HW \| STM HW | danger | Flash firmware to a CrossPad board (ESP over OTA or UART, STM32 over SWD or DFU) after a preflight and a confirmation. |
+| `crosspad_repo_status` | — | read | Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. |
 | `crosspad_task` | — | by action | Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). |
 | `crosspad_confirm` | — | stimulus | Run the action a crosspad_* tool answered with outcome="confirmation_required" (a flash, an SWD write, a bootloader request), given its token and summary copied from that result. |
-| `crosspad_bench_claim` | ESP HW \| STM HW | mutate-host | Claim the shared CrossPad bench before any hardware call. |
+| `crosspad_bench_claim` | ESP HW \| STM HW | mutate-host | Claim the shared CrossPad bench before any hardware call; the reply says whether the lease is granted or your place in the queue. |
 | `crosspad_bench_release` | ESP HW \| STM HW | mutate-host | Give the shared CrossPad bench back after crosspad_bench_claim, recording the firmware you left on it (firmware_left). |
 | `crosspad_bench_status` | — | read | Who holds the shared CrossPad bench, until when, who is queued, what firmware the last holder left on it, and the recent history (releases, expiries, forced overrides). |
 
 ### `device`
 | Tool | Needs | Tier | What it does |
 |---|---|---|---|
-| `crosspad_cdc` | ESP HW | by action | Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the crosspad-hil daemon: apps, kits, pads, encoder, LEDs, memory, audio tasks, BLE, system, plus `raw` for any literal command line. |
+| `crosspad_cdc` | ESP HW | by action | Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the crosspad-hil daemon and return the parsed replies. |
 | `crosspad_console` | ESP HW | by action | Read the STM32-bridge console of a CrossPad (boot log, panics, PerfMon) through the crosspad-hil daemon. |
-| `crosspad_ui` | ESP HW | stimulus | Drive the CrossPad's on-screen UI by snapshot refs: focus ref=e&lt;i&gt; moves the encoder focus to that group entry, press clicks the encoder, rotate turns it, back is the app's own Back, start_app name opens an app, stop_app closes it and rebuilds the launcher. |
+| `crosspad_ui` | ESP HW | stimulus | Drive the CrossPad's on-screen UI by snapshot refs and return a fresh snapshot after each action. |
 | `crosspad_midi` | PC sim \| ESP HW | stimulus | Send MIDI to a CrossPad board (target='device', through the crosspad-hil daemon) or to the running PC simulator (target='sim', over its TCP remote control). |
 | `crosspad_usb_mode` | ESP HW | by action | Read or switch the CrossPad's USB profile through the crosspad-hil daemon. |
-| `crosspad_audio_route` | ESP HW | by action | Read or set the runtime audio routing of a CrossPad (ES8388 codecs: ADC inputs, DAC outputs, volumes, mutes) over USB MIDI SysEx (CROSSPAD_CMD_AUDIO_ROUTE 0x1D) through the crosspad-hil daemon; works in both USB profiles. |
-| `crosspad_diagnose_crash` | ESP HW | read | Diagnose a CrossPad panic in one call: reset reason, panic registers, the backtrace decoded to source lines against the ELF of the build actually flashed, the heap after the restart and the surrounding console lines as a link. |
+| `crosspad_audio_route` | ESP HW | by action | Read or set the runtime audio routing of a CrossPad (the ES8388 codecs' inputs, outputs, volumes and mutes) over USB MIDI SysEx. |
+| `crosspad_diagnose_crash` | ESP HW | read | Diagnose a CrossPad panic in one call: reset reason, panic registers, decoded backtrace, heap after the restart and the console lines around it. |
 
 ### `hil`
 | Tool | Needs | Tier | What it does |
 |---|---|---|---|
 | `crosspad_hil_run` | ESP HW | by action | Run a hardware-in-the-loop (HIL) test scenario on a real CrossPad board; these are the firmware test suite (there are no firmware unit tests). |
-| `crosspad_hil_triage` | — | read | Advisory second opinion on a finished HIL report: classifies the cause as firmware_regression / bench_environment / known_baseline / inconclusive with a probability distribution, and says whether the exit code's attribution agrees with the evidence and whether the board reset unexpectedly. |
+| `crosspad_hil_triage` | — | read | Advisory second opinion on a finished HIL report: classifies the cause as firmware_regression, bench_environment, known_baseline or inconclusive. |
 | `crosspad_capture` | ESP HW | stimulus | Record the audio a CrossPad plays, through its own UAC2 endpoint (one cable, no external interface). |
-| `crosspad_analyze` | — | read | Analyze a recorded WAV offline (no hardware): onset (did the hits land, and when; pass the times you played as `expected`), click (glitches in the render), silence (is this path dead), multitone (does the loopback reproduce the tones), velocity (does loudness track velocity), psd (spectral content and sidebands). |
+| `crosspad_analyze` | — | read | Analyze a recorded WAV offline (no hardware) with the check you pick, and return what it measured. |
 | `crosspad_stimulus` | ESP HW | stimulus | Play the CrossPad's pads from the host: a rate across a pad set, or a pattern with real timings ({t_ms, pad, vel, gate_ms}) to play something. |
 | `crosspad_ble` | ESP HW | stimulus | Talk to the CrossPad's BLE MIDI from this machine's Bluetooth radio: scan, connect, send notes, listen to what the board sends and measure round-trip latency. |
 
@@ -70,20 +70,20 @@ left out is a protocol error.
 | `crosspad_run` | PC | stimulus | Launch the built PC simulator (crosspad-pc) in the background. |
 | `crosspad_kill` | PC sim | stimulus | Stop one PC simulator: the process listening on the control port (`port`, default 19840 / CROSSPAD_REMOTE_PORT) or the exact `pid`. |
 | `crosspad_check` | PC | read | Check whether the PC simulator build is current: detects a stale exe, new sources missing from the build system and dirty submodules. |
-| `crosspad_screenshot` | PC sim | read | Screenshot of the running PC simulator (PNG). |
+| `crosspad_screenshot` | PC sim | read | Screenshot of the running PC simulator as a PNG, saved to disk or, with return_inline, returned as an image block; the whole window or the 320x240 LCD. |
 | `crosspad_input` | PC sim | stimulus | Send one input event to the running PC simulator (crosspad_run first): pad_press / pad_release, encoder_rotate / encoder_press / encoder_release, click, drag, key. |
-| `crosspad_stats` | PC sim | read | Read runtime state from the running PC simulator. |
+| `crosspad_stats` | PC sim | read | Read runtime state from the running PC simulator: pad state, capabilities, heap and apps (view='stats'), or the top bar's state (view='top_bar'). |
 | `crosspad_settings_get` | PC sim | read | Read settings from the running PC simulator (all, or one category). |
-| `crosspad_settings_set` | PC sim | mutate-host | Write one setting on the running PC simulator. |
+| `crosspad_settings_set` | PC sim | mutate-host | Write one setting on the running PC simulator by key and return the key and the value it now holds. |
 | `crosspad_test_run` | PC | stimulus | Build and run the Catch2 test suite of crosspad-pc: configures cmake with BUILD_TESTING=ON, parses the output into passed/failed counts and errors, supports filter and list_only. |
-| `crosspad_log` | PC \| ESP HW | read | Capture a log: target='pc' spawns the built simulator, captures its stdout/stderr and kills it (uses timeout_seconds, max_lines; `port` and `filter` must be omitted); target='idf' reads the serial output of a connected ESP32-S3 via pyserial, no TTY needed (uses port, auto-detected when omitted, timeout_seconds, max_lines, filter as a case-insensitive substring, reset_to_boot). |
+| `crosspad_log` | PC \| ESP HW | read | Capture a log from the PC simulator (target='pc') or from a connected ESP32-S3's serial output (target='idf'), and return the captured lines. |
 
 ### `code`
 | Tool | Needs | Tier | What it does |
 |---|---|---|---|
 | `crosspad_docs_search` | — | read | Search the CrossPad prose (crosspad-docs, the BSP guides, the bundled skill pages) and return the matching sections rather than whole pages. |
-| `crosspad_architecture` | — | read | Explore the crosspad-core abstraction layer. |
-| `crosspad_symbol` | — | read | Compiler-backed symbol intelligence via clangd over the project's compile_commands.json: `references` (who calls this), `implementations` (what overrides this virtual), `hover` (resolved type and doc comment), `call_hierarchy` (incoming callers), `definition`, `document_symbols` (outline of one file). |
+| `crosspad_architecture` | — | read | Explore the crosspad-core abstraction layer: list its interfaces, find their implementations across all repos, or list the Capability flags per platform. |
+| `crosspad_symbol` | — | read | Compiler-backed symbol intelligence via clangd: references, implementations, hover, call hierarchy, definition and a file's symbol outline. |
 | `crosspad_search_symbols` | — | read | Search symbol DEFINITIONS (classes, functions, macros, enums, typedefs) across the CrossPad repos via git grep. |
 | `crosspad_list_interfaces` | — | read | List the crosspad-core interfaces (I*-prefixed classes in crosspad-core/include/crosspad/). |
 | `crosspad_interface_implementations` | — | read | Find the classes implementing a crosspad-core interface across the CrossPad repos: className, file path, platform. |
@@ -103,8 +103,8 @@ left out is a protocol error.
 | `crosspad_apps` | — | by action | Manage CrossPad apps from the crosspad-apps registry (git submodules under components/). |
 | `crosspad_apps_list` | — | read | List apps from the crosspad-apps registry with their installation status across all detected platform repos. |
 | `crosspad_apps_install` | — | mutate-host | Install an app from the crosspad-apps registry as a git submodule. |
-| `crosspad_apps_remove` | — | mutate-host | Remove an installed app submodule from a platform repo. |
-| `crosspad_apps_update` | — | mutate-host | Update one or all installed apps on a platform. |
+| `crosspad_apps_remove` | — | mutate-host | Remove an installed app submodule from a platform repo and return the app manager's output, with a reminder to fullclean before the next build. |
+| `crosspad_apps_update` | — | mutate-host | Update one installed app, or all installed apps, on a platform and return the app manager's output. |
 | `crosspad_apps_sync` | — | mutate-host | Sync a platform's apps.json manifest with the existing submodules (rebuilds the manifest from disk state). |
 
 ### `trace`

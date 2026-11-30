@@ -516,7 +516,7 @@ const PlatformPcOnly = z.enum(["pc"]).default("pc").describe("Platform — curre
 registerLegacy(
   "crosspad_build",
   {
-    description: "[PC | ESP | STM HW] Build CrossPad firmware or the simulator for one platform: 'pc' = CMake + Ninja host simulator (picks the MSVC env on Windows); 'idf' = idf.py build of the ESP32-S3 firmware (sources the IDF env, auto-fullcleans when new apps appear, passes -B build_<rev> -DSDKCONFIG=sdkconfig.<rev> for the board revision from tools/crosspad_board.py, refuses if no revision is known); 'stm' = CMake + Ninja + arm-none-eabi for the STM32G0 (CrossPad r20) via CMakePresets, output build/<preset>/CrossPad_STM32_r20.elf. Parses errors and warnings and streams progress. Mode support: incremental and clean = all platforms; reconfigure = PC and STM; fullclean = IDF only.",
+    description: "[PC | ESP | STM HW] Build CrossPad firmware or the simulator for one platform ('pc', 'idf' or 'stm'), streaming progress and returning parsed errors and warnings. 'pc' = CMake + Ninja host simulator (picks the MSVC env on Windows); 'idf' = idf.py build of the ESP32-S3 firmware (sources the IDF env, auto-fullcleans when new apps appear, passes -B build_<rev> -DSDKCONFIG=sdkconfig.<rev> for the board revision from tools/crosspad_board.py, refuses if no revision is known); 'stm' = CMake + Ninja + arm-none-eabi for the STM32G0 (CrossPad r20) via CMakePresets, output build/<preset>/CrossPad_STM32_r20.elf. Mode support: incremental and clean = all platforms; reconfigure = PC and STM; fullclean = IDF only.",
     inputSchema: {
       platform: BuildPlatform,
       mode: z.enum(["incremental", "clean", "fullclean", "reconfigure"])
@@ -632,7 +632,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_log",
   {
-    description: "[PC | ESP HW] Capture a log: target='pc' spawns the built simulator, captures its stdout/stderr and kills it (uses timeout_seconds, max_lines; `port` and `filter` must be omitted); target='idf' reads the serial output of a connected ESP32-S3 via pyserial, no TTY needed (uses port, auto-detected when omitted, timeout_seconds, max_lines, filter as a case-insensitive substring, reset_to_boot). Defaults are on the parameters.",
+    description: "[PC | ESP HW] Capture a log from the PC simulator (target='pc') or from a connected ESP32-S3's serial output (target='idf'), and return the captured lines. target='pc' spawns the built simulator, captures its stdout/stderr and kills it (uses timeout_seconds, max_lines; `port` and `filter` must be omitted); target='idf' reads the serial output of a connected ESP32-S3 via pyserial, no TTY needed (uses port, auto-detected when omitted, timeout_seconds, max_lines, filter as a case-insensitive substring, reset_to_boot). Defaults are on the parameters.",
     inputSchema: {
       target: z.enum(["pc", "idf"]).describe("'pc' = run+capture sim binary (uses timeout_seconds?,max_lines? — port/filter MUST be omitted); 'idf' = read serial from connected ESP device (uses port?,timeout_seconds?,max_lines?,filter?,reset_to_boot?)."),
       port: Port.optional().describe("idf only. Serial port path. Auto-detected if omitted; required when multiple devices connected. MUST be omitted for target=pc."),
@@ -1023,7 +1023,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_screenshot",
   {
-    description: "[PC sim] Screenshot of the running PC simulator (PNG). By default it is saved under <crosspad-pc>/screenshots/ and the reply carries metadata and file_path; set `return_inline` to see the image (it comes back as an image block). The reply carries `lcd_origin` [x, y] and `scale`, where the 320x240 panel sits in the image: a pixel (px, py) of a region='full' capture is LCD coordinate ((px - x) / scale, (py - y) / scale), what crosspad_input action=click takes by default; a region='lcd' capture is already in LCD space (origin [0, 0]).",
+    description: "[PC sim] Screenshot of the running PC simulator as a PNG, saved to disk or, with return_inline, returned as an image block; the whole window or the 320x240 LCD. By default it is saved under <crosspad-pc>/screenshots/ and the reply carries metadata and file_path; set `return_inline` to see the image (it comes back as an image block). The reply carries `lcd_origin` [x, y] and `scale`, where the 320x240 panel sits in the image: a pixel (px, py) of a region='full' capture is LCD coordinate ((px - x) / scale, (py - y) / scale), what crosspad_input action=click takes by default; a region='lcd' capture is already in LCD space (origin [0, 0]).",
     inputSchema: {
       filename: z.string().optional()
         .describe("Custom filename (saved under <crosspad-pc>/screenshots/). Default: screenshot_<timestamp>.png. Ignored when return_inline=true."),
@@ -1154,7 +1154,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_stats",
   {
-    description: "[PC sim] Read runtime state from the running PC simulator. view='stats' (default): pad state, capabilities, heap, registered apps, active pad logic. view='top_bar': which of the transport/status bars is the page, the row's scroll, the drawer, where the encoder's focus is and the last screen-wide swipe; the read-back for crosspad_input action=drag.",
+    description: "[PC sim] Read runtime state from the running PC simulator: pad state, capabilities, heap and apps (view='stats'), or the top bar's state (view='top_bar'). view='stats' (default): pad state, capabilities, heap, registered apps, active pad logic. view='top_bar': which of the transport/status bars is the page, the row's scroll, the drawer, where the encoder's focus is and the last screen-wide swipe; the read-back for crosspad_input action=drag.",
     inputSchema: {
       view: z.enum(["stats", "top_bar"]).default("stats")
         .describe("Which state to read."),
@@ -1207,7 +1207,7 @@ const settingsGetTool = registerLegacy(
 registerLegacy(
   "crosspad_settings_set",
   {
-    description: "[PC sim] Write one setting on the running PC simulator.",
+    description: "[PC sim] Write one setting on the running PC simulator by key and return the key and the value it now holds. The key is a flat name or a dotted category.field; use crosspad_settings_get to discover valid keys. It fails when the simulator is not running.",
     inputSchema: {
       key: z.string().min(1)
         .describe("Setting key. Either a flat name ('lcd_brightness') or dotted category.field ('keypad.eco_mode', 'vibration.enable'). Use crosspad_settings_get to discover valid keys."),
@@ -1228,7 +1228,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_repo_status",
   {
-    description: "Git status across all detected CrossPad repos in one call: branch, HEAD, dirty files and submodule sync state of crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules.",
+    description: "Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. It covers crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules.",
     inputSchema: {},
     outputSchema: O_RepoStatus,
     annotations: ANN_READ_ONLY,
@@ -1409,7 +1409,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_apps_remove",
   {
-    description: "Remove an installed app submodule from a platform repo. Delegates to app_manager.py.",
+    description: "Remove an installed app submodule from a platform repo and return the app manager's output, with a reminder to fullclean before the next build. Delegates to app_manager.py.",
     inputSchema: {
       platform: Platform,
       app_name: AppName,
@@ -1426,7 +1426,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_apps_update",
   {
-    description: "Update one or all installed apps on a platform. Supply exactly one of `app_name` (a single app) or `update_all=true` (every installed app); both or neither is an error.",
+    description: "Update one installed app, or all installed apps, on a platform and return the app manager's output. Supply exactly one of `app_name` (a single app) or `update_all=true` (every installed app); both or neither is an error.",
     inputSchema: {
       platform: Platform,
       app_name: AppName.optional().describe("App ID (e.g. 'metronome') to update one app. Mutually exclusive with update_all=true."),

@@ -172,7 +172,7 @@ export function registerSnapshotTool(server: McpServer, ctx: ToolContext): Regis
   return server.registerTool(
     TOOL_NAME,
     {
-      description: "[ESP HW | PC sim] One-call state snapshot of the board or the simulator (~300 tokens): apps {running, available}, ui {focus {ref,label}, group [{ref,label}], drawer, theme, app}, kit, leds, pads, mem, ble, console counters. Refs `e<i>` are ENC_GROUP indices for crosspad_ui focus; any UI action invalidates them and the next snapshot re-mints them. diff_from=<snapshot_id> adds `changed`. target=sim maps the simulator's stats onto the same shape (ui is null).",
+      description: "[ESP HW | PC sim] One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory, BLE and console counters. The fields are apps {running, available}, ui {focus {ref,label}, group [{ref,label}], drawer, theme, app}, kit, leds, pads, mem, ble, console counters. Refs `e<i>` are ENC_GROUP indices for crosspad_ui focus; any UI action invalidates them and the next snapshot re-mints them. diff_from=<snapshot_id> adds `changed`. target=sim maps the simulator's stats onto the same shape (ui is null).",
       inputSchema: SnapshotInputShape,
       outputSchema: O_Snapshot,
       annotations: annotationsFor(tierOf(TOOL_NAME, {})),

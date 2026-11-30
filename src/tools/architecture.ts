@@ -295,7 +295,7 @@ export function registerArchitectureTool(server: McpServer, _ctx: ToolContext): 
     ARCHITECTURE_TOOL,
     {
       title: "Inspect the CrossPad abstraction layer",
-      description: "Explore the crosspad-core abstraction layer. action=interfaces lists the I*-prefixed interfaces in crosspad-core/include/crosspad/; action=implementations finds every class implementing one, across all repos, with its platform (run interfaces first if you do not know the exact name); action=capabilities lists the Capability enum flags and which each platform sets. For symbols that are not interfaces, use crosspad_search_symbols.",
+      description: "Explore the crosspad-core abstraction layer: list its interfaces, find their implementations across all repos, or list the Capability flags per platform. action=interfaces lists the I*-prefixed interfaces in crosspad-core/include/crosspad/; action=implementations finds every class implementing one, across all repos, with its platform (run interfaces first if you do not know the exact name); action=capabilities lists the Capability enum flags and which each platform sets. For symbols that are not interfaces, use crosspad_search_symbols.",
       inputSchema: ArchitectureInputShape,
       outputSchema: O_Architecture,
       annotations: annotationsFor(tierOf(ARCHITECTURE_TOOL, {})),
