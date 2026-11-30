@@ -4,7 +4,7 @@ import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   _setUpdateForTest, checkForUpdate, fetchLatestFromRegistry, ciSet, inNpxCache, installKind, isNewer, isSafePath, quote, markNoticeSent,
-  pendingUpdateNotice, startUpdateCheck, updateInstructions,
+  pendingUpdateNotice, startUpdateCheck, updateInstructions, commandPath,
 } from "./update-check.js";
 
 const NOW = Date.parse("2026-11-30T12:00:00Z");
@@ -328,6 +328,18 @@ describe("quoting and length of the instruction", () => {
       // beyond the separator we write ourselves, nothing shell-active
       expect(out.replace("git pull && npm ci && npm run build", "").replace("server's", "")).not.toMatch(/[$`%;|&"']/);
     }
+  });
+
+  it("a path that ends in a separator never leaves a quote swallowed", () => {
+    // `--prefix "X:\"` would read \" as an escaped quote
+    expect(isSafePath("X:\\")).toBe(false);
+    expect(isSafePath("C:\\tools\\")).toBe(false);
+    expect(commandPath("X:\\")).toBeNull();
+    expect(commandPath("C:\\tools\\")).toBeNull();
+    expect(commandPath("/opt/x/")).toBe("/opt/x");
+    expect(commandPath("/opt/x")).toBe("/opt/x");
+    expect(commandPath("/")).toBe("/");
+    expect(commandPath("C:\\tools")).toBe("C:\\tools");
   });
 
   it("a safe POSIX path is single-quoted, a Windows one double-quoted, and needs no escaping", () => {

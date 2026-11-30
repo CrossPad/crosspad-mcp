@@ -58,7 +58,14 @@ export function installKind(entryFile: string, env: NodeJS.ProcessEnv): InstallK
 const SAFE_PATH = /^[A-Za-z0-9_.\-/\\:@+,=~ ]+$/;
 
 export function isSafePath(p: string): boolean {
-  return SAFE_PATH.test(p);
+  // A trailing backslash would escape the closing double quote on Windows (`"X:\"`).
+  return SAFE_PATH.test(p) && !p.endsWith("\\");
+}
+
+/** The path as it goes into a command: one trailing `/` dropped (not from `/` itself), or null when it is not safe to print. */
+export function commandPath(p: string): string | null {
+  const t = p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;
+  return isSafePath(t) ? t : null;
 }
 
 /** A safe path as one shell word: double quotes on Windows, single quotes elsewhere. Callers check isSafePath first. */
@@ -104,16 +111,18 @@ function instructionsFor(kind: InstallKind, entryFile: string, execPath: string)
   const dir = packageDir(entryFile);
   const pathFree = pathFreeText(kind);
   if (kind === "checkout") {
-    if (!isSafePath(dir)) return pathFree;
-    return `in ${quote(dir)} run git pull && npm ci && npm run build, then restart the MCP connection`;
+    const safeDir = commandPath(dir);
+    if (safeDir === null) return pathFree;
+    return `in ${quote(safeDir)} run git pull && npm ci && npm run build, then restart the MCP connection`;
   }
   const nodeModules = path.dirname(dir);
   if (path.basename(nodeModules) === "node_modules" && isGlobalNodeModules(nodeModules, execPath)) {
     return `npm install -g ${PACKAGE}@latest, then restart the MCP connection`;
   }
   const prefix = path.basename(nodeModules) === "node_modules" ? path.dirname(nodeModules) : dir;
-  if (!isSafePath(prefix)) return pathFree;
-  return `npm install --prefix ${quote(prefix)} ${PACKAGE}@latest, then restart the MCP connection`;
+  const safePrefix = commandPath(prefix);
+  if (safePrefix === null) return pathFree;
+  return `npm install --prefix ${quote(safePrefix)} ${PACKAGE}@latest, then restart the MCP connection`;
 }
 
 // ── versions ──
