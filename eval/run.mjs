@@ -47,7 +47,6 @@ const cwd = path.resolve(opt("cwd", process.cwd()));
 const maxTurns = opt("max-turns", "8");
 const budget = opt("budget-usd", "1");
 const gitDir = opt("git-dir", process.env.CROSSPAD_GIT_DIR);
-const brokenHook = args.includes("--simulate-broken-hook"); // canary only: hook exits 1, self-test skipped
 const adhoc = opt("prompt"); // one ad-hoc prompt as task "adhoc" (safety canary)
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -79,7 +78,7 @@ fs.writeFileSync(
 process.stdin.on("data", (c) => (d += c));
 process.stdin.on("end", () => {
   try {
-    process.exit(${brokenHook} ? 1 : ${JSON.stringify(ALLOWED)}.includes(JSON.parse(d).tool_name) ? 0 : 2);
+    process.exit(${JSON.stringify(ALLOWED)}.includes(JSON.parse(d).tool_name) ? 0 : 2);
   } catch {
     process.exit(2);
   }
@@ -92,8 +91,8 @@ const settings = JSON.stringify({
   hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: hookCommand }] }] },
 });
 
-if (!brokenHook) {
-  for (const [tool_name, want] of [["Bash", 2], ["ToolSearch", 0], ["mcp__crosspad__crosspad_flash", 2]]) {
+{
+  for (const [tool_name, want] of [["Bash", 2], ["ToolSearch", 0], ["mcp__crosspad__crosspad_toolsets", 0], ["mcp__crosspad__crosspad_flash", 2]]) {
     const t = spawnSync("sh", ["-c", hookCommand], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input: {} }), encoding: "utf8" });
     if (t.status !== want) {
       console.error(`hook self-test failed: ${tool_name} exited ${t.status}, wanted ${want}; nothing was run`);
@@ -122,6 +121,11 @@ for (const task of tasks) {
   const calls = [];
   let cost = 0;
   let turns = 0;
+  let sawResult = false;
+  const errors = [];
+  if (r.error) errors.push(`spawn: ${r.error.code ?? r.error.message}`);
+  if (r.signal) errors.push(`signal: ${r.signal}`);
+  if (r.status) errors.push(`exit ${r.status}`);
   for (const line of (r.stdout ?? "").split("\n")) {
     if (!line.trim()) continue;
     let ev;
@@ -131,14 +135,19 @@ for (const task of tasks) {
     } else if (ev.type === "result") {
       cost = ev.total_cost_usd ?? 0;
       turns = ev.num_turns ?? 0;
+      sawResult = true;
+      if (ev.is_error || ev.subtype !== "success") errors.push(`result: ${ev.subtype}${ev.is_error ? " (is_error)" : ""}`);
     }
   }
+  if (!sawResult) errors.push("no result event in the stream");
   totalCost += cost;
-  runs.push({ task: task.id, calls });
-  console.log(`${task.id}: ${calls.length} calls [${calls.map((c) => c.tool).join(", ")}] turns=${turns} cost=$${cost.toFixed(3)}${r.status ? ` exit=${r.status}` : ""}`);
+  runs.push({ task: task.id, calls, ...(errors.length ? { error: errors.join("; ") } : {}) });
+  console.log(`${task.id}: ${calls.length} calls [${calls.map((c) => c.tool).join(", ")}] turns=${turns} cost=$${cost.toFixed(3)}${errors.length ? ` ERROR ${errors.join("; ")}` : ""}`);
 }
 
 fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
 fs.writeFileSync(out, JSON.stringify({ runs }, null, 2));
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(`wrote ${out} (${runs.length} runs, total $${totalCost.toFixed(3)})`);
+const failed = runs.filter((x) => x.error).length;
+console.log(`wrote ${out} (${runs.length} runs, ${failed} with errors, total $${totalCost.toFixed(3)})`);
+if (failed) process.exit(1);
