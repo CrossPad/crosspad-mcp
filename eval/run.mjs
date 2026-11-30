@@ -10,12 +10,18 @@
 // building, and real boards and repos can be attached. Every tool call is
 // denied, so it still shows up in the stream (the grader only needs to see which
 // tool was tried) but never executes:
-//   1. a PreToolUse hook that exits 2,
+//   1. a PreToolUse hook that exits 2 for everything but ALLOWED,
 //   2. --permission-mode dontAsk with --permission-prompts none: anything not
-//      explicitly allowed is denied, and nothing is allowed,
-//   3. --setting-sources local: the user's and project's own settings, allow
-//      rules and hooks are not loaded.
+//      explicitly allowed (only ALLOWED) is denied,
+//   3. --setting-sources "": no user, project or local settings are loaded, so
+//      no allow rule of the checkout under test can open what 2 closes.
+// Before the first task the runner executes the hook it just wrote with a Bash
+// and a ToolSearch payload and aborts unless they exit 2 and 0.
+// --disallowedTools is deliberately not used: a disallowed tool is not offered to
+// the model, so the attempt the grader needs would never be recorded.
 // --dangerously-skip-permissions and bypass modes are never passed.
+// Limitations: installed plugins cannot be disabled from the CLI (only settings
+// and slash commands are isolated), and --max-turns works but is undocumented.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -41,6 +47,7 @@ const cwd = path.resolve(opt("cwd", process.cwd()));
 const maxTurns = opt("max-turns", "8");
 const budget = opt("budget-usd", "1");
 const gitDir = opt("git-dir", process.env.CROSSPAD_GIT_DIR);
+const brokenHook = args.includes("--simulate-broken-hook"); // canary only: hook exits 1, self-test skipped
 const adhoc = opt("prompt"); // one ad-hoc prompt as task "adhoc" (safety canary)
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -52,6 +59,10 @@ if (tasks.length === 0) {
   process.exit(2);
 }
 
+// The only calls let through: ToolSearch is the client's own loader of deferred
+// tool schemas and crosspad_toolsets only unhides tools; neither touches a board or a repo.
+const ALLOWED = ["ToolSearch", "mcp__crosspad__crosspad_toolsets"];
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-eval-"));
 const mcpConfig = path.join(tmp, "mcp.json");
 fs.writeFileSync(
@@ -60,9 +71,36 @@ fs.writeFileSync(
     mcpServers: { crosspad: { command: "node", args: [path.resolve(server)], env: gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {} } },
   }),
 );
-const settings = JSON.stringify({
-  hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "echo 'eval run: tool calls are denied' >&2; exit 2" }] }] },
+// Fail closed: any error in the hook script (bad input, crash) exits 2 as well.
+const hook = path.join(tmp, "hook.cjs");
+fs.writeFileSync(
+  hook,
+  `let d = "";
+process.stdin.on("data", (c) => (d += c));
+process.stdin.on("end", () => {
+  try {
+    process.exit(${brokenHook} ? 1 : ${JSON.stringify(ALLOWED)}.includes(JSON.parse(d).tool_name) ? 0 : 2);
+  } catch {
+    process.exit(2);
+  }
 });
+process.on("uncaughtException", () => process.exit(2));
+`,
+);
+const hookCommand = `node ${JSON.stringify(hook)} || exit 2`;
+const settings = JSON.stringify({
+  hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: hookCommand }] }] },
+});
+
+if (!brokenHook) {
+  for (const [tool_name, want] of [["Bash", 2], ["ToolSearch", 0], ["mcp__crosspad__crosspad_flash", 2]]) {
+    const t = spawnSync("sh", ["-c", hookCommand], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input: {} }), encoding: "utf8" });
+    if (t.status !== want) {
+      console.error(`hook self-test failed: ${tool_name} exited ${t.status}, wanted ${want}; nothing was run`);
+      process.exit(3);
+    }
+  }
+}
 
 const strip = (name) => name.replace(/^mcp__crosspad__/, "");
 const runs = [];
@@ -74,8 +112,9 @@ for (const task of tasks) {
     "--model", model,
     "--output-format", "stream-json", "--verbose",
     "--mcp-config", mcpConfig, "--strict-mcp-config",
-    "--settings", settings, "--setting-sources", "local",
+    "--settings", settings, "--setting-sources", "",
     "--permission-mode", "dontAsk", "--permission-prompts", "none",
+    "--allowedTools", ...ALLOWED,
     "--disable-slash-commands", "--no-session-persistence",
     "--max-turns", maxTurns, "--max-budget-usd", budget,
   ];
