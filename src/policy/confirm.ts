@@ -1,7 +1,10 @@
 import { z } from "zod";
 // Confirmation that does not depend on the client (spec §4.2).
 //  1. Client declares `elicitation` and a person answers the form → approve runs,
-//     decline → CANCELLED_BY_USER.
+//     decline → CANCELLED_BY_USER. A 2025 connection is sent `elicitation/create`;
+//     a 2026-07-28 one gets an `input_required` result (confirmModern), the answer
+//     coming back on the retry. A decline inside CROSSPAD_MCP_ELICIT_MIN_MS is not
+//     a person's and falls through to 2.
 //  2. Otherwise → {outcome:"confirmation_required", confirmation:{token,…}},
 //     nothing performed. The model calls `crosspad_confirm(token)`, a destructive
 //     tool of its own, so the client's own permission prompt is where the person
@@ -12,8 +15,11 @@ import { z } from "zod";
 // nonce) with a per-process random secret, so any argument change, a different
 // board, or a server restart invalidates it. It is also good for exactly one
 // call: see `consumeToken`.
-import { createHmac, randomBytes, timingSafeEqual } from "crypto";
-import type { McpServer, CallToolResult, ServerContext } from "@modelcontextprotocol/server";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
+import {
+  CLIENT_CAPABILITIES_META_KEY, acceptedContent, createRequestStateCodec, inputRequired, inputResponse,
+  type McpServer, type CallToolResult, type ServerContext,
+} from "@modelcontextprotocol/server";
 import { jsonResponse, errorResult } from "../response.js";
 import { decide, type Policy, type PolicyMode } from "./policy.js";
 
@@ -116,7 +122,60 @@ export function consumeToken(
 /** @internal vitest only — the registry outlives a single test otherwise. */
 export function resetSpentTokens(): void {
   spent.clear();
+  spentForms.clear();
 }
+
+// ── multi-round-trip confirmation (2026-07-28) ──────────────────────────────
+// The form's `requestState` is what an accept is checked against: signed with a
+// key derived from the process secret (a restart voids every open form, as it
+// voids every token), bound to the tool and the exact arguments, good for one
+// accept, for CONFIRM_TTL_S.
+
+/** What a minted `requestState` says; the client can read it, not change it. */
+export interface FormState {
+  tool: string;
+  argsHash: string;
+  issuedAt: number;
+  nonce: string;
+}
+
+/**
+ * Goes into McpServer's `requestState.verify`. The codec's own expiry is only a
+ * ceiling past our CONFIRM_TTL_S, which `requireConfirmation` enforces itself so
+ * that an old form is answered with a fresh one, not with a -32602 error.
+ */
+export const confirmStateCodec = createRequestStateCodec<FormState>({
+  key: createHmac("sha256", SECRET).update("crosspad-mcp requestState v1").digest(),
+  ttlSeconds: CONFIRM_TTL_S * 8,
+  bind: (ctx) => ctx.http?.authInfo?.clientId ?? "",
+});
+
+const spentForms = new Map<string, number>();
+
+/** The tool, its arguments (without confirm_token) and the board they were resolved to, as one digest. */
+function argsHash(args: Record<string, unknown>, device: string | null): string {
+  return createHash("sha256").update(canonicalJson(canonicalArgs(args)) + "\n" + (device ?? "")).digest("hex");
+}
+
+/** The state the retry carries when it is signed, shaped as ours; undefined otherwise (raw strings, other shapes). */
+function readFormState(ctx: ServerContext): FormState | undefined {
+  let st: unknown;
+  try { st = ctx.mcpReq?.requestState?.(); } catch { return undefined; }
+  if (!st || typeof st !== "object") return undefined;
+  const o = st as Record<string, unknown>;
+  return typeof o.tool === "string" && typeof o.argsHash === "string"
+    && typeof o.nonce === "string" && typeof o.issuedAt === "number" && Number.isFinite(o.issuedAt)
+    ? { tool: o.tool, argsHash: o.argsHash, issuedAt: o.issuedAt, nonce: o.nonce }
+    : undefined;
+}
+
+/** True only for a request that itself says it can show a form: the 2026-07-28 envelope carries the capabilities. */
+function modernDeclaresElicitation(ctx: ServerContext): boolean {
+  const caps = ctx.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META_KEY as never] as Record<string, unknown> | undefined;
+  return !!caps && caps.elicitation !== undefined && caps.elicitation !== null;
+}
+
+const confirmForm = z.object({ confirm: z.boolean() });
 
 /** Output-schema fields a confirmation gate adds to any tool's result. */
 export const CONFIRMATION_OUTPUT = {
@@ -265,7 +324,6 @@ export async function requireConfirmation(
   summary: string,
   device: string | null = null,
 ): Promise<ConfirmationOutcome> {
-  void extra;
   const presented = args?.[TOKEN_ARG];
   let replayed = false;
   if (typeof presented === "string") {
@@ -274,17 +332,7 @@ export async function requireConfirmation(
     replayed = check === "replayed";
   }
 
-  // 2026-07-28 has no server-initiated requests: the form is the next task's
-  // input_required result. Until then a modern call confirms through the token.
-  if (eraOf(server) === "modern") {
-    return {
-      status: "token",
-      result: tokenResult(tool, args, device, summary, replayed, {
-        declared: false,
-        why_token: "protocol 2026-07-28: no server-initiated form",
-      }),
-    };
-  }
+  if (eraOf(server) === "modern") return confirmModern(extra, tool, args, summary, device, replayed);
 
   const declared = elicitationUsable(server);
   const note: ElicitationNote = { declared };
@@ -334,6 +382,74 @@ export async function requireConfirmation(
   note.why_token = note.forced_token ? "CROSSPAD_MCP_CONFIRM=token"
     : "the client does not declare elicitation";
   return { status: "token", result: tokenResult(tool, args, device, summary, replayed, note) };
+}
+
+/**
+ * 2026-07-28 has no server-initiated requests: the form is an `input_required`
+ * result the tool callback returns (every caller returns `outcome.result` for the
+ * "token" status, which is why it travels in that variant), and the person's
+ * answer comes back on a retry. Anything short of a bound, fresh, unspent
+ * answer from a person leaves the tool unrun.
+ */
+async function confirmModern(
+  ctx: ServerContext,
+  tool: string,
+  args: Record<string, unknown>,
+  summary: string,
+  device: string | null,
+  replayed: boolean,
+): Promise<ConfirmationOutcome> {
+  const declared = modernDeclaresElicitation(ctx);
+  const note: ElicitationNote = { declared };
+  const toToken = (why: string): ConfirmationOutcome => {
+    note.why_token = why;
+    return { status: "token", result: tokenResult(tool, args, device, summary, replayed, note) };
+  };
+  if (process.env.CROSSPAD_MCP_CONFIRM === "token") {
+    note.forced_token = true;
+    return toToken("CROSSPAD_MCP_CONFIRM=token");
+  }
+  if (!declared) return toToken("the client does not declare elicitation");
+
+  const now = Date.now();
+  for (const [n, at] of spentForms) if (now - at > CONFIRM_TTL_S * 1000) spentForms.delete(n);
+
+  const state = readFormState(ctx);
+  const hash = argsHash(args, device);
+  const bound = state !== undefined && state.tool === tool && state.argsHash === hash
+    && state.issuedAt <= now && now - state.issuedAt <= CONFIRM_TTL_S * 1000
+    && !spentForms.has(state.nonce);
+  const responses = ctx.mcpReq?.inputResponses;
+  const view = inputResponse(responses, "confirm");
+
+  if (bound && view.kind === "elicit") {
+    // One answer, one use: whatever it is, this form is spent.
+    spentForms.set(state.nonce, state.issuedAt);
+    note.action = view.action;
+    note.ms = now - state.issuedAt;
+    logElicitation(tool, note);
+    if (view.action === "accept") {
+      const ok = acceptedContent(responses, "confirm", confirmForm);
+      return ok?.confirm === true ? { status: "approved" } : { status: "declined" };
+    }
+    // Decline or cancel: a person's only if it took long enough to read the form
+    // (Antigravity and headless Claude Code cancel in 2-4 ms without showing it).
+    if (note.ms >= minHumanMs() || process.env.CROSSPAD_MCP_CONFIRM === "form") return { status: "declined" };
+    return toToken(`${view.action} in ${note.ms} ms: nobody saw the form`);
+  }
+
+  // No answer yet, or one that does not count (other arguments, replayed, expired, unsigned): ask again.
+  const requestState = await confirmStateCodec.mint(
+    { tool, argsHash: hash, issuedAt: now, nonce: randomBytes(8).toString("hex") },
+    ctx,
+  );
+  return {
+    status: "token",
+    result: inputRequired({
+      inputRequests: { confirm: inputRequired.elicit({ message: summary, requestedSchema: confirmForm }) },
+      requestState,
+    }) as unknown as CallToolResult,
+  };
 }
 
 export function confirmationDeclined(tool: string): CallToolResult {

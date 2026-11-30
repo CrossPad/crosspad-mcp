@@ -15,7 +15,7 @@ import { z } from "zod";
 // file each into its toolset.
 import { jsonResponse, ok, err } from "./response.js";
 import { decide, loadPolicy } from "./policy/policy.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation, setServerEra, type ServerEra } from "./policy/confirm.js";
+import { CONFIRMATION_OUTPUT, confirmStateCodec, requireConfirmation, setServerEra, type ServerEra } from "./policy/confirm.js";
 import { streamLines, withLogTail, CACHE_HINT } from "./tool-stream.js";
 import type { LegacyRegistrar } from "./registry.js";
 import { ToolsetManager, parseToolsets, hasReadOnlyFlag } from "./toolsets.js";
@@ -144,6 +144,8 @@ const server = new McpServer(
   {
     capabilities: { tools: { listChanged: false }, resources: {}, prompts: {} },
     instructions: SERVER_INSTRUCTIONS,
+    // The confirmation form's requestState comes back from the client: verified before any handler sees it.
+    requestState: { verify: confirmStateCodec.verify },
     // Every list is fixed for the life of the process, so a 2026-07-28 client may cache it.
     cacheHints: Object.fromEntries(
       ["tools/list", "prompts/list", "resources/list", "resources/templates/list"].map((m) => [m, CACHE_HINT]),

@@ -55,6 +55,7 @@ vi.mock("./tools/trace-webui.js", () => ({
 // no daemon spawned. getActiveSession/setActiveSession kept real-ish. The class
 // lives INSIDE the (hoisted) factory to avoid a TDZ on the hoisted reference.
 let mockActiveSession: any = null;
+const traceWriteSpy = vi.hoisted(() => vi.fn(async (_writes: string[]) => ({ ok: true, results: [] as unknown[] })));
 vi.mock("./tools/trace-session.js", () => {
   class FakeTraceSession {
     buffer = { count: () => 0, signalNames: () => this._signals };
@@ -76,6 +77,7 @@ vi.mock("./tools/trace-session.js", () => {
   }
   return {
     TraceSession: FakeTraceSession,
+    traceWrite: traceWriteSpy,
     getActiveSession: vi.fn(() => mockActiveSession),
     setActiveSession: vi.fn((s: any) => { mockActiveSession = s; }),
   };
@@ -753,16 +755,38 @@ describe("both protocol eras", () => {
     expect(caps?.logging).toBeUndefined();
   });
 
-  it("modern: danger tier returns the token path and never calls elicitInput", async () => {
-    const asked: unknown[] = [];
+  it("modern: a client that cancels the form at once is not a person's answer: the token path", async () => {
+    const asked: any[] = [];
+    traceWriteSpy.mockClear();
     const res = await onEra("modern", (c) => c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE }), {
       capabilities: { elicitation: {} },
-      setup: (c) => c.setRequestHandler("elicitation/create", async (r) => { asked.push(r); return { action: "decline" }; }),
+      setup: (c) => c.setRequestHandler("elicitation/create", async (r) => { asked.push(r); return { action: "cancel" }; }),
     }) as any;
+    expect(asked).toHaveLength(1);
     expect(res.structuredContent.outcome).toBe("confirmation_required");
     expect(res.structuredContent.confirmation.token).toBeTruthy();
-    expect(res.structuredContent.confirmation.summary).toBeTruthy();
-    expect(asked).toHaveLength(0);
+    expect(res.structuredContent.elicitation).toMatchObject({ declared: true, action: "cancel" });
+    expect(traceWriteSpy).not.toHaveBeenCalled();
+  });
+
+  it("modern: a client without elicitation gets the token and no form", async () => {
+    const res = await onEra("modern", (c) => c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE })) as any;
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
+    expect(res.structuredContent.elicitation).toMatchObject({ declared: false });
+  });
+
+  it("modern: a client that answers the form with accept runs the write exactly once", async () => {
+    const asked: any[] = [];
+    traceWriteSpy.mockClear();
+    const res = await onEra("modern", (c) => c.callTool({ name: "crosspad_trace", arguments: TRACE_WRITE }), {
+      capabilities: { elicitation: {} },
+      setup: (c) => c.setRequestHandler("elicitation/create", async (r) => { asked.push(r); return { action: "accept", content: { confirm: true } }; }),
+    }) as any;
+    expect(asked).toHaveLength(1);
+    expect(JSON.stringify(asked[0])).toContain("0x50000414");
+    expect(traceWriteSpy).toHaveBeenCalledTimes(1);
+    expect(traceWriteSpy).toHaveBeenCalledWith(TRACE_WRITE.writes);
+    expect(res.isError).not.toBe(true);
   });
 
   it("legacy: a client that shows forms still gets the elicitation form", async () => {
