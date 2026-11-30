@@ -137,8 +137,8 @@ A field the advertised output schema lacks is dropped from the structured conten
 
 ## Confirmation
 
-A `danger` call (the flash tool, a bootloader or DFU request, an SWD write or
-call, a HIL run with `params.flash`) does nothing until a person approves it.
+A `danger` call (the flash tool, a bootloader or DFU request, a raw `OTA_BEGIN` or `OTA_DELTA`
+line, an SWD write or call, a HIL run with `params.flash`) does nothing until a person approves it.
 Raw `crosspad_cdc` lines and HIL scenarios otherwise run as sent, firmware update
 verbs (`STM_FW_UPDATE`, `FW_SWITCH`) and firmware-switching scenarios included.
 

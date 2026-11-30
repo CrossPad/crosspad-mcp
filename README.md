@@ -17,8 +17,8 @@ on the real board over USB, or in the PC simulator without one.**
 
 It is an MCP server with four Agent Skills, observed working with Claude Code,
 Codex CLI and Antigravity; T3 Code, an app that runs other agents, is covered in
-the install guide. Before its own flash tool, a bootloader or DFU request or a
-write to the microcontroller's memory, the server asks you, through your client.
+the install guide. Before it flashes firmware itself, puts the board in bootloader
+or DFU mode or writes to the microcontroller's memory, it asks you, through your client.
 
 [Install guide](skills/crosspad/reference/install.md) · [Tool reference](docs/USAGE.md) ·
 [FAQ](skills/crosspad/reference/faq.md) · [Changelog](CHANGELOG.md) ·
@@ -26,16 +26,7 @@ write to the microcontroller's memory, the server asks you, through your client.
 
 <p align="center"><img src="docs/img/demo.gif" alt="A terminal: claude mcp add registers the crosspad server, then one prompt. The agent reads the board's firmware, renames the Setup tile to Settings in the firmware and the simulator, builds and screenshots the simulator, builds the firmware, asks twice before an OTA flash (Claude Code's prompt, then the server's form), flashes, and confirms on the board from its widget tree and the running image's checksum." width="800"></p>
 
-<sub>One take with Claude Code 2.1.332 and a real CrossPad, 2026-11-30. Every approval on screen, Claude Code's prompts and then the server's flash form, was answered by the recording script's key presses at human pace; nothing was pre-approved for the flash. Waits are cut: the run took 3 min 20 s.</sub>
-
-<details><summary>How it was recorded</summary>
-
-- The `claude` command was wrapped so that the recording machine's own MCP configuration stayed out; Claude Code's one-time approval of a new project server is not shown. Read, build and run tools were pre-allowed; the console and USB-mode tools were denied.
-- The server was a pre-release build of 11.0.0 registered with `claude mcp add … -- node …/dist/index.js`, not the plugin. Paths are neutral ones made for the recording, and the renderer masks the home directory in tool output.
-- The form's first line (what is flashed where) shows in full; the detail line under it is cut at the terminal width. Afterwards the board was switched back to its previous firmware.
-- The simulator ran without a window, with audio and MIDI off. Its screen after the edit, captured after the take from the same binary:<br><img src="docs/img/demo-sim.png" alt="The simulator's home screen with the pad-16 tile reading Settings" width="245">
-
-</details>
+<sub>One take with Claude Code and a real CrossPad. Waits are cut (the run took about three minutes) and a script pressed the keys.</sub>
 
 ## Try it
 
@@ -97,8 +88,8 @@ jobs run as tasks to wait on or cancel. The skills teach the agent the project:
 
 ## What it asks before doing
 
-- **The flash tool** (ESP32-S3 or STM32), **bootloader and DFU** requests, **writes
-  to the STM32's memory** and a HIL run with `params.flash` are asked first. Where your client shows a
+- **The flash tool** (ESP32-S3 or STM32), **bootloader and DFU** requests, a raw OTA start, **writes to
+  and calls in the STM32's memory** and a HIL run with `params.flash` are asked first. Where your client shows a
   form, the server asks there: the question leads with what goes where and
   defaults to no. Otherwise the call returns a one-time token that only
   `crosspad_confirm` redeems, and your client's own permission prompt for that

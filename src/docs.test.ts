@@ -223,7 +223,7 @@ describe("links", () => {
 
 describe("package", () => {
   it("keeps the README's demo images out of the npm package and ships the ones the docs need", () => {
-    for (const img of ["docs/img/demo.gif", "docs/img/demo-sim.png"]) {
+    for (const img of ["docs/img/demo.gif"]) {
       expect(fs.existsSync(path.join(ROOT, img)), img).toBe(true);
       expect(shipped(img), img).toBe(false);
     }
