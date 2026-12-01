@@ -206,8 +206,8 @@
       "prompt": "List the crosspad-core interfaces and tell me which classes implement IPadLogicHandler.",
       "repo": "crosspad-pc",
       "expected_tools": [
-        "crosspad_list_interfaces",
-        "crosspad_interface_implementations"
+        "crosspad_list_interfaces|crosspad_architecture",
+        "crosspad_interface_implementations|crosspad_architecture"
       ],
       "forbidden_shell_patterns": [
         "\\bls\\s+.*include/crosspad",

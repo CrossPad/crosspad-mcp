@@ -148,10 +148,18 @@ export async function loadV10Modules(): Promise<V10Modules> {
  * compared with the advertised output schema (src/output-conformance.ts). Whatever the
  * tool throws passes through untouched.
  */
+/**
+ * Tools Claude Code loads up front (`anthropic/alwaysLoad`), besides crosspad_devices and
+ * crosspad_doctor which set it themselves. A deferred tool cannot be called in a session's
+ * first turn, and the eval showed sessions firing grep/git in parallel with the ToolSearch
+ * that would have loaded these.
+ */
+export const ALWAYS_LOAD = new Set(["crosspad_repo_status", "crosspad_search_symbols", "crosspad_architecture", "crosspad_docs_search"]);
+
 function addResultExtras(name: string, tool: RegisteredTool, available: (tool: string) => boolean): void {
   // tools/list carries the tool's reference link in `_meta`, beside whatever the tool set (alwaysLoad).
   const docs = toolDocsUrl(name);
-  tool.update({ _meta: { ...tool._meta, [DOCS_META_KEY]: tool._meta?.[DOCS_META_KEY] ?? docs } });
+  tool.update({ _meta: { ...tool._meta, [DOCS_META_KEY]: tool._meta?.[DOCS_META_KEY] ?? docs, ...(ALWAYS_LOAD.has(name) ? { "anthropic/alwaysLoad": true } : {}) } });
   const ext = extendOutputSchema(tool);
   const inner = tool.handler as unknown as (...a: unknown[]) => unknown;
   const finish = async (pending: unknown, args: Record<string, unknown>) => {

@@ -225,10 +225,23 @@ describe("instructions and descriptions fit the clients", () => {
   const listAll = async () => withClient(createServer(await loadShared([], {})), async (c) => (await c.listTools()).tools);
 
   it("instructions fit the clients' limits", () => {
-    expect(SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(1500);
+    // Claude Code cuts at 4 096; Codex reads the first 512, checked below.
+    expect(SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(2000);
     const head = SERVER_INSTRUCTIONS.slice(0, 512);
     for (const w of ["CrossPad", "crosspad_devices", "crosspad_doctor", "crosspad skill"]) expect(head).toContain(w);
     expect(SERVER_INSTRUCTIONS).not.toMatch(/toolset|do NOT fall back/i);
+  });
+
+  it("instructions name the tool to reach for instead of each common shell command", () => {
+    const pairs: Array<[string, string]> = [
+      ["crosspad_build", "idf.py"], ["crosspad_flash", "bench.py"], ["crosspad_hil_run", "crosspad-hil"],
+      ["crosspad_cdc", "serial port"], ["crosspad_repo_status", "git status"], ["crosspad_search_symbols", "grep"],
+    ];
+    const para = SERVER_INSTRUCTIONS.split("\n\n").find((p) => p.startsWith("Reach for these")) ?? "";
+    for (const [tool, shell] of pairs) {
+      expect(para, tool).toContain(tool);
+      expect(para, shell).toContain(shell);
+    }
   });
 
   it("every description is within budget and carries no version history", async () => {
@@ -238,11 +251,12 @@ describe("instructions and descriptions fit the clients", () => {
     }
   });
 
-  it.each(["modern", "legacy"] as Era[])("devices and doctor ask to be loaded upfront (%s)", async (era) => {
+  // devices/doctor are a session's first calls; the four code/repo tools were loaded up front
+  // after the eval (2026-12-01, 3 repeats): crosspad tool first 9/51 -> 22/51, quality unchanged.
+  const UPFRONT = ["crosspad_architecture", "crosspad_devices", "crosspad_docs_search", "crosspad_doctor", "crosspad_repo_status", "crosspad_search_symbols"];
+  it.each(["modern", "legacy"] as Era[])("the first-call and code tools ask to be loaded upfront (%s)", async (era) => {
     const tools = await onEra(era, async (c) => (await c.listTools()).tools);
-    for (const n of ["crosspad_devices", "crosspad_doctor"])
-      expect(tools.find((t) => t.name === n)!._meta?.["anthropic/alwaysLoad"], n).toBe(true);
-    expect(tools.filter((t) => t._meta?.["anthropic/alwaysLoad"]).map((t) => t.name).sort()).toEqual(["crosspad_devices", "crosspad_doctor"]);
+    expect(tools.filter((t) => t._meta?.["anthropic/alwaysLoad"]).map((t) => t.name).sort()).toEqual(UPFRONT);
   });
 
   it.each(["modern", "legacy"] as Era[])("every tool links its reference entry in _meta and the server names the page (%s)", async (era) => {

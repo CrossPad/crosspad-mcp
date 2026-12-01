@@ -68,9 +68,14 @@ first item below.
 - **Server instructions shortened to fit clients' limits.** Claude Code cuts a
   server's instructions at 4,096 characters (its MCP documentation); 10.3.0's
   were 4,553, so their end, the confirmation/safety paragraph, did not reach
-  the model. They are now under 1,500. Every tool description now leads
-  with what the tool does; `crosspad_devices` and `crosspad_doctor` ask Claude
-  Code to load them upfront.
+  the model. They are now under 2,000, and one paragraph names the tool to
+  reach for instead of each common shell command (idf.py, bench.py,
+  crosspad-hil, a serial port, git status, grep). Every tool description now
+  leads with what the tool does; `crosspad_devices`, `crosspad_doctor`,
+  `crosspad_repo_status`, `crosspad_search_symbols`, `crosspad_architecture` and
+  `crosspad_docs_search` ask Claude Code to load them upfront. Measured with the
+  tool-choice eval: a deferred tool cannot be called in a session's first turn,
+  so sessions ran grep or git beside the search that would have loaded it.
 - **Log lines of long-running tools are no longer sent as logging
   notifications** (deprecated in the protocol): the tools send progress
   notifications when the caller asked for progress, and the apps tools return

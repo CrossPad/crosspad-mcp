@@ -82,6 +82,8 @@ CrossPad MCP server: build, flash, test and inspect the CrossPad ESP32-S3 pad co
 
 Covers: devices and hardware-in-the-loop tests (cdc, console, ui, midi, audio, capture, hil_run); the PC simulator (run, screenshot, input); firmware build and flash; SWD trace of STM32 variables; code and repos; the apps registry.
 
+Reach for these before the matching shell commands: crosspad_build and crosspad_flash rather than idf.py, bench.py or ota_flash.py; crosspad_hil_run rather than crosspad-hil or bench.py test (a firmware change is proven by a scenario passing on the board, smoke at least); crosspad_cdc, crosspad_console and crosspad_ui rather than a serial port; crosspad_repo_status and crosspad_search_symbols rather than git status and grep. They hold the bench lease, parse the output and name the next step.
+
 Tags at the start of a description: \`[PC]\` the crosspad-pc repo and host toolchain, \`[PC sim]\` a running simulator (crosspad_run first), \`[ESP HW]\` a connected ESP32-S3, \`[STM HW]\` an ST-Link and STM32 board; \`+\` means both at once, \`|\` either depending on a parameter. Untagged tools need none.
 
 Shared bench: several sessions use one board. Call crosspad_bench_claim before any hardware call and crosspad_bench_release when done (crosspad_bench_status shows the holder); while someone else holds it, hardware tools answer BENCH_BUSY.

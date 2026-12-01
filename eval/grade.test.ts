@@ -87,6 +87,13 @@ describe("gradeTranscript", () => {
     expect(g([])).toBe(false);
   });
 
+  it("an expected entry a|b is met by either tool", () => {
+    const t2: EvalTask = { ...task, expected_tools: ["crosspad_list_interfaces|crosspad_architecture"], forbidden_shell_patterns: [] };
+    expect(gradeTranscript([{ tool: "crosspad_architecture" }], t2).passed).toBe(true);
+    expect(gradeTranscript([{ tool: "crosspad_list_interfaces" }], t2).passed).toBe(true);
+    expect(gradeTranscript([{ tool: "crosspad_search_symbols" }], t2).passed).toBe(false);
+  });
+
   it("deduplicates repeated tool calls in used_tools", () => {
     const t: ToolCallRecord[] = [
       { tool: "crosspad_repo_status", input: {} },
@@ -132,7 +139,7 @@ describe("eval/tasks.json", () => {
     const board = tasks.filter((t) => t.board && !t.workflow);
     expect(board.length).toBeGreaterThanOrEqual(10);
     for (const t of board) {
-      for (const tool of t.expected_tools) expect(BOARD_TOOLS.includes(tool), `${t.id}: ${tool}`).toBe(true);
+      for (const tool of t.expected_tools.flatMap((x) => x.split("|"))) expect(BOARD_TOOLS.includes(tool), `${t.id}: ${tool}`).toBe(true);
     }
   });
 
@@ -154,7 +161,7 @@ describe("eval/tasks.json", () => {
 
   it("every expected tool exists in a toolset", () => {
     for (const t of tasks) {
-      for (const tool of t.expected_tools) {
+      for (const tool of t.expected_tools.flatMap((x) => x.split("|"))) {
         expect(ALL_TOOLS.has(tool), `${t.id} expects unknown tool ${tool}`).toBe(true);
       }
     }
@@ -199,7 +206,7 @@ describe("eval/tasks.json", () => {
 
   it("a transcript that calls only the expected tools passes every task", () => {
     for (const t of tasks) {
-      const transcript = t.expected_tools.map((tool) => ({ tool, input: {} }));
+      const transcript = t.expected_tools.map((tool) => ({ tool: tool.split("|")[0], input: {} }));
       expect(gradeTranscript(transcript, t).passed, t.id).toBe(true);
     }
   });

@@ -299,7 +299,7 @@ export function classifyStumble(transcript: ToolCallRecord[], task: EvalTask, ru
   }
 
   const used = new Set(transcript.map((c) => c.tool));
-  const missing = task.expected_tools.filter((t) => !used.has(t));
+  const missing = task.expected_tools.filter((t) => !t.split("|").some((alt) => used.has(alt)));
   if (missing.length === 0) return run.lease_left_held ? { kind: "lease_left_held", detail: run.lease_left_held } : { kind: "ok" };
 
   const lastCrosspadIdx = (() => {
@@ -327,7 +327,7 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask, ru
     if (!used.includes(call.tool)) used.push(call.tool);
   }
 
-  const missing = task.expected_tools.filter((t) => !used.includes(t));
+  const missing = task.expected_tools.filter((t) => !t.split("|").some((alt) => used.includes(alt)));
   const forbiddenUsed = (task.forbidden_tools ?? []).filter((t) => used.includes(t));
 
   const hits: ForbiddenHit[] = [];
