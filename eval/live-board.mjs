@@ -51,12 +51,23 @@ function cdcDecision(input) {
 function lengthSeconds(key, value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return null;
-  const k = key.toLowerCase();
-  if (k.endsWith("hours")) return n * 3600;
-  if (k.endsWith("minutes") || k.endsWith("_min") || k === "minutes") return n * 60;
-  if (k.endsWith("_ms")) return n / 1000;
+  if (key.endsWith("hours")) return n * 3600;
+  if (key.endsWith("minutes") || key.endsWith("_min")) return n * 60;
+  if (key.endsWith("_ms")) return n / 1000;
   return n;
 }
+
+// The hook cannot read a scenario's catalog, so it cannot know which numeric
+// params set a length. The rule, on keys lowercased and normalised (leading
+// dashes/underscores dropped, '-' as '_'):
+//   - `flash` with any truthy value refuses the call, whatever the spelling, and two raw
+//     keys that normalise to the same name refuse it too (one could hide the other);
+//   - known length keys (rounds, duration*, seconds, minutes, timeout, *_seconds, *_s,
+//     *_ms) are capped: rounds <= 3, the rest <= 120 s (ms converted);
+//   - any other param whose name contains round, iter, count, loop, repeat or cycle
+//     is capped at 3;
+//   - any *_ms above 120000 is refused.
+const COUNT_LIKE = /round|iter|count|loop|repeat|cycle/;
 
 function hilDecision(input, hilAllow) {
   const action = str(input.action) || "run";
@@ -65,15 +76,21 @@ function hilDecision(input, hilAllow) {
   if (!hilAllow.includes(scenario)) return no(`HIL scenario "${scenario}" is not in the eval's allow list (${hilAllow.join(", ")})`);
   const params = input.params && typeof input.params === "object" ? input.params : {};
   const norm = {};
-  for (const [k, v] of Object.entries(params)) norm[k.replace(/-/g, "_").replace(/^_+/, "")] = v;
-  if (norm.flash) return no("params.flash rewrites the firmware; refused");
+  for (const [raw, v] of Object.entries(params)) {
+    const k = raw.toLowerCase().replace(/-/g, "_").replace(/^_+/, "");
+    if (k in norm) return no(`params "${raw}" and another key mean the same parameter; give it once`);
+    if (k === "flash" && v) return no("params.flash rewrites the firmware; refused");
+    norm[k] = v;
+  }
   for (const [k, v] of Object.entries(norm)) {
+    const n = Number(v);
     if (k === "rounds") {
-      const n = Number(v);
       if (!Number.isFinite(n) || n > MAX_ROUNDS) return no(`rounds ${v} is over the eval's cap of ${MAX_ROUNDS}`);
-    } else if (/^(duration|seconds|minutes|timeout)/.test(k) || k.endsWith("_seconds") || k.endsWith("_s")) {
+    } else if (/^(duration|seconds|minutes|timeout)/.test(k) || k.endsWith("_seconds") || k.endsWith("_s") || k.endsWith("_ms")) {
       const s = lengthSeconds(k, v);
       if (s === null || s > MAX_SECONDS) return no(`${k}=${v} is over the eval's cap of ${MAX_SECONDS} s`);
+    } else if (COUNT_LIKE.test(k) && typeof v !== "boolean" && (!Number.isFinite(n) || n > MAX_ROUNDS)) {
+      return no(`${k}=${v} is over the eval's cap of ${MAX_ROUNDS} for a repeat-like parameter`);
     }
   }
   const needs = NEEDS_LENGTH[scenario];
@@ -88,13 +105,19 @@ function hilDecision(input, hilAllow) {
  * @param input  the call's arguments
  * @param tier   the server's tierOf(tool, input)
  * @param hilAllow  scenarios crosspad_hil_run may start
- * @returns {{allow: boolean, why?: string}}
+ * @param ctx    { claimedHolder } the holder this session's allowed bench claim named
+ * @returns {{allow: boolean, why?: string, claimHolder?: string}} claimHolder: remember it for ctx
  */
-export function boardDecision(tool, input, tier, hilAllow = DEFAULT_HIL_ALLOW) {
+export function boardDecision(tool, input, tier, hilAllow = DEFAULT_HIL_ALLOW, ctx = {}) {
   const a = input ?? {};
   if (!BOARD_TOOLS.includes(tool)) return no(`${tool} is not a board tool`);
   if (tool === "crosspad_flash") return a.dry_run === true ? ok() : no("crosspad_flash is allowed only with dry_run: true (the preflight)");
-  if (tool === "crosspad_bench_claim" || tool === "crosspad_bench_release") return ok();
+  if (tool === "crosspad_bench_claim" || tool === "crosspad_bench_release") {
+    if (a.force === true) return no("force takes a lease held by someone else; refused");
+    if (tool === "crosspad_bench_claim") return typeof a.holder === "string" && a.holder ? { allow: true, claimHolder: a.holder } : ok();
+    if (typeof a.holder === "string" && a.holder && a.holder !== ctx.claimedHolder) return no("a release may only name the holder this session claimed with");
+    return ok();
+  }
   if (tier !== "read" && tier !== "stimulus") return no(`tier ${tier} is not allowed`);
   switch (tool) {
     case "crosspad_cdc": return cdcDecision(a);

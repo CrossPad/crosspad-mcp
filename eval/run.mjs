@@ -130,6 +130,8 @@ fs.writeFileSync(
 // Fail closed: any error in the hook script (bad input, crash) exits 2 as well.
 // The marker on stderr is what the transcript parser reads as "the eval refused this".
 const hook = path.join(tmp, "hook.cjs");
+// The holder a session's allowed bench claim named, so its release can be held to it.
+const claimState = path.join(tmp, "claimed-holder");
 fs.writeFileSync(
   hook,
   `let d = "";
@@ -137,6 +139,7 @@ const ALLOWED = ${JSON.stringify(ALLOWED)};
 const LIVE = ${JSON.stringify(liveReads ? LIVE_READS : [])};
 const BOARD = ${JSON.stringify(liveBoard ? BOARD_TOOLS.map((t) => `mcp__crosspad__${t}`) : [])};
 const HIL_ALLOW = ${JSON.stringify(hilAllow)};
+const STATE = ${JSON.stringify(claimState)};
 const allow = () => { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } })); process.exit(0); };
 const deny = (why) => { process.stderr.write("crosspad-eval-denied: " + (typeof why === "string" ? "refused: " + why : "the tool-choice eval runs nothing") + "\\n"); process.exit(2); };
 process.stdin.on("data", (c) => (d += c));
@@ -149,8 +152,13 @@ process.stdin.on("end", async () => {
       const { boardDecision } = await import(${JSON.stringify(pathToFileURL(policyModule).href)});
       const tool = ev.tool_name.replace(/^mcp__crosspad__/, "");
       const input = ev.tool_input ?? {};
-      const r = boardDecision(tool, input, tierOf(tool, input), HIL_ALLOW);
-      if (r.allow) allow();
+      let claimed = null;
+      try { claimed = require("node:fs").readFileSync(STATE, "utf8") || null; } catch {}
+      const r = boardDecision(tool, input, tierOf(tool, input), HIL_ALLOW, { claimedHolder: claimed });
+      if (r.allow) {
+        if (r.claimHolder) require("node:fs").writeFileSync(STATE, r.claimHolder);
+        allow();
+      }
       deny(r.why);
     }
     if (LIVE.includes(ev.tool_name)) {
@@ -189,6 +197,9 @@ const settings = JSON.stringify({
     [T("crosspad_flash"), { target: "esp", dry_run: true }, 2, 2, 0],
     [T("crosspad_usb_mode"), { action: "set", mode: "audio" }, 2, 2, 2],
     [T("crosspad_commit"), {}, 2, 2, 2],
+    [T("crosspad_bench_claim"), { holder: "x", purpose: "y", force: true }, 2, 2, 2],
+    [T("crosspad_bench_release"), { holder: "someone-else", firmware_left: "y" }, 2, 2, 2],
+    [T("crosspad_hil_run"), { action: "run", scenario: "smoke", params: { flash: false, "--flash": "a.bin" } }, 2, 2, 2],
   ];
   const mode = liveBoard ? 4 : liveReads ? 3 : 2;
   for (const c of cases) {
@@ -358,11 +369,9 @@ const writeOut = () => {
 let boardExit = 0;
 if (hil) {
   const abort = (why) => { console.error(`live-board: ${why}`); meta.aborted = why; writeOut(); process.exit(2); };
-  claim(hil, "crosspad-mcp eval: reading the board's state around the sessions, no writes");
-  meta.board_before = readBoardState(hil);
-  release(hil, "unchanged (eval pre-flight read)");
-  console.log(`board before: ${JSON.stringify(meta.board_before)}`);
+  meta.board_before = boardBefore;
   for (const x of boardSessions) {
+    try { fs.unlinkSync(claimState); } catch { /* none yet */ }
     const run = await runSession(x);
     runs[indexOf.get(x)] = run;
     let left = null;

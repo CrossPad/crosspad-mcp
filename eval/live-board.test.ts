@@ -96,4 +96,45 @@ describe("--live-board table", () => {
       expect(allowed(t, {}), t).toBe(false);
     }
   });
+
+  it("a flash flag cannot hide behind key spelling or a second key", () => {
+    const run = (params: Record<string, unknown>) => allowed("crosspad_hil_run", { action: "run", scenario: "smoke", params });
+    expect(run({ flash: false, "--flash": true })).toBe(false);
+    expect(run({ flash: false, _flash: "a.bin" })).toBe(false);
+    expect(run({ FLASH: "a.bin" })).toBe(false);
+    expect(run({ "--Flash": 1 })).toBe(false);
+    expect(run({ flash: false })).toBe(true);
+    // two raw keys that normalise to the same name are ambiguous
+    expect(run({ timeout: 10, "--timeout": 500 })).toBe(false);
+    expect(run({ rounds: 1, Rounds: 99 })).toBe(false);
+  });
+
+  it("bench claim and release never take another holder's lease", () => {
+    expect(allowed("crosspad_bench_claim", { purpose: "x", force: true })).toBe(false);
+    expect(allowed("crosspad_bench_release", { firmware_left: "x", force: true })).toBe(false);
+    expect(allowed("crosspad_bench_claim", { purpose: "x", force: false })).toBe(true);
+    expect(allowed("crosspad_bench_release", { firmware_left: "x" })).toBe(true);
+    // a release names no holder (its own lease) or the one this session claimed with
+    const rel = (holder: string | undefined, claimed: string | null) =>
+      boardDecision("crosspad_bench_release", { firmware_left: "x", ...(holder ? { holder } : {}) }, "mutate-host", undefined, { claimedHolder: claimed }).allow;
+    expect(rel(undefined, null)).toBe(true);
+    expect(rel("haiku", "haiku")).toBe(true);
+    expect(rel("pulse-explorer", "haiku")).toBe(false);
+    expect(rel("pulse-explorer", null)).toBe(false);
+  });
+
+  it("length caps: keys are matched lowercased; rounds-like and *_ms numbers are capped", () => {
+    const run = (scenario: string, params: Record<string, unknown>) => allowed("crosspad_hil_run", { action: "run", scenario, params });
+    expect(run("kit_churn", { Rounds: 50 })).toBe(false);
+    expect(run("kit_churn", { rounds: 2, ITERATIONS: 40 })).toBe(false);
+    expect(run("kit_churn", { rounds: 2, loops: 10 })).toBe(false);
+    expect(run("kit_churn", { rounds: 2, repeat_count: 10 })).toBe(false);
+    expect(run("kit_churn", { rounds: 2, cycles: 4 })).toBe(false);
+    expect(run("kit_churn", { rounds: 2, loops: 3 })).toBe(true);
+    expect(run("midi_stress", { settle_ms: 500000 })).toBe(false);
+    expect(run("midi_stress", { settle_ms: 120000 })).toBe(true);
+    expect(run("midi_stress", { Duration_Seconds: 900 })).toBe(false);
+    expect(run("midi_stress", { count: 200 })).toBe(false);
+    expect(run("midi_stress", { count: 3 })).toBe(true);
+  });
 });
