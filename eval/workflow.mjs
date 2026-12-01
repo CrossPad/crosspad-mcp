@@ -897,13 +897,20 @@ export const JAIL_SECRET_DIR = "/tmp/.crosspad-eval";
  * session, an explicit environment, root read-only, devices through (the board's ports), /tmp private, the home directory
  * and the runtime directory (the session D-Bus) empty but for what is bound back, the container sockets hidden.
  * Writable: the sandbox dir, the hub's runtime dir, the bench's state dir. Bind sources are always the host's paths.
- * @param {{ home: string, sandboxDir: string, sandboxTmp: string, runtimeDir: string, readOnlyDirs?: string[], maskFiles?: string[], env?: Record<string, string>, secretFiles?: Record<string, string>, kind: (p: string) => "dir" | "file" | null, command: string[] }} o
+ * @param {{ home: string, sandboxDir: string, sandboxTmp: string, runtimeDir: string, readOnlyDirs?: string[], maskFiles?: string[], env?: Record<string, string>, secretFiles?: Record<string, string>, realpath?: (p: string) => string, kind: (p: string) => "dir" | "file" | null, command: string[] }} o
  */
-export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs = [], maskFiles = [], env = {}, secretFiles = {}, kind, command }) {
+export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs = [], maskFiles = [], env = {}, secretFiles = {}, kind, realpath = (x) => x, command }) {
   const a = ["--unshare-all", "--share-net", "--new-session", "--die-with-parent", "--clearenv",
     "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", runtimeDir];
   for (const d of ["/run/docker", "/run/podman", "/run/containerd"]) if (kind(d) === "dir") a.push("--tmpfs", d);
-  for (const f of ["/run/docker.sock"]) if (kind(f) === "file") a.push("--ro-bind", "/dev/null", f);
+  // Each container socket once, under the path it really has (/var/run is a symlink to /run on most systems).
+  const masked = new Set();
+  for (const f of ["/run/docker.sock", "/var/run/docker.sock", "/run/podman/podman.sock", "/var/run/podman/podman.sock"]) {
+    if (kind(f) !== "file") continue;
+    let real = f;
+    try { real = realpath(f); } catch { /* keep the name */ }
+    if (!masked.has(real)) { masked.add(real); a.push("--ro-bind", "/dev/null", real); }
+  }
   a.push("--bind", sandboxDir, sandboxDir);
   if (sandboxTmp !== sandboxDir && !sandboxTmp.startsWith(sandboxDir + path.sep)) a.push("--bind", sandboxTmp, sandboxTmp);
   for (const d of [path.join(runtimeDir, "crosspad-hil"), path.join(home, ".local", "state", "crosspad-hil"), path.join(home, ".cache", "crosspad-hil")]) {

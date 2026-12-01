@@ -734,6 +734,16 @@ describe("the server's jail", () => {
     // the value itself given as an env var is the caller's mistake, and shows: nothing in the builder derives it
     expect(jail({ env: { PATH: "/bin" } }).join(" ")).not.toContain("GH_TOKEN");
   });
+  it("every container socket is masked once under its real path (a /var/run symlink to /run is one file)", () => {
+    const socks = new Set(["/run/docker.sock", "/var/run/docker.sock", "/run/podman/podman.sock", "/var/run/podman/podman.sock", "/run/user/1000/podman/podman.sock"]);
+    const k = (p: string) => (socks.has(p) ? "file" : kind(p));
+    const real = (p: string) => p.replace(/^\/var\/run/, "/run");
+    const a = jail({ kind: k, realpath: real });
+    const masked = a.flatMap((x, i) => (x === "--ro-bind" && a[i + 1] === "/dev/null" ? [a[i + 2]] : []));
+    expect(masked.filter((m) => m.endsWith("docker.sock"))).toEqual(["/run/docker.sock"]);
+    expect(masked.filter((m) => m.endsWith("podman.sock")).sort()).toEqual(["/run/podman/podman.sock"]);
+    expect(masked).not.toContain("/var/run/docker.sock");
+  });
   it("the command follows --, after the working directory", () => {
     const a = jail();
     expect(a.slice(-3)).toEqual(["--", "node", "dist/index.js"]);
