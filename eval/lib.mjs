@@ -44,6 +44,9 @@ export function describeResult(block, tool) {
       out.denied = true;
       if (/crosspad-eval-denied: refused:/.test(text)) out.refused = true;
     } else if (code) out.error_code = code;
+    // The client rejected the arguments before the server saw them (a deferred tool called
+    // without its schema loaded): no server code exists, so name the class.
+    else if (/^Input validation error/.test(text)) out.error_code = "INPUT_VALIDATION";
   }
   // A HIL scenario that failed as a setup problem (exit 2, a seed-kit report), in the
   // call's own result or in the task it started.

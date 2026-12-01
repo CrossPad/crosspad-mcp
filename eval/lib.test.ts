@@ -67,6 +67,11 @@ describe("describeResult", () => {
     expect(describeResult({ content: "crosspad-eval-denied: the tool-choice eval runs nothing", is_error: true }, "crosspad_cdc")).toEqual({ is_error: true, denied: true });
   });
 
+  it("a client-side argument rejection gets the code INPUT_VALIDATION", () => {
+    const text = "Input validation error: Invalid arguments for tool crosspad_bench_claim: holder: Invalid input";
+    expect(describeResult({ content: text, is_error: true }, "crosspad_bench_claim")).toEqual({ is_error: true, error_code: "INPUT_VALIDATION" });
+  });
+
   it("a hil_run or task result that reads as a setup problem is flagged", () => {
     expect(describeResult({ content: JSON.stringify({ success: true, state: "failed", exit_code: 2 }) }, "crosspad_task")).toEqual({ setup_failure: true });
     expect(describeResult({ content: "scenario failed: no kit loaded (seed kit)" }, "crosspad_hil_run")).toEqual({ setup_failure: true });
