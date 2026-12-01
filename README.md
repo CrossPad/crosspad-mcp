@@ -24,9 +24,9 @@ or DFU mode or writes to the microcontroller's memory, it asks you, through your
 [FAQ](skills/crosspad/reference/faq.md) · [Changelog](CHANGELOG.md) ·
 [New to CrossPad? Start here](https://crosspad.app/docs/start-here/)
 
-<p align="center"><img src="docs/img/demo.gif" alt="A terminal: claude mcp add registers the crosspad server, then one prompt. The agent reads the board's firmware, renames the Setup tile to Settings in the firmware and the simulator, builds and screenshots the simulator, builds the firmware, asks twice before an OTA flash (Claude Code's prompt, then the server's form), flashes, and confirms on the board from its widget tree and the running image's checksum." width="800"></p>
+<p align="center"><img src="docs/img/demo.gif" alt="A terminal: claude mcp add registers the crosspad server, then one prompt. A close-up of the simulator shows the Setup tile. The agent reads the board, renames the tile to Settings in the firmware and the simulator, builds and runs the simulator (close-up: Settings), builds the firmware, asks twice before an OTA flash (Claude Code's prompt, then the server's form with version and warnings), flashes, and reads the board's widget list back: the tile is Settings on the running board." width="800"></p>
 
-<sub>One take with Claude Code and a real CrossPad. Waits are cut (the run took about three minutes) and a script pressed the keys.</sub>
+<sub>One take with Claude Code and a real CrossPad. Waits are cut (the run took two and a half minutes) and a script pressed the keys.</sub>
 
 ## Try it
 
