@@ -131,6 +131,8 @@ describe("session setup", () => {
       fs.writeFileSync(path.join(ws, "r1", "CLAUDE.md"), "x");
       expect(claudeMdFor({ repo: "r1" }, ws, "auto")).toBe(path.join(ws, "r1", "CLAUDE.md"));
       expect(claudeMdFor({ repo: "r2" }, ws, "auto")).toBeNull();
+      expect(claudeMdFor({ repo: "r1" }, ws, "auto", { r1: "/drafts/CLAUDE.md" })).toBe("/drafts/CLAUDE.md");
+      expect(claudeMdFor({ repo: "r2" }, ws, "auto", { r1: "/drafts/CLAUDE.md" })).toBeNull();
       expect(claudeMdFor({ repo: "none" }, ws, "auto")).toBeNull();
       expect(claudeMdFor({ repo: "r2" }, ws, "/some/file.md")).toBe("/some/file.md");
       expect(claudeMdFor({ repo: "r1" }, ws, undefined)).toBeNull();

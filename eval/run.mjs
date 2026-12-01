@@ -6,7 +6,7 @@
 //        [--model sonnet] [--task a,b] [--area x,y] [--repeat 1] [--jobs 3]
 //        [--workspace ~/GIT] [--git-dir <dir>] [--max-turns 8] [--budget-usd 1]
 //        [--live-reads] [--live-board [--hil-allow smoke,app_churn,...] [--hil-cli <path>]]
-//        [--claude-md auto|<file>] [--save-streams <dir>] [--dry-run]
+//        [--claude-md auto|<file>] [--claude-md-for <repo>=<file>,...] [--save-streams <dir>] [--dry-run]
 //        [--workflow --gh-owner <login>] [--timeout-min 45]
 //
 // Each scenario starts in the repo its `repo` field names under --workspace
@@ -110,6 +110,13 @@ if (workflow) {
 }
 if (!Number.isFinite(timeoutMin) || timeoutMin < 1) die("--timeout-min must be a number of minutes");
 if (claudeMdMode && claudeMdMode !== "auto" && !fs.existsSync(claudeMdMode)) die(`--claude-md: no such file ${claudeMdMode}`);
+const claudeMdFor_ = {};
+for (const pair of (opt("claude-md-for") ?? "").split(",").filter(Boolean)) {
+  const [repo, file] = [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)];
+  if (!repo || !file || !fs.existsSync(file)) die(`--claude-md-for: want <repo>=<existing file>, got ${pair}`);
+  claudeMdFor_[repo] = path.resolve(file);
+}
+if (Object.keys(claudeMdFor_).length && claudeMdMode !== "auto") die("--claude-md-for needs --claude-md auto");
 if (!fs.existsSync(server)) die(`--server: no such file ${server} (npm run build first)`);
 
 const tasksFile = path.join(here, "tasks.json");
@@ -311,7 +318,7 @@ const workflowTasks = tasks.filter((t) => t.workflow);
 for (const task of tasks.filter((t) => !t.workflow)) {
   for (let rep = 1; rep <= repeat; rep++) {
     const cwd = sessionCwd(task, workspace, emptyDir);
-    const md = claudeMdFor(task, workspace, claudeMdMode);
+    const md = claudeMdFor(task, workspace, claudeMdMode, claudeMdFor_);
     if (md) claudeMdHashes[task.repo && task.repo !== "none" && claudeMdMode === "auto" ? task.repo : "file"] = sha256File(md);
     // A board session's one bench name, told to it and enforced by the hook; others get none.
     const holder = liveBoard && touchesBoard(task) ? `crosspad-mcp-eval-${runId}-${boardN++}` : null;
@@ -336,7 +343,7 @@ if (dryRun) {
   for (const task of workflowTasks) {
     for (let rep = 1; rep <= repeat; rep++) {
       const id = `${runId}${++wfN}`;
-      const md = claudeMdFor(task, workspace, claudeMdMode);
+      const md = claudeMdFor(task, workspace, claudeMdMode, claudeMdFor_);
       const names = { owner: "<owner>", repo: repoNameFor(task.id, id), app: appIdFor(task.id, id), sandbox: `<tmp>/crosspad-eval-${id}/platform-idf` };
       console.log(`\n[${task.id} #${rep}] WORKFLOW${touchesBoard(task) ? " + BOARD" : ""} sandbox ${names.sandbox} (a clone of ${path.join(workspace, task.repo)} at its origin/main), repo <owner>/${names.repo}, app ${names.app}\n  prompt: ${fillPrompt(task.prompt, names)}\n  claude-md: ${md ?? "-"}\n  outcome: ${(task.outcome ?? []).join(", ")}\n  max turns ${maxTurns}, budget $${budget}, timeout ${timeoutMin} min`);
     }
@@ -578,7 +585,7 @@ const runWorkflow = async (task, rep, n) => {
     const wfSettings = JSON.stringify({ ...settingsObj, sandbox: sandboxSettings({ dir: sandboxDir, home: os.homedir(), readable: [...new Set(readable)], extraWrite: [mailbox] }) });
     const mcp = path.join(tmp, `mcp-wf-${n}.json`);
     fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { crosspad: { command: "node", args: [server], env: { ...(gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {}), CROSSPAD_IDF_ROOT: cwd, ...GIT_HARDENING_ENV } } } }));
-    const md = claudeMdFor(task, workspace, claudeMdMode);
+    const md = claudeMdFor(task, workspace, claudeMdMode, claudeMdFor_);
     if (md) claudeMdHashes.workflow = sha256File(md);
     const appended = [md ? framed(md, cwd) : "", holder ? `On this bench, claim the board with holder ${holder}.` : ""].filter(Boolean).join("\n\n");
     const x = {

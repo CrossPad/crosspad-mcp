@@ -150,11 +150,14 @@ export const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("h
 export const sha256File = (f) => sha256(fs.readFileSync(f));
 
 /** The CLAUDE.md a scenario's session gets: `auto` = its repo's own, else the explicit file. */
-export function claudeMdFor(task, workspace, mode) {
+export function claudeMdFor(task, workspace, mode, overrides = {}) {
   if (!mode) return null;
   if (mode !== "auto") return mode;
   const repo = task.repo ?? "none";
   if (repo === "none") return null;
+  // --claude-md-for <repo>=<file>: measure a draft CLAUDE.md while the session
+  // still starts in the repo's real checkout (submodules and all).
+  if (overrides[repo]) return overrides[repo];
   const f = path.join(workspace, repo, "CLAUDE.md");
   return fs.existsSync(f) ? f : null;
 }
