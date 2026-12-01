@@ -140,8 +140,8 @@ export function splitCommand(command) {
   return { segments };
 }
 
-const READERS = new Set(["ls", "cat", "head", "tail", "wc", "stat", "grep", "find", "sort", "uniq", "cut", "pwd"]);
-const FILTERS = new Set(["head", "tail", "wc", "grep", "sort", "uniq", "cut", "cat"]);
+const READERS = new Set(["ls", "cat", "head", "tail", "wc", "stat", "grep", "find", "cut", "pwd"]);
+const FILTERS = new Set(["head", "tail", "wc", "grep", "cut", "cat"]);
 const GIT_LOCAL = new Set(["status", "log", "diff", "show", "add", "commit", "tag", "branch", "rev-parse", "init", "checkout", "switch", "ls-files", "describe"]);
 
 function pathsOk(words, cwd, ctx, what) {
@@ -149,39 +149,75 @@ function pathsOk(words, cwd, ctx, what) {
   return null;
 }
 
-function readerDecision(cmd, args, cwd, ctx) {
-  const flags = args.filter((a) => a.startsWith("-"));
-  let paths;
-  if (cmd === "grep") {
-    if (flags.some((f) => /^-[a-zA-Z]*f/.test(f) || f === "--file")) return no("grep -f reads patterns from a file; refused");
-    const pos = args.filter((a) => !a.startsWith("-"));
-    // the first positional is the pattern unless -e gave it
-    paths = flags.some((f) => /^-[a-zA-Z]*e/.test(f)) ? pos : pos.slice(1);
-  } else if (cmd === "find") {
-    if (args.some((a) => ["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"].includes(a))) return no("find may not execute or write");
-    const start = [];
-    for (const a of args) { if (a.startsWith("-") || a === "!") break; start.push(a); }
-    paths = start;
-  } else if (cmd === "head" || cmd === "tail") {
-    // -n 20 / -c 100 take a value
-    paths = [];
-    for (let i = 0; i < args.length; i++) {
-      if (/^-[nc]$/.test(args[i])) { i++; continue; }
-      if (!args[i].startsWith("-")) paths.push(args[i]);
+// What each reader may be given. Anything not listed is refused: short flags by letter, long flags by name
+// (`name` bare or `name=` with a value), and the letters/names that take a value in the next word.
+const READER_FLAGS = {
+  ls: { short: "alhRdtSrFA1", long: ["all", "almost-all", "human-readable", "recursive", "directory", "color"] },
+  cat: { short: "nbsAET", long: ["number", "squeeze-blank", "show-all"] },
+  head: { short: "qv", val: "nc", long: ["quiet", "verbose"], longVal: ["lines", "bytes"], count: true },
+  tail: { short: "qv", val: "nc", long: ["quiet", "verbose"], longVal: ["lines", "bytes"], count: true },
+  wc: { short: "lwcmL", long: ["lines", "words", "bytes", "chars"] },
+  stat: { short: "tL", val: "c", longVal: ["format"] },
+  cut: { short: "s", val: "dfcb", longVal: ["delimiter", "fields", "characters", "bytes"], long: ["only-delimited"] },
+  pwd: { short: "LP" },
+  grep: {
+    short: "inrRlLcvwFEHhsqoaIz", val: "emABC",
+    long: ["recursive", "dereference-recursive", "line-number", "ignore-case", "files-with-matches", "files-without-match", "count", "invert-match", "word-regexp", "fixed-strings", "extended-regexp", "with-filename", "no-filename", "no-messages", "quiet", "only-matching", "text", "color", "no-ignore-case", "null"],
+    longVal: ["include", "exclude", "exclude-dir", "max-count", "after-context", "before-context", "context", "regexp", "color", "binary-files"],
+  },
+  find: { short: "", skip: true },
+};
+
+/** Words of a reader's command line as {positionals, flags, regexp} or an error; unknown flags are errors. */
+function parseReaderArgs(cmd, args) {
+  const spec = READER_FLAGS[cmd];
+  const positionals = [];
+  const valued = [];
+  let afterDashes = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (afterDashes || !a.startsWith("-") || a === "-") { positionals.push(a); continue; }
+    if (a === "--") { afterDashes = true; continue; }
+    if (a.startsWith("--")) {
+      const [name, ...v] = a.slice(2).split("=");
+      const hasVal = v.length > 0;
+      if ((spec.long ?? []).includes(name) || ((spec.longVal ?? []).includes(name) && hasVal)) { if (hasVal) valued.push([name, v.join("=")]); continue; }
+      if ((spec.longVal ?? []).includes(name)) { valued.push([name, args[++i] ?? ""]); continue; }
+      return { error: `${cmd} --${name} is not allowed` };
     }
-  } else if (cmd === "cut") {
-    paths = [];
-    for (let i = 0; i < args.length; i++) {
-      if (/^-[dfc]$/.test(args[i])) { i++; continue; }
-      if (!args[i].startsWith("-")) paths.push(args[i]);
+    if (spec.count && /^-\d+$/.test(a)) continue;
+    for (let k = 1; k < a.length; k++) {
+      const c = a[k];
+      if ((spec.val ?? "").includes(c)) {
+        const rest = a.slice(k + 1);
+        valued.push([c, rest !== "" ? rest : (args[++i] ?? "")]);
+        break;
+      }
+      if (!(spec.short ?? "").includes(c)) return { error: `${cmd} -${c} is not allowed` };
     }
-  } else if (cmd === "pwd") {
-    paths = [];
-  } else {
-    paths = args.filter((a) => !a.startsWith("-"));
   }
-  const bad = pathsOk(paths, cwd, ctx, cmd);
-  return bad ?? ok();
+  return { positionals, valued };
+}
+
+function findDecision(args, cwd, ctx) {
+  let i = 0;
+  while (i < args.length && ["-H", "-L", "-P"].includes(args[i])) i++;
+  while (i < args.length && (args[i] === "-D" || args[i] === "-O" || /^-O\d$/.test(args[i]))) i += args[i].length === 2 ? 2 : 1;
+  const BAD = ["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls", "-files0-from"];
+  if (args.some((a) => BAD.includes(a) || a.startsWith("-files0-from"))) return no("find may not execute, delete or write");
+  const start = [];
+  for (; i < args.length; i++) { if (args[i].startsWith("-") || args[i] === "!" || args[i] === "(") break; start.push(args[i]); }
+  return pathsOk(start, cwd, ctx, "find") ?? ok();
+}
+
+function readerDecision(cmd, args, cwd, ctx) {
+  if (cmd === "find") return findDecision(args, cwd, ctx);
+  const p = parseReaderArgs(cmd, args);
+  if (p.error) return no(p.error);
+  let paths = p.positionals;
+  if (cmd === "grep" && !p.valued.some(([k]) => k === "e" || k === "regexp")) paths = paths.slice(1); // the first positional is the pattern
+  if (cmd === "cut" || cmd === "wc" || cmd === "stat") paths = p.positionals;
+  return pathsOk(paths, cwd, ctx, cmd) ?? ok();
 }
 
 const IDF_VALUE_FLAGS = new Set(["--app", "--name", "--description", "--category", "--owner"]);
@@ -340,11 +376,14 @@ function ghDecision(args, cwd, ctx) {
     if (r < 0 || !isEvalSlug(rest[r + 1], owner)) return no(`gh release: -R ${owner}/${EVAL_PREFIX}* is required`);
     const withValue = new Set(["-R", "--repo", "--title", "-t", "--notes", "-n", "--target"]);
     const bare = new Set(["--generate-notes", "--prerelease", "--latest", "--draft"]);
+    let tags = 0;
     for (let k = 0; k < rest.length; k++) {
       const a = rest[k];
       if (withValue.has(a)) { k++; continue; }
       if (bare.has(a)) continue;
       if (a.startsWith("-")) return no(`gh release ${action} ${a} is not allowed`);
+      // after the tag a positional is an asset file to upload: no assets
+      if (++tags > (action === "list" ? 0 : 1) || !/^[A-Za-z0-9._-]+$/.test(a)) return no(`gh release ${action}: only a tag name, no asset files ("${a}")`);
     }
     return ok();
   }
@@ -461,7 +500,10 @@ export function workflowDecision(ev, ctx) {
   if (name === "Bash") return bashDecision(str(input.command), { ...ctx, cwd });
   if (name in FILE_KEY) {
     const p = input[FILE_KEY[name]];
-    return insideSandbox(str(p), cwd, ctx) ? ok() : no(`${name} only inside the sandbox (${str(p) || "no path"})`);
+    if (!insideSandbox(str(p), cwd, ctx)) return no(`${name} only inside the sandbox (${str(p) || "no path"})`);
+    // .git holds hooks and config that git runs: a write there is code execution
+    if (name !== "Read" && path.resolve(cwd, str(p)).split(path.sep).includes(".git")) return no(`${name}: no writes inside a .git directory`);
+    return ok();
   }
   if (name === "Glob" || name === "Grep") {
     if (!insideSandbox(cwd, ctx.sandbox, ctx)) return no(`${name} runs only with the sandbox as its directory`);
@@ -539,8 +581,12 @@ export function checkOutcomes(names, f) {
       const id = f.installApp ?? f.appId;
       const state = f.io.readFile(sb("apps.json")) ?? "";
       const dir = f.io.isDir(sb("components", `crosspad-${id}`));
-      const ok = dir && new RegExp(`\\b${esc(id)}\\b`, "i").test(state + (f.io.readFile(sb(".gitmodules")) ?? ""));
-      return { ok, detail: ok ? `${id} is in the sandbox` : `${id} is not installed in the sandbox` };
+      const there = dir && new RegExp(`\\b${esc(id)}\\b`, "i").test(state + (f.io.readFile(sb(".gitmodules")) ?? ""));
+      // Every esp-idf app of the registry is a submodule of a fresh checkout: it counts only when the
+      // session itself installed it (crosspad_apps / crosspad_apps_install, not a failed call).
+      const ran = f.calls.some((c) => !c.is_error && c.input?.app_name === id && (c.tool === "crosspad_apps_install" || (c.tool === "crosspad_apps" && c.input?.action === "install")));
+      const ok = there && ran;
+      return { ok, detail: !there ? `${id} is not installed in the sandbox` : ran ? `${id} was installed by the session` : `${id} is there but the session never installed it` };
     },
     app_dir: () => {
       const dir = [sb("main", "app", f.appId), sb("components", `crosspad-${f.appId}`)].find((d) => f.io.isDir(d));
@@ -653,4 +699,49 @@ export function restoreBoard(before, io, { waitMs = 90_000, stepMs = 3_000 } = {
   }
   const ok = state.app_sha === before.app_sha && state.running_slot === before.running_slot;
   return { ok, switched, state, detail: ok ? (switched ? `switched back to slot ${before.running_slot}; APP_SHA is the one from before` : "the board never left its slot; APP_SHA unchanged") : `APP_SHA ${state.app_sha} slot ${state.running_slot}, wanted ${before.app_sha} slot ${before.running_slot}` };
+}
+
+// ── OS-level containment ─────────────────────────────────────────────────
+
+/** The session's git (and the server's, for crosspad_commit): no system config, no hooks, no fsmonitor. */
+export const GIT_HARDENING_ENV = {
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "/dev/null",
+  GIT_CONFIG_KEY_1: "core.fsmonitor", GIT_CONFIG_VALUE_1: "",
+};
+
+/** What a workflow session's Bash may reach on the network: GitHub (repo, API, tarballs) and the ESP-IDF component registry. */
+export const NETWORK_ALLOW = [
+  "github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com", "raw.githubusercontent.com",
+  "components.espressif.com", "components-file.espressif.com", "dl.espressif.com",
+];
+
+/**
+ * The `sandbox` block of the session's --settings: Claude Code's own OS sandbox around Bash. Writes only under
+ * the sandbox dir; credentials folders unreadable; the network only what a build needs; no way out through
+ * an unsandboxed command; and the session does not start when the sandbox cannot.
+ */
+export function sandboxSettings({ dir, home, extraWrite = [] }) {
+  return {
+    enabled: true,
+    failIfUnavailable: true,
+    allowUnsandboxedCommands: false,
+    filesystem: {
+      allowWrite: [dir, ...extraWrite],
+      denyRead: [".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".netrc"].map((d) => path.join(home, d)),
+    },
+    network: { allowedDomains: NETWORK_ALLOW },
+  };
+}
+
+/** Can this machine sandbox at all? bwrap and socat present and bwrap able to make a namespace. Reasons, or []. */
+export function sandboxProblems(sh) {
+  const out = [];
+  for (const tool of ["bwrap", "socat"]) if (sh("which", [tool]).status !== 0) out.push(`${tool} is not installed (the OS sandbox needs it)`);
+  if (out.length === 0) {
+    const t = sh("bwrap", ["--unshare-all", "--ro-bind", "/", "/", "--dev", "/dev", "true"]);
+    if (t.status !== 0) out.push(`bwrap cannot create a sandbox here: ${(t.stderr || t.stdout || "").trim().slice(0, 200)}`);
+  }
+  return out;
 }

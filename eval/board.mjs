@@ -79,3 +79,15 @@ export const release = (hil, left) => hil(["bench", "release", left]);
 export function boardAnswers(hil) {
   try { return typeof hil(["cdc", "APP_SHA"]).line === "string"; } catch { return false; }
 }
+
+/** The `crosspad-hil audio route ...` calls that put mic_src and the ADC inputs back as they were found
+ *  (`bench.py ready` leaves the MICS preset): [] when they already are, or when either route is unreadable. */
+export function routeRestoreCalls(beforeJson, nowJson) {
+  let before;
+  let now;
+  try { before = JSON.parse(beforeJson); now = JSON.parse(nowJson); } catch { return []; }
+  const calls = [];
+  if (Number.isInteger(before.mic_src) && before.mic_src !== now.mic_src) calls.push(["audio", "route", "mic_src", String(before.mic_src)]);
+  (before.adc ?? []).forEach((v, i) => { if (Number.isInteger(v) && v !== (now.adc ?? [])[i]) calls.push(["audio", "route", "adc_input", String(i), String(v)]); });
+  return calls;
+}

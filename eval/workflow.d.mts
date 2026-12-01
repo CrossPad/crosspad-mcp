@@ -30,3 +30,7 @@ export function isSandboxPath(p: string, tmpRoot: string): boolean;
 export function createSandbox(o: { main: string; tmpRoot: string; runId: string; sh: (cmd: string, args: string[], cwd?: string) => { status: number; stdout: string; stderr: string }; exists: (p: string) => boolean; mkdir: (p: string) => void }): { dir: string; target: string };
 export function removeSandbox(o: { main: string; tmpRoot: string; dir: string; target: string; sh: (cmd: string, args: string[]) => unknown; rmDir: (p: string) => void; log: (s: string) => void }): boolean;
 export function restoreBoard(before: { running_slot: string | null; app_sha: string | null }, io: { read: () => any; switchTo: (slot: string) => void; sleep: (ms: number) => void; now?: () => number }, opts?: { waitMs?: number; stepMs?: number }): { ok: boolean; switched: boolean; state?: any; detail: string };
+export const GIT_HARDENING_ENV: Record<string, string>;
+export const NETWORK_ALLOW: string[];
+export function sandboxSettings(o: { dir: string; home: string; extraWrite?: string[] }): { enabled: boolean; failIfUnavailable: boolean; allowUnsandboxedCommands: boolean; filesystem: { allowWrite: string[]; denyRead: string[] }; network: { allowedDomains: string[] } };
+export function sandboxProblems(sh: (cmd: string, args: string[]) => { status: number; stdout: string; stderr: string }): string[];

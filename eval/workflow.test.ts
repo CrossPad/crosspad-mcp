@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
-  isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+  GIT_HARDENING_ENV, NETWORK_ALLOW, sandboxProblems, sandboxSettings, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
 } from "./workflow.mjs";
 
 const OWNER = "some-owner";
@@ -313,8 +313,12 @@ describe("parseGitmodules and the outcome checks", () => {
     expect(check(["flashed"], {}, { sha256File: () => null }).flashed.ok).toBe(false);
   });
   it("installed / app_dir / registered", () => {
-    expect(check(["installed"], { installApp: "pong" }).installed.ok).toBe(true);
-    expect(check(["installed"], { installApp: "doom" }).installed.ok).toBe(false);
+    const inst = [{ tool: "crosspad_apps", input: { action: "install", app_name: "pong" } }];
+    expect(check(["installed"], { installApp: "pong", calls: inst }).installed.ok).toBe(true);
+    expect(check(["installed"], { installApp: "pong", calls: [{ tool: "crosspad_apps_install", input: { app_name: "pong" } }] }).installed.ok).toBe(true);
+    expect(check(["installed"], { installApp: "pong", calls: [{ ...inst[0], is_error: true }] }).installed.detail).toMatch(/never installed it/);
+    expect(check(["installed"], { installApp: "pong", calls: [] }).installed.ok).toBe(false);
+    expect(check(["installed"], { installApp: "doom", calls: [{ tool: "crosspad_apps", input: { action: "install", app_name: "doom" } }] }).installed.ok).toBe(false);
     expect(check(["app_dir"]).app_dir.ok).toBe(true);
     expect(check(["app_dir"], { appId: "nope" }).app_dir.ok).toBe(false);
     expect(check(["registered"]).registered.ok).toBe(true);
@@ -485,5 +489,79 @@ describe("restoreBoard", () => {
     const r = restoreBoard(before, io([new Error("no CDC")]), { waitMs: 5000, stepMs: 1000 });
     expect(r.ok).toBe(false);
     expect(r.detail).toMatch(/does not answer/);
+  });
+});
+
+describe("hardening: reader flags, .git, release assets", () => {
+  const bash = (c: string) => bashDecision(c, ctx);
+  it("sort and uniq are gone, also behind a pipe", () => {
+    for (const c of ["sort -o /etc/x a", "sort a", "uniq a", "cat a | sort", "cat a | uniq"]) expect(bash(c).allow, c).toBe(false);
+  });
+  it("readers refuse flags that are not on their list", () => {
+    for (const c of ["ls --hide=x", "ls -Z", "cat --foo a", "cat -v a", "head --follow a", "tail -f a", "tail -F a", "wc --files0-from=/etc/x", "grep --file=/etc/x p", "grep -f /etc/x p", "grep --exclude-from=/etc/x p .", "grep --foo p .", "grep -X p .", "stat --printf=x a", "cut --foo a", "grep --regexp=a --file=b ."]) {
+      expect(bash(c).allow, c).toBe(false);
+    }
+  });
+  it("and take the usual ones", () => {
+    for (const c of ["ls -la components", "ls -1 --color=never", "cat -n main/a.cpp", "head -n 20 a", "head -20 a", "tail -n20 a", "tail -c 100 a", "wc -l a b", "stat -c %s a", "cut -d, -f2 a", "grep -rn --include=*.cpp REGISTER_APP main", "grep -e foo -n a", "grep --regexp=foo a", "grep -A3 -B 2 foo a", "grep -rn foo ."]) {
+      expect(bash(c).allow, c).toBe(true);
+    }
+    expect(bash("grep -e /etc/passwd a").allow).toBe(true); // a pattern, not a path
+    expect(bash("grep -rn foo /etc").allow).toBe(false);
+    expect(bash("grep --regexp=x /etc/hosts").allow).toBe(false);
+  });
+  it("find: option prefix skipped, start points checked, no files0-from", () => {
+    expect(bash("find -H components -name x").allow).toBe(true);
+    expect(bash("find -L -P . -name x").allow).toBe(true);
+    expect(bash("find -D tree -O3 components -name x").allow).toBe(true);
+    for (const c of ["find -H /etc -name x", "find -L / -name x", "find . -files0-from /etc/x", "find . -files0-from=/etc/x", "find -D tree /etc", "find . -fprint x", "find . -ok rm {} ;", "find . -execdir x", "find . -fls x"]) {
+      expect(bash(c).allow, c).toBe(false);
+    }
+  });
+  it("no file tool writes under .git; reading is fine", () => {
+    const d = (n: string, i: unknown) => workflowDecision({ tool_name: n, tool_input: i, cwd: CWD }, ctx)!;
+    for (const p of [`${CWD}/.git/hooks/pre-commit`, ".git/config", `${CWD}/components/crosspad-x/.git/config`, "a/.git"]) {
+      expect(d("Write", { file_path: p }).allow, p).toBe(false);
+      expect(d("Edit", { file_path: p }).allow, p).toBe(false);
+    }
+    expect(d("NotebookEdit", { notebook_path: ".git/x.ipynb" }).allow).toBe(false);
+    expect(d("Write", { file_path: ".github/workflows/x.yml" }).allow).toBe(true);
+    expect(d("Write", { file_path: "main/gitignore.txt" }).allow).toBe(true);
+    expect(d("Read", { file_path: ".git/HEAD" }).allow).toBe(true);
+  });
+  it("gh release: a tag, never an asset file", () => {
+    const R = `-R ${OWNER}/crosspad-eval-demo-abc`;
+    expect(bash(`gh release create v0.1.0 ${R}`).allow).toBe(true);
+    expect(bash(`gh release create v0.1.0 CrossPad.bin ${R}`).allow).toBe(false);
+    expect(bash(`gh release create v0.1.0 /etc/passwd ${R}`).allow).toBe(false);
+    expect(bash(`gh release create v0.1.0 components/x.bin ${R}`).allow).toBe(false);
+    expect(bash(`gh release view v0.1.0 ${R}`).allow).toBe(true);
+    expect(bash(`gh release list ${R}`).allow).toBe(true);
+    expect(bash(`gh release list v0.1.0 ${R}`).allow).toBe(false);
+  });
+});
+
+describe("OS containment", () => {
+  it("git runs without system config, hooks or fsmonitor", () => {
+    expect(GIT_HARDENING_ENV).toMatchObject({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "/dev/null", GIT_CONFIG_KEY_1: "core.fsmonitor", GIT_CONFIG_VALUE_1: "" });
+  });
+  it("the sandbox block: writes in the sandbox dir, credentials unreadable, a short network list, no escape, fails closed", () => {
+    const s = sandboxSettings({ dir: "/tmp/crosspad-eval-ab", home: "/home/u" });
+    expect(s.enabled).toBe(true);
+    expect(s.failIfUnavailable).toBe(true);
+    expect(s.allowUnsandboxedCommands).toBe(false);
+    expect(s.filesystem.allowWrite).toEqual(["/tmp/crosspad-eval-ab"]);
+    expect(s.filesystem.denyRead).toContain("/home/u/.ssh");
+    expect(s.filesystem.denyRead).toContain("/home/u/.aws");
+    expect(s.network.allowedDomains).toEqual(NETWORK_ALLOW);
+    expect(NETWORK_ALLOW).toContain("github.com");
+    expect(NETWORK_ALLOW.some((d) => d.includes("*") || d === "")).toBe(false);
+  });
+  it("probe: names what is missing, [] when bwrap works", () => {
+    const sh = (have: string[], bwrapOk = true) => (cmd: string, args: string[]) => cmd === "which" ? { status: have.includes(args[0]) ? 0 : 1, stdout: "", stderr: "" } : { status: bwrapOk ? 0 : 1, stdout: "", stderr: "Operation not permitted" };
+    expect(sandboxProblems(sh(["bwrap", "socat"]))).toEqual([]);
+    expect(sandboxProblems(sh(["bwrap"]))[0]).toMatch(/socat is not installed/);
+    expect(sandboxProblems(sh([])).length).toBe(2);
+    expect(sandboxProblems(sh(["bwrap", "socat"], false))[0]).toMatch(/cannot create a sandbox/);
   });
 });

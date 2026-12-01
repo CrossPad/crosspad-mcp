@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { boardAnswers, diffBoardState, preflightProblems, readBoardState, releaseLeftLease } from "./board.mjs";
+import { boardAnswers, diffBoardState, routeRestoreCalls, preflightProblems, readBoardState, releaseLeftLease } from "./board.mjs";
 
 type Hil = (args: string[]) => any;
 
@@ -72,5 +72,18 @@ describe("boardAnswers", () => {
   it("true on a reply, false on an error", () => {
     expect(boardAnswers(() => ({ line: "APPSHA: x" }))).toBe(true);
     expect(boardAnswers(() => { throw new Error("no"); })).toBe(false);
+  });
+});
+
+describe("routeRestoreCalls", () => {
+  const found = JSON.stringify({ mic_src: 3, adc: [1, 1], out: [3, 3], vol: [85, 56] });
+  it("puts mic_src and the changed ADC input back, nothing else", () => {
+    const ready = JSON.stringify({ mic_src: 0, adc: [2, 1], out: [3, 3], vol: [90, 10] });
+    expect(routeRestoreCalls(found, ready)).toEqual([["audio", "route", "mic_src", "3"], ["audio", "route", "adc_input", "0", "1"]]);
+  });
+  it("nothing to do when it is as found, or when a route cannot be read", () => {
+    expect(routeRestoreCalls(found, found)).toEqual([]);
+    expect(routeRestoreCalls("not json", found)).toEqual([]);
+    expect(routeRestoreCalls(found, "")).toEqual([]);
   });
 });

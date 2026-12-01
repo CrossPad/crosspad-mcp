@@ -10,3 +10,4 @@ export function releaseLeftLease(hil: Hil, holderBefore: string | null): string 
 export function claim(hil: Hil, purpose: string): void;
 export function release(hil: Hil, left: string): any;
 export function boardAnswers(hil: Hil): boolean;
+export function routeRestoreCalls(beforeJson: string, nowJson: string): string[][];
