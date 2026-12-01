@@ -28,7 +28,8 @@ import { mapLimit as _mapLimit, DEFAULT_CONCURRENCY as _DEFAULT_CONCURRENCY } fr
 import fs from "fs";
 import path from "path";
 import type { ToolContext } from "./tool-context.js";
-import { getHilDaemon, HilError } from "./hil/daemon.js";
+import { getHilDaemon, peekHilDaemon, HilError } from "./hil/daemon.js";
+import { endSessionWork } from "./session-end.js";
 import { benchGate } from "./tools/bench.js";
 import { jobs } from "./tasks.js";
 import { startUpdateCheck } from "./update-check.js";
@@ -1897,7 +1898,9 @@ async function main() {
     const { token, generated } = resolveHttpToken();
     const probe = buildServer(shared, "modern"); // only for the startup line; requests build their own
     console.error(probe.startupLine);
-    await startHttpServer(httpPort, shared, token, allowed);
+    const httpServer = await startHttpServer(httpPort, shared, token, allowed);
+    httpServer.once("close", () => void endSession(async () => {}));
+    exitOnSignals(() => new Promise<void>((resolve) => { httpServer.close(() => resolve()); httpServer.closeAllConnections?.(); }));
     console.error(`crosspad-mcp HTTP transport listening on http://${HTTP_BIND_HOST}:${httpPort}/mcp (loopback only, bearer token required, stateless)`);
     if (allowed.length > 3) console.error(`crosspad-mcp: extra allowed Host names: ${allowed.slice(3).join(", ")}`);
     if (generated) {
@@ -1922,7 +1925,8 @@ async function main() {
     legacy: "serve",
     onerror: (e) => console.error("crosspad-mcp: transport error:", e),
   });
-  exitWhenStdinEnds(process.stdin, () => void shutdownStdioServer(stdio));
+  exitWhenStdinEnds(process.stdin, () => void endSession(() => stdio.close()));
+  exitOnSignals(() => stdio.close());
 }
 
 /**
@@ -1949,15 +1953,37 @@ export function exitWhenStdinEnds(stream: NodeJS.ReadableStream, onEnd: () => vo
   };
 }
 
-async function shutdownStdioServer(server: { close(): Promise<void> }): Promise<void> {
+let ending = false;
+
+/**
+ * The session is over (pipe closed, signal, HTTP server closed): stop what this
+ * process started and free the bench lease it holds, bounded to 5 s, then close
+ * the transport and exit.
+ */
+async function endSession(close: () => Promise<void>): Promise<void> {
+  if (ending) return;
+  ending = true;
   try {
-    await server.close();
+    await endSessionWork({ jobs, daemon: peekHilDaemon });
   } catch {
-    // Closing is best effort: the pipe is already gone, so a failure here has
-    // nobody to be reported to and must not keep the process alive.
+    // Best effort: nobody is left to report to, and it must not keep the process alive.
+  }
+  try {
+    await close();
+  } catch {
+    // The pipe is already gone, so a failure here has nobody to be reported to.
   }
   // The clangd hook runs on exit; the daemon child dies with its stdin.
   process.exit(0);
+}
+
+function exitOnSignals(close: () => Promise<void>): void {
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.on(sig, () => {
+      if (ending) process.exit(0); // a second signal means now
+      void endSession(close);
+    });
+  }
 }
 
 // Run main() only when this module is the process entry point. Importing the

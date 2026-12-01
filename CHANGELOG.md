@@ -144,6 +144,7 @@ first item below.
   a `notice` field later releases use), which adds about 6 kB to `tools/list`.
 
 ### Fixed
+- **A session that ends mid-run no longer leaves the board busy.** When the server's stdin closes, or it gets SIGTERM/SIGINT or its HTTP server closes, it cancels every job still working (a HIL scenario is stopped through the daemon's `task.cancel`) and releases the bench lease it claimed (`firmware_left: "unchanged (session ended)"`), bounded to 5 s; the eval's board check waits up to 5 min for a busy port.
 - **Smaller truths.** The flash confirmation lists its details one fact a line (Version, File, the full SHA-256, Device or Probe, Transport, each warning), so a client that cuts a long line no longer hides the version; an STM32 approval is bound to the ST-Link it named; a `next` hint never names a tool the server does not list; a raw `crosspad_cdc` line with a CR or LF is refused; `crosspad_trace` declines read `CANCELLED_BY_USER`; a trailing `--http-allowed-host` with no value is a start-up error; the `crosspad_test_run` example names a tag that exists; the Codex HTTP example is valid TOML.
 - **A confirmation request from `crosspad_flash`, `crosspad_hil_run`, `crosspad_doctor` and `crosspad_apps` is no longer an `isError` result.** It is a
   question, as `crosspad_cdc` already answered it; a model read the flagged one as a failed flash.

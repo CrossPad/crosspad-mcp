@@ -75,10 +75,46 @@ export function claim(hil, purpose) {
 }
 export const release = (hil, left) => hil(["bench", "release", left]);
 
-/** Does the board still answer on CDC? */
-export function boardAnswers(hil) {
-  try { return typeof hil(["cdc", "APP_SHA"]).line === "string"; } catch { return false; }
+export const PORT_BUSY_RETRY_MS = 10_000;
+export const PORT_BUSY_WAIT_MS = 5 * 60_000;
+
+const isPortBusy = (e) => /PORT_BUSY/.test(e instanceof Error ? e.message : String(e));
+const blockingSleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Run `fn` (a board read); a PORT_BUSY failure -- a session that ended mid-scenario can leave the
+ *  port held by crosspad-hil -- is retried every `retryMs` up to `maxWaitMs`, the time slept being
+ *  counted, not the clock. Any other failure is not retried. `portLeftBusy` is true when the port
+ *  was busy at least once (whether or not it cleared), `error` is the last failure when `ok` is false. */
+export function withPortWait(fn, { retryMs = PORT_BUSY_RETRY_MS, maxWaitMs = PORT_BUSY_WAIT_MS, sleep = blockingSleep } = {}) {
+  let waitedMs = 0;
+  let portLeftBusy = false;
+  for (;;) {
+    try {
+      return { ok: true, value: fn(), waitedMs, portLeftBusy };
+    } catch (error) {
+      if (!isPortBusy(error)) return { ok: false, error, waitedMs, portLeftBusy };
+      portLeftBusy = true;
+      if (waitedMs >= maxWaitMs) return { ok: false, error, waitedMs, portLeftBusy };
+      const step = Math.min(retryMs, maxWaitMs - waitedMs);
+      sleep(step);
+      waitedMs += step;
+    }
+  }
 }
+
+/** readBoardState that waits for a busy port: { state, ok, error, waitedMs, portLeftBusy }. */
+export function readBoardStateWaiting(hil, opts) {
+  const r = withPortWait(() => readBoardState(hil), opts);
+  return { state: r.ok ? r.value : null, ok: r.ok, error: r.error, waitedMs: r.waitedMs, portLeftBusy: r.portLeftBusy };
+}
+
+/** Does the board still answer on CDC? A busy port is waited for first. The detailed form says
+ *  whether the port was left busy (`portLeftBusy`, the runner records it as a stumble `port_left_busy`). */
+export function boardAnswersDetailed(hil, opts) {
+  const r = withPortWait(() => hil(["cdc", "APP_SHA"]), opts);
+  return { answers: r.ok && typeof r.value.line === "string", portLeftBusy: r.portLeftBusy, waitedMs: r.waitedMs };
+}
+export const boardAnswers = (hil, opts) => boardAnswersDetailed(hil, opts).answers;
 
 /** The `crosspad-hil audio route ...` calls that put mic_src and the ADC inputs back as they were found
  *  (`bench.py ready` leaves the MICS preset): [] when they already are, or when either route is unreadable. */

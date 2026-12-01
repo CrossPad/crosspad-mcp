@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { boardAnswers, diffBoardState, routeRestoreCalls, preflightProblems, readBoardState, releaseLeftLease } from "./board.mjs";
+import { boardAnswers, boardAnswersDetailed, readBoardStateWaiting, withPortWait, diffBoardState, routeRestoreCalls, preflightProblems, readBoardState, releaseLeftLease } from "./board.mjs";
 
 type Hil = (args: string[]) => any;
 
@@ -85,5 +85,44 @@ describe("routeRestoreCalls", () => {
     expect(routeRestoreCalls(found, found)).toEqual([]);
     expect(routeRestoreCalls("not json", found)).toEqual([]);
     expect(routeRestoreCalls(found, "")).toEqual([]);
+  });
+});
+
+describe("a busy port is waited for", () => {
+  const busy = () => new Error("crosspad-hil cdc APP_SHA exited 2: PORT_BUSY the board's port is held by crosspad-hil for scenario app_churn");
+  it("retries PORT_BUSY every 10 s and succeeds when it clears, recording that it was busy", () => {
+    let n = 0;
+    const slept: number[] = [];
+    const hil: Hil = () => { if (++n <= 3) throw busy(); return { line: "APPSHA: abc" }; };
+    expect(boardAnswersDetailed(hil, { sleep: (ms) => slept.push(ms) })).toEqual({ answers: true, portLeftBusy: true, waitedMs: 30_000 });
+    expect(slept).toEqual([10_000, 10_000, 10_000]);
+  });
+  it("gives up after 5 minutes of a held port", () => {
+    let slept = 0;
+    const hil: Hil = () => { throw busy(); };
+    expect(boardAnswersDetailed(hil, { sleep: (ms) => { slept += ms; } })).toEqual({ answers: false, portLeftBusy: true, waitedMs: 300_000 });
+    expect(slept).toBe(300_000);
+    expect(boardAnswers(hil, { sleep: () => {} })).toBe(false);
+  });
+  it("any other failure is not retried, and a free port reports no wait", () => {
+    let calls = 0;
+    const dead: Hil = () => { calls++; throw new Error("exited 2: NO_DEVICE"); };
+    expect(boardAnswersDetailed(dead, { sleep: () => { throw new Error("slept"); } })).toEqual({ answers: false, portLeftBusy: false, waitedMs: 0 });
+    expect(calls).toBe(1);
+    expect(boardAnswers(() => ({ line: "x" }))).toBe(true);
+  });
+  it("the pre-flight read waits too", () => {
+    let n = 0;
+    const hil: Hil = (a) => {
+      if (++n === 1) throw busy();
+      const k = a.join(" ");
+      if (k === "cdc FW_SLOTS") return { lines: [] };
+      if (k === "usb-mode get") return { usb_mode: "default" };
+      return { line: "x" };
+    };
+    const r = readBoardStateWaiting(hil, { sleep: () => {} });
+    expect(r).toMatchObject({ ok: true, portLeftBusy: true, waitedMs: 10_000 });
+    expect(r.state?.usb_mode).toBe("default");
+    expect(withPortWait(() => { throw busy(); }, { sleep: () => {} }).ok).toBe(false);
   });
 });

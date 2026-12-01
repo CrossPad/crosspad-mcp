@@ -427,6 +427,11 @@ export function getHilDaemon(): HilDaemon {
   return singleton;
 }
 
+/** The daemon this process already has, or null: never creates one. */
+export function peekHilDaemon(): HilDaemon | null {
+  return singleton;
+}
+
 /** @internal test-only — the daemon getHilDaemon() hands out (null: a lazy real one again). */
 export function _setHilDaemonForTest(d: HilDaemon | null): void {
   singleton = d;
