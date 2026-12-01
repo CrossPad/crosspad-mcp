@@ -22,6 +22,14 @@ describe("readBoardState", () => {
 
 describe("diffBoardState", () => {
   const base = { app_sha: "a", fw_slots: ["x"], running_slot: "B", kit: "k0", route: "{}", usb_mode: "default" };
+  it("after a flash the other slot differs by design: only the running slot's line is compared", () => {
+    const s0 = { ...base, fw_slots: ["FWSLOT: slot=A running=0 ver=old", "FWSLOT: slot=B running=1 ver=keep", "FWSLOT: rollback=1"] };
+    const flashed = { ...s0, fw_slots: ["FWSLOT: slot=A running=0 ver=sandbox-build", "FWSLOT: slot=B running=1 ver=keep", "FWSLOT: rollback=1"] };
+    expect(diffBoardState(s0, flashed).fatal[0]).toMatch(/FW_SLOTS changed/);
+    expect(diffBoardState(s0, flashed, { otherSlotMayDiffer: true })).toEqual({ fatal: [], soft: [] });
+    const moved = { ...s0, fw_slots: ["FWSLOT: slot=A running=1 ver=sandbox-build", "FWSLOT: slot=B running=0 ver=keep", "FWSLOT: rollback=1"] };
+    expect(diffBoardState(s0, moved, { otherSlotMayDiffer: true }).fatal.length).toBeGreaterThan(0);
+  });
   it("identical state: nothing", () => expect(diffBoardState(base, { ...base })).toEqual({ fatal: [], soft: [] }));
   it("a different sha, slot or profile is fatal", () => {
     expect(diffBoardState(base, { ...base, app_sha: "b" }).fatal[0]).toMatch(/APP_SHA/);

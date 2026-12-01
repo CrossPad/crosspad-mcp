@@ -1,8 +1,8 @@
 export const STRIP: (name: string) => string;
 export const DENIED_RE: RegExp;
-export function describeResult(block: { content?: unknown; is_error?: boolean }, tool: string): { is_error?: boolean; denied?: boolean; refused?: boolean; setup_failure?: boolean; error_code?: string; found_crosspad?: boolean };
+export function describeResult(block: { content?: unknown; is_error?: boolean }, tool: string): { is_error?: boolean; denied?: boolean; refused?: boolean; setup_failure?: boolean; error_code?: string; found_crosspad?: boolean; result_text?: string };
 export interface ParsedStream {
-  calls: { tool: string; input: Record<string, unknown>; is_error?: boolean; denied?: boolean; refused?: boolean; setup_failure?: boolean; error_code?: string; found_crosspad?: boolean }[];
+  calls: { tool: string; input: Record<string, unknown>; is_error?: boolean; denied?: boolean; refused?: boolean; setup_failure?: boolean; error_code?: string; found_crosspad?: boolean; result_text?: string }[];
   cost: number;
   turns: number;
   sawResult: boolean;

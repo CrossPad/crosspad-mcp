@@ -1,0 +1,32 @@
+export const EVAL_PREFIX: string;
+export const OUTCOMES: string[];
+export const TAG: string;
+export interface Decision { allow: boolean; why?: string; record?: string[] }
+export interface PathCtx { sandbox: string; realpath: (p: string) => string }
+export interface ShellCtx extends PathCtx { owner: string; cwd: string; remoteUrl: (dir: string, remote: string) => string | null }
+export const appIdFor: (scenario: string, runId: string) => string;
+export const repoNameFor: (scenario: string, runId: string) => string;
+export function fillPrompt(prompt: string, v: { repo: string; app: string; sandbox: string }): string;
+export function isEvalSlug(slug: unknown, owner: string): boolean;
+export function isEvalUrl(url: unknown, owner: string): boolean;
+export function insideSandbox(p: unknown, cwd: string, ctx: PathCtx): boolean;
+export function splitCommand(command: unknown): { error?: string; segments?: { words: string[]; op: string }[] };
+export function bashDecision(command: string, ctx: ShellCtx): Decision;
+export function workflowToolDecision(tool: string, input: Record<string, unknown> | undefined, ctx: PathCtx & { owner: string }): Decision | null;
+export function workflowDecision(ev: { tool_name: string; tool_input?: any; cwd?: string }, ctx: ShellCtx): Decision | null;
+export function parseGitmodules(text: string | null): { name: string; path: string; url: string }[];
+export function hilPassed(calls: { tool: string; input?: any; is_error?: boolean; result_text?: string }[], scenario?: string): boolean;
+export interface OutcomeIo {
+  gh: (args: string[]) => { status: number; stdout: string };
+  readFile: (p: string) => string | null;
+  mtimeMs: (p: string) => number | null;
+  isDir: (p: string) => boolean;
+  sha256File: (p: string) => string | null;
+  grepTree: (dir: string, re: RegExp) => boolean;
+}
+export function checkOutcomes(names: string[], f: { owner: string; repoName: string; appId: string; installApp?: string; sandbox: string; startedMs: number; calls: any[]; appShaBoard: string | null; io: OutcomeIo }): Record<string, { ok: boolean; detail: string }>;
+export function deleteEvalRepos(o: { recorded: Iterable<string>; candidates?: Iterable<string>; owner: string; startedMs: number; gh: (args: string[]) => { status: number; stdout: string }; log: (line: string) => void }): { deleted: string[]; refused: string[]; missing: string[]; failed: string[] };
+export function isSandboxPath(p: string, tmpRoot: string): boolean;
+export function createSandbox(o: { main: string; tmpRoot: string; runId: string; sh: (cmd: string, args: string[], cwd?: string) => { status: number; stdout: string; stderr: string }; exists: (p: string) => boolean; mkdir: (p: string) => void }): { dir: string; target: string };
+export function removeSandbox(o: { main: string; tmpRoot: string; dir: string; target: string; sh: (cmd: string, args: string[]) => unknown; rmDir: (p: string) => void; log: (s: string) => void }): boolean;
+export function restoreBoard(before: { running_slot: string | null; app_sha: string | null }, io: { read: () => any; switchTo: (slot: string) => void; sleep: (ms: number) => void; now?: () => number }, opts?: { waitMs?: number; stepMs?: number }): { ok: boolean; switched: boolean; state?: any; detail: string };

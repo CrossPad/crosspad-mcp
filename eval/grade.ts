@@ -39,6 +39,8 @@ export interface EvalTask {
   workflow?: boolean;
   /** Workflow scenarios: the outcome checks the runner makes after the session. */
   outcome?: string[];
+  /** Workflow scenarios whose app is fixed (a registry app to install) rather than made up per run. */
+  install_app?: string;
   notes?: string;
 }
 

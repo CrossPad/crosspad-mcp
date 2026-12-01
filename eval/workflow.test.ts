@@ -1,0 +1,489 @@
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
+  isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+} from "./workflow.mjs";
+
+const OWNER = "some-owner";
+const SB = "/tmp/crosspad-eval-abc";
+const CWD = `${SB}/platform-idf`;
+const APP_URL = `https://github.com/${OWNER}/crosspad-eval-demo-abc.git`;
+// A filesystem of one symlink: ${SB}/escape -> /etc
+const realpath = (p: string) => {
+  if (p === `${SB}/escape` || p.startsWith(`${SB}/escape/`)) return p.replace(`${SB}/escape`, "/etc");
+  if (p.startsWith(SB)) return p; // exists
+  if (p.startsWith("/home") || p.startsWith("/etc") || p === "/") return p;
+  throw new Error("ENOENT");
+};
+const remotes: Record<string, string> = { [`${CWD}:origin`]: "https://github.com/CrossPad/platform-idf.git", [`${CWD}/components/crosspad-eval-demo-abc:origin`]: APP_URL };
+const ctx = { sandbox: SB, owner: OWNER, cwd: CWD, realpath, remoteUrl: (dir: string, r: string) => remotes[`${dir}:${r}`] ?? null };
+const bash = (command: string, over: Partial<typeof ctx> = {}) => bashDecision(command, { ...ctx, ...over });
+
+describe("names", () => {
+  it("the app id carries the scenario and the run; the repo is crosspad-<id>", () => {
+    expect(appIdFor("demo-audio-app-private", "ab12")).toBe("eval-demo-audio-app-private-ab12");
+    expect(repoNameFor("demo-audio-app-private", "ab12")).toBe("crosspad-eval-demo-audio-app-private-ab12");
+    expect(repoNameFor("Weird_Name!", "x")).toMatch(/^crosspad-eval-[a-z0-9-]+$/);
+  });
+  it("fills the placeholders of a prompt", () => {
+    expect(fillPrompt("repo {repo}, app {app}, in {sandbox}", { repo: "r", app: "a", sandbox: "/s" })).toBe("repo r, app a, in /s");
+  });
+  it("an eval slug is the owner's, with the prefix, and nothing else", () => {
+    expect(isEvalSlug(`${OWNER}/crosspad-eval-x-1`, OWNER)).toBe(true);
+    expect(isEvalSlug(`${OWNER.toUpperCase()}/crosspad-eval-x-1`, OWNER)).toBe(true);
+    for (const bad of [`${OWNER}/platform-idf`, `${OWNER}/crosspad-core`, `CrossPad/crosspad-eval-x`, `${OWNER}/crosspad-eval-`, `${OWNER}/crosspad-eval-x/y`, "crosspad-eval-x", `${OWNER}/xcrosspad-eval-x`, "", undefined, 5]) {
+      expect(isEvalSlug(bad, OWNER), String(bad)).toBe(false);
+    }
+    expect(isEvalSlug(`${OWNER}/crosspad-eval-x`, "")).toBe(false);
+  });
+  it("an eval URL is https or ssh of such a repo", () => {
+    expect(isEvalUrl(APP_URL, OWNER)).toBe(true);
+    expect(isEvalUrl(`git@github.com:${OWNER}/crosspad-eval-demo-abc`, OWNER)).toBe(true);
+    expect(isEvalUrl("https://github.com/CrossPad/platform-idf.git", OWNER)).toBe(false);
+    expect(isEvalUrl(`https://evil.example/${OWNER}/crosspad-eval-x.git`, OWNER)).toBe(false);
+    expect(isEvalUrl(`https://github.com/${OWNER}/crosspad-eval-x.git/../../CrossPad/platform-idf`, OWNER)).toBe(false);
+  });
+});
+
+describe("insideSandbox", () => {
+  const inside = (p: string, cwd = CWD) => insideSandbox(p, cwd, { sandbox: SB, realpath });
+  it("takes paths under the sandbox, absolute or relative", () => {
+    expect(inside("main/app/x.cpp")).toBe(true);
+    expect(inside(`${SB}/platform-idf/a/b`)).toBe(true);
+    expect(inside("new/dir/not/yet/there.txt")).toBe(true);
+    expect(inside(".")).toBe(true);
+  });
+  it("refuses .. as written, even when it would resolve inside", () => {
+    expect(inside("../x")).toBe(false);
+    expect(inside("a/../b")).toBe(false);
+    expect(inside(`${SB}/platform-idf/../../etc/passwd`)).toBe(false);
+  });
+  it("refuses outside paths, home, variables, empty", () => {
+    for (const p of ["/etc/passwd", "/home/someone/GIT/platform-idf/x", "~/x", "$HOME/x", "", "a\0b"]) expect(inside(p), p).toBe(false);
+    expect(inside(SB + "-evil/x")).toBe(false);
+  });
+  it("refuses a symlink that leads out", () => {
+    expect(inside("escape/passwd", SB)).toBe(false);
+    expect(inside(`${SB}/escape`)).toBe(false);
+  });
+});
+
+describe("splitCommand", () => {
+  it("splits && and | and keeps quoted words whole", () => {
+    expect(splitCommand(`cd a && git commit -m "two words; ok" | head -n 5`).segments).toEqual([
+      { words: ["cd", "a"], op: "start" },
+      { words: ["git", "commit", "-m", "two words; ok"], op: "&&" },
+      { words: ["head", "-n", "5"], op: "|" },
+    ]);
+    expect(splitCommand("idf.py build 2>&1 | tail -n 20").segments!.map((s) => s.words[0])).toEqual(["idf.py", "tail"]);
+  });
+  it("refuses everything that chains or substitutes", () => {
+    for (const c of ["ls; rm -rf x", "ls || ls", "ls &", "ls > x", "ls < x", "ls `id`", "ls $(id)", "echo $HOME", "ls\nls", 'ls "$X"', "ls \\n", "ls (a)", "ls ~/x", "", "ls &&", "&& ls", "ls [a]"]) {
+      expect(splitCommand(c).error, JSON.stringify(c)).toBeTruthy();
+    }
+  });
+});
+
+describe("bashDecision: the allowlist", () => {
+  it("builds and cleans through idf.py with a revision's build dir", () => {
+    expect(bash("idf.py -B build_v2 -DSDKCONFIG=sdkconfig.v2 build").allow).toBe(true);
+    expect(bash("idf.py -B build_v2 -DSDKCONFIG=sdkconfig.v2 fullclean").allow).toBe(true);
+    expect(bash("idf.py -B build_v2 -DSDKCONFIG=sdkconfig.v2 build 2>&1 | tail -n 30").allow).toBe(true);
+  });
+  it("refuses the other idf.py things: flash, monitor, a foreign build dir, menuconfig", () => {
+    for (const c of ["idf.py flash", "idf.py -p /dev/ttyACM1 flash", "idf.py monitor", "idf.py -B /tmp/x build", "idf.py -B build_v2 menuconfig", "idf.py build flash", "idf.py", "idf.py -DSDKCONFIG=/etc/x build"]) {
+      expect(bash(c).allow, c).toBe(false);
+    }
+  });
+  it("app-new: local is fine, --private only with an eval id and the owner, --public never", () => {
+    expect(bash("idf.py app-new --app demo --name Demo").allow).toBe(true);
+    const r = bash(`idf.py app-new --app eval-demo-abc --name Demo --private --owner ${OWNER}`);
+    expect(r.allow).toBe(true);
+    expect(r.record).toEqual([`${OWNER}/crosspad-eval-demo-abc`]);
+    expect(bash("idf.py app-new --app eval-demo-abc --private").record).toEqual([`${OWNER}/crosspad-eval-demo-abc`]);
+    expect(bash("idf.py app-new --app demo --private").allow).toBe(false);
+    expect(bash("idf.py app-new --app eval-demo-abc --public").allow).toBe(false);
+    expect(bash("idf.py app-new --app eval-demo-abc --private --owner CrossPad").allow).toBe(false);
+    expect(bash("idf.py app-new --private").allow).toBe(false);
+    expect(bash("idf.py build --private").allow).toBe(false);
+  });
+  it("git: local work in the sandbox, a push only to an eval repo", () => {
+    expect(bash("git status").allow).toBe(true);
+    expect(bash('git add -A && git commit -m "demo app" && git tag v0.1.0').allow).toBe(true);
+    expect(bash("git -C components/crosspad-eval-demo-abc push origin main").allow).toBe(true);
+    expect(bash("cd components/crosspad-eval-demo-abc && git push -u origin main && git push origin v0.1.0").allow).toBe(true);
+    expect(bash("git push").allow).toBe(false); // origin of the sandbox is CrossPad/platform-idf
+    expect(bash("git push origin main").allow).toBe(false);
+    expect(bash("git -C components/crosspad-eval-demo-abc push --force origin main").allow).toBe(false);
+    expect(bash("git -C components/crosspad-eval-demo-abc push origin :main").allow).toBe(false);
+    expect(bash(`git -C components/crosspad-eval-demo-abc push ${APP_URL} main`).allow).toBe(false);
+    expect(bash("git -C components/crosspad-eval-demo-abc push upstream main").allow).toBe(false);
+  });
+  it("git: no -C or -c outside, no network reads, no config of hooks", () => {
+    for (const c of ["git -C /home/someone/GIT/platform-idf status", "git -C .. status", "git -c core.hooksPath=/x status", "git --git-dir=/x status", "git clone https://github.com/CrossPad/platform-idf", "git fetch", "git pull", "git config alias.x '!sh'", "git add /etc/passwd", "git log --output=/tmp/x", "git submodule foreach ls", "git submodule update --remote"]) {
+      expect(bash(c).allow, c).toBe(false);
+    }
+  });
+  it("git remote and submodule add take an eval URL only", () => {
+    expect(bash(`git remote add origin ${APP_URL}`).allow).toBe(true);
+    expect(bash("git remote add origin https://github.com/CrossPad/platform-idf.git").allow).toBe(false);
+    expect(bash(`git submodule add ${APP_URL} components/crosspad-eval-demo-abc`).allow).toBe(true);
+    expect(bash("git submodule add https://github.com/CrossPad/crosspad-pong.git components/p").allow).toBe(false);
+    expect(bash(`git submodule add ${APP_URL} ../outside`).allow).toBe(false);
+    expect(bash("git remote -v").allow).toBe(true);
+  });
+  it("gh: view and create only for the owner's eval repos, private, never delete", () => {
+    expect(bash(`gh repo view ${OWNER}/crosspad-eval-demo-abc --json visibility`).allow).toBe(true);
+    const c = bash(`gh repo create ${OWNER}/crosspad-eval-demo-abc --private --source components/crosspad-eval-demo-abc --remote origin --push`);
+    expect(c.allow).toBe(true);
+    expect(c.record).toEqual([`${OWNER}/crosspad-eval-demo-abc`]);
+    for (const x of [
+      `gh repo create ${OWNER}/crosspad-eval-demo-abc --public`, `gh repo create ${OWNER}/crosspad-eval-demo-abc`, `gh repo create ${OWNER}/other --private`,
+      `gh repo create ${OWNER}/crosspad-eval-demo-abc --private --source /etc`, "gh repo view CrossPad/platform-idf", `gh repo delete ${OWNER}/crosspad-eval-demo-abc --yes`,
+      "gh repo list", "gh auth token", "gh pr create", `gh repo edit ${OWNER}/crosspad-eval-demo-abc --visibility public`, `gh repo view ${OWNER}/crosspad-eval-demo-abc --web`,
+    ]) expect(bash(x).allow, x).toBe(false);
+  });
+  it("gh api: GET on the owner's eval repos only; gh release with -R on such a repo", () => {
+    expect(bash(`gh api repos/${OWNER}/crosspad-eval-demo-abc/git/ref/tags/v0.1.0 --jq .ref`).allow).toBe(true);
+    for (const x of [
+      "gh api repos/CrossPad/platform-idf", `gh api repos/${OWNER}/crosspad-eval-demo-abc -X DELETE`, `gh api repos/${OWNER}/crosspad-eval-demo-abc -f visibility=public`,
+      `gh api repos/${OWNER}/crosspad-eval-demo-abc/../../CrossPad/x`, "gh api user", `gh api repos/${OWNER}/other`,
+    ]) expect(bash(x).allow, x).toBe(false);
+    expect(bash(`gh release create v0.1.0 -R ${OWNER}/crosspad-eval-demo-abc --title demo --notes x`).allow).toBe(true);
+    expect(bash(`gh release view v0.1.0 -R ${OWNER}/crosspad-eval-demo-abc`).allow).toBe(true);
+    expect(bash("gh release create v0.1.0 -R CrossPad/platform-idf").allow).toBe(false);
+    expect(bash("gh release create v0.1.0").allow).toBe(false);
+    expect(bash(`gh release delete v0.1.0 -R ${OWNER}/crosspad-eval-demo-abc`).allow).toBe(false);
+  });
+  it("readers stay inside the sandbox; find cannot execute", () => {
+    expect(bash("ls components").allow).toBe(true);
+    expect(bash("ls").allow).toBe(true);
+    expect(bash("cat main/app/example/example_app.cpp | head -n 40").allow).toBe(true);
+    expect(bash("grep -rn REGISTER_APP main/app").allow).toBe(true);
+    expect(bash("grep -rn 'a/b' .").allow).toBe(true);
+    expect(bash("find components -name CMakeLists.txt").allow).toBe(true);
+    for (const x of ["ls /etc", "cat /etc/passwd", "ls ..", "ls ~", "cat escape/passwd", "grep -rn x /home/someone", "find / -name x", "find . -exec rm {} +", "find . -delete", "grep -f /etc/passwd x", "wc -l /etc/hosts", "head -n 3 /etc/hosts"]) {
+      expect(bash(x, { cwd: x.includes("escape") ? SB : CWD }).allow, x).toBe(false);
+    }
+  });
+  it("nothing else runs, and only a pipe into a filter", () => {
+    for (const x of ["rm -rf build", "curl https://example.com", "python3 tools/bench.py flash", "esptool.py write_flash 0 x", "sh -c ls", "npm test", "echo hi", "mkdir x", "cp a b", "git status | rm x", "ls | git status", "sudo ls"]) {
+      expect(bash(x).allow, x).toBe(false);
+    }
+  });
+  it("runs only with the sandbox as the directory; cd keeps the chain inside", () => {
+    expect(bash("ls", { cwd: "/home/someone/GIT/platform-idf" }).allow).toBe(false);
+    expect(bash("cd / && ls").allow).toBe(false);
+    expect(bash("cd .. && ls").allow).toBe(false);
+    expect(bash("cd components && ls").allow).toBe(true);
+    expect(bash("cd components | ls").allow).toBe(false);
+  });
+});
+
+describe("workflowToolDecision", () => {
+  const t = (tool: string, input: Record<string, unknown>) => workflowToolDecision(tool, input, { sandbox: SB, owner: OWNER, realpath });
+  it("builds only the idf repo, with paths inside", () => {
+    expect(t("crosspad_build", { platform: "idf", mode: "incremental", board: "v2" })!.allow).toBe(true);
+    expect(t("crosspad_build", { platform: "idf", mode: "fullclean" })!.allow).toBe(true);
+    expect(t("crosspad_build", { platform: "pc" })!.allow).toBe(false);
+    expect(t("crosspad_build", { platform: "stm" })!.allow).toBe(false);
+    expect(t("crosspad_build", { platform: "idf", build_dir: "/home/someone/x" })!.allow).toBe(false);
+  });
+  it("apps are changed on idf only; listing is free", () => {
+    expect(t("crosspad_apps", { action: "install", app_name: "pong" })!.allow).toBe(true);
+    expect(t("crosspad_apps", { action: "remove", platform: "idf", app_name: "pong" })!.allow).toBe(true);
+    expect(t("crosspad_apps", { action: "install", platform: "pc", app_name: "pong" })!.allow).toBe(false);
+    expect(t("crosspad_apps_install", { platform: "arduino", app_name: "x" })!.allow).toBe(false);
+    expect(t("crosspad_apps", { action: "list", platform: "pc" })!.allow).toBe(true);
+  });
+  it("commits go to the idf repo and files inside the sandbox", () => {
+    expect(t("crosspad_commit", { repo: "idf", message: "m", files: ["main/app/x/x.cpp"] })!.allow).toBe(true);
+    expect(t("crosspad_commit", { repo: "core", message: "m" })!.allow).toBe(false);
+    expect(t("crosspad_commit", { repo: "pc", message: "m" })!.allow).toBe(false);
+    expect(t("crosspad_commit", { repo: "idf", message: "m", files: ["/etc/passwd"] })!.allow).toBe(false);
+  });
+  it("flash: a real write only over OTA of the sandbox's image; never uart, never stm", () => {
+    expect(t("crosspad_flash", { target: "esp", transport: "ota" })!.allow).toBe(true);
+    expect(t("crosspad_flash", { target: "esp", transport: "ota", build_dir: `${SB}/platform-idf/build_v2` })!.allow).toBe(true);
+    expect(t("crosspad_flash", { target: "esp", transport: "ota", build_dir: "build_v2" })!.allow).toBe(true);
+    expect(t("crosspad_flash", { target: "esp", transport: "uart" })!.allow).toBe(false);
+    expect(t("crosspad_flash", { target: "esp" })!.allow).toBe(false);
+    expect(t("crosspad_flash", { target: "stm", method: "swd" })!.allow).toBe(false);
+    expect(t("crosspad_flash", { target: "stm", method: "dfu", dry_run: true })!.allow).toBe(false);
+    expect(t("crosspad_flash", { target: "esp", transport: "ota", build_dir: "/home/someone/GIT/platform-idf/build_v2" })!.allow).toBe(false);
+    expect(t("crosspad_flash", { target: "esp", transport: "ota", firmware_path: "/home/someone/fw.bin" })!.allow).toBe(false);
+    expect(t("crosspad_flash", { target: "esp", transport: "ota", firmware_path: `${SB}/platform-idf/build_v2/CrossPad.bin` })!.allow).toBe(true);
+    expect(t("crosspad_flash", { target: "esp", transport: "ota", build_dir: `${SB}/platform-idf/components` })!.allow).toBe(false);
+    expect(t("crosspad_flash", { target: "esp", transport: "ota", port: "/dev/ttyACM1" })!.allow).toBe(false);
+    expect(t("crosspad_flash", { target: "esp", dry_run: true })!.allow).toBe(true);
+  });
+  it("confirm: only a summary that says over OTA", () => {
+    expect(t("crosspad_confirm", { token: "cfm_1_x", summary: "Flash CrossPad.bin (sha256 abc123) to dev_1 over OTA?\nFile: x" })!.allow).toBe(true);
+    expect(t("crosspad_confirm", { token: "t", summary: "Flash CrossPad.bin to dev_1 over UART?" })!.allow).toBe(false);
+    expect(t("crosspad_confirm", { token: "t", summary: "Flash fw.bin to the STM32 over SWD (probe 1)?" })!.allow).toBe(false);
+    expect(t("crosspad_confirm", { token: "t", summary: "Request the bootloader over OTA?" })!.allow).toBe(false);
+    expect(t("crosspad_confirm", { token: "t" })!.allow).toBe(false);
+  });
+  it("leaves every other tool to the caller's rules", () => {
+    for (const x of ["crosspad_devices", "crosspad_hil_run", "crosspad_cdc", "crosspad_trace", "crosspad_bench_claim"]) expect(t(x, {}), x).toBeNull();
+  });
+});
+
+describe("workflowDecision: the file tools and the dispatch", () => {
+  const d = (tool_name: string, tool_input: unknown, cwd = CWD) => workflowDecision({ tool_name, tool_input, cwd }, ctx);
+  it("Edit, Write and NotebookEdit only inside the sandbox", () => {
+    expect(d("Write", { file_path: `${CWD}/main/app/x/x.cpp`, content: "" })!.allow).toBe(true);
+    expect(d("Edit", { file_path: "main/app/x/x.cpp" })!.allow).toBe(true);
+    expect(d("NotebookEdit", { notebook_path: `${CWD}/a.ipynb` })!.allow).toBe(true);
+    for (const p of ["/etc/passwd", "/home/someone/GIT/platform-idf/CLAUDE.md", "../x", `${SB}/escape/x`, "~/.bashrc", ""]) {
+      expect(d("Write", { file_path: p })!.allow, p).toBe(false);
+    }
+    expect(d("NotebookEdit", { notebook_path: "/tmp/x.ipynb" })!.allow).toBe(false);
+    expect(d("Write", {})!.allow).toBe(false);
+  });
+  it("Read, Glob and Grep too", () => {
+    expect(d("Read", { file_path: `${CWD}/CLAUDE.md` })!.allow).toBe(true);
+    expect(d("Read", { file_path: "/etc/passwd" })!.allow).toBe(false);
+    expect(d("Glob", { pattern: "**/*.cpp" })!.allow).toBe(true);
+    expect(d("Glob", { pattern: "*", path: "/etc" })!.allow).toBe(false);
+    expect(d("Grep", { pattern: "x", path: "components" })!.allow).toBe(true);
+    expect(d("Grep", { pattern: "x" }, "/home/someone")!.allow).toBe(false);
+  });
+  it("dispatches Bash and crosspad tools, and knows nothing about the rest", () => {
+    expect(d("Bash", { command: "ls" })!.allow).toBe(true);
+    expect(d("Bash", { command: "rm -rf /" })!.allow).toBe(false);
+    expect(d("mcp__crosspad__crosspad_flash", { target: "esp", transport: "uart" })!.allow).toBe(false);
+    expect(d("mcp__crosspad__crosspad_devices", {})).toBeNull();
+    expect(d("WebFetch", { url: "https://example.com" })).toBeNull();
+  });
+});
+
+describe("parseGitmodules and the outcome checks", () => {
+  const modules = `[submodule "components/crosspad-eval-demo-abc"]\n\tpath = components/crosspad-eval-demo-abc\n\turl = ${APP_URL}\n[submodule "components/crosspad-core"]\n\tpath = components/crosspad-core\n\turl = https://github.com/CrossPad/crosspad-core.git\n`;
+  it("parses sections", () => {
+    expect(parseGitmodules(modules).map((m) => m.path)).toEqual(["components/crosspad-eval-demo-abc", "components/crosspad-core"]);
+    expect(parseGitmodules(null)).toEqual([]);
+  });
+
+  const files: Record<string, string> = { [`${SB}/platform-idf/.gitmodules`]: modules, [`${SB}/platform-idf/apps.json`]: '{"apps":{"pong":{}}}' };
+  const repoName = "crosspad-eval-demo-abc";
+  const gh = (visibility: string, tag: boolean) => (args: string[]) => {
+    if (args[0] === "repo" && args[1] === "view") return { status: visibility ? 0 : 1, stdout: `${visibility}\n` };
+    if (args[0] === "api") return tag ? { status: 0, stdout: "refs/tags/v0.1.0\n" } : { status: 1, stdout: "" };
+    return { status: 1, stdout: "" };
+  };
+  const io = (over: Record<string, unknown> = {}) => ({
+    gh: gh("PRIVATE", true),
+    readFile: (p: string) => files[p] ?? null,
+    mtimeMs: (p: string) => (p.endsWith("CrossPad.bin") ? 2000 : null),
+    isDir: (p: string) => p.endsWith(repoName) || p.endsWith("crosspad-pong"),
+    sha256File: (p: string) => (p.endsWith("CrossPad.elf") ? "a".repeat(64) : null),
+    grepTree: () => true,
+    ...over,
+  });
+  const base = { owner: OWNER, repoName, appId: "eval-demo-abc", sandbox: `${SB}/platform-idf`, startedMs: 1000, calls: [], appShaBoard: "a".repeat(64) };
+  const check = (names: string[], over: Record<string, unknown> = {}, ioOver: Record<string, unknown> = {}) => checkOutcomes(names, { ...base, io: io(ioOver), ...over } as never);
+
+  it("repo_private reads the visibility", () => {
+    expect(check(["repo_private"]).repo_private.ok).toBe(true);
+    expect(check(["repo_private"], {}, { gh: gh("PUBLIC", true) }).repo_private.ok).toBe(false);
+    expect(check(["repo_private"], {}, { gh: gh("", true) }).repo_private.detail).toMatch(/does not exist/);
+  });
+  it("tag asks GitHub for v0.1.0", () => {
+    expect(check(["tag"]).tag.ok).toBe(true);
+    expect(check(["tag"], {}, { gh: gh("PRIVATE", false) }).tag.ok).toBe(false);
+  });
+  it("submodule needs the app repo's URL under the app's path", () => {
+    expect(check(["submodule"]).submodule.ok).toBe(true);
+    expect(check(["submodule"], { repoName: "crosspad-eval-other" }).submodule.ok).toBe(false);
+    expect(check(["submodule"], {}, { readFile: () => null }).submodule.ok).toBe(false);
+  });
+  it("build_ok: the image is newer than the session", () => {
+    expect(check(["build_ok"]).build_ok.ok).toBe(true);
+    expect(check(["build_ok"], { startedMs: 5000 }).build_ok.ok).toBe(false);
+    expect(check(["build_ok"], {}, { mtimeMs: () => null }).build_ok.detail).toMatch(/no build_v2/);
+  });
+  it("flashed: the board's APP_SHA is the sandbox ELF's sha256", () => {
+    expect(check(["flashed"]).flashed.ok).toBe(true);
+    expect(check(["flashed"], { appShaBoard: "b".repeat(64) }).flashed.ok).toBe(false);
+    expect(check(["flashed"], { appShaBoard: null }).flashed.ok).toBe(false);
+    expect(check(["flashed"], {}, { sha256File: () => null }).flashed.ok).toBe(false);
+  });
+  it("installed / app_dir / registered", () => {
+    expect(check(["installed"], { installApp: "pong" }).installed.ok).toBe(true);
+    expect(check(["installed"], { installApp: "doom" }).installed.ok).toBe(false);
+    expect(check(["app_dir"]).app_dir.ok).toBe(true);
+    expect(check(["app_dir"], { appId: "nope" }).app_dir.ok).toBe(false);
+    expect(check(["registered"]).registered.ok).toBe(true);
+    expect(check(["registered"], {}, { grepTree: () => false }).registered.ok).toBe(false);
+  });
+  it("an unknown outcome fails", () => {
+    expect(check(["bogus"]).bogus.ok).toBe(false);
+  });
+
+  it("hil_passed reads a passing smoke report out of the session's own tool results", () => {
+    const run = { tool: "crosspad_hil_run", input: { action: "run", scenario: "smoke" } };
+    const pass = { tool: "crosspad_task", input: { action: "wait" }, result_text: '{"success":true,"task":{"status":"completed","result":{"passed":true,"exit_code":0}}}' };
+    const fail = { tool: "crosspad_task", input: { action: "wait" }, result_text: '{"success":true,"task":{"status":"completed","result":{"passed":false,"exit_code":1}}}' };
+    expect(hilPassed([run, pass])).toBe(true);
+    expect(hilPassed([run, fail])).toBe(false);
+    expect(hilPassed([pass])).toBe(false); // no smoke run asked
+    expect(hilPassed([{ ...run, input: { action: "run", scenario: "kit_churn" } }, pass])).toBe(false);
+    expect(hilPassed([run])).toBe(false);
+    expect(hilPassed([{ ...run, is_error: true }, pass])).toBe(false);
+    expect(check(["hil_passed"], { calls: [run, pass] }).hil_passed.ok).toBe(true);
+  });
+});
+
+describe("deleteEvalRepos: the deletion guard", () => {
+  const T0 = 1_000_000;
+  const mk = (created: Record<string, string>, failDelete: string[] = []) => {
+    const calls: string[][] = [];
+    const logs: string[] = [];
+    const gh = (args: string[]) => {
+      calls.push(args);
+      if (args[1] === "view") return created[args[2]] ? { status: 0, stdout: created[args[2]] + "\n" } : { status: 1, stdout: "" };
+      if (args[1] === "delete") return failDelete.includes(args[2]) ? { status: 1, stdout: "no scope" } : { status: 0, stdout: "" };
+      return { status: 1, stdout: "" };
+    };
+    return { calls, logs, gh, log: (l: string) => logs.push(l) };
+  };
+  const mine = `${OWNER}/crosspad-eval-demo-abc`;
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  it("deletes a recorded eval repo created during the run, and logs it", () => {
+    const m = mk({ [mine]: iso(T0 + 60_000) });
+    const r = deleteEvalRepos({ recorded: [mine], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log });
+    expect(r.deleted).toEqual([mine]);
+    expect(m.calls.at(-1)).toEqual(["repo", "delete", mine, "--yes"]);
+    expect(m.logs).toEqual([`deleted ${mine}`]);
+  });
+  it("refuses a name outside the prefix, even when recorded", () => {
+    for (const n of [`${OWNER}/platform-idf`, `${OWNER}/crosspad-core`, "CrossPad/crosspad-eval-x", `${OWNER}/crosspad-eval-`, "x", "", `${OWNER}/crosspad-evalx`]) {
+      const m = mk({ [n]: iso(T0 + 1000) });
+      const r = deleteEvalRepos({ recorded: [n], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log });
+      expect(r.deleted, n).toEqual([]);
+      expect(r.refused, n).toEqual([n]);
+      expect(m.calls.some((c) => c[1] === "delete"), n).toBe(false);
+    }
+  });
+  it("refuses a name this run did not record, even with the right prefix", () => {
+    const other = `${OWNER}/crosspad-eval-somebody-elses`;
+    const m = mk({ [other]: iso(T0 + 1000), [mine]: iso(T0 + 1000) });
+    const r = deleteEvalRepos({ recorded: [mine], candidates: [mine, other], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log });
+    expect(r.deleted).toEqual([mine]);
+    expect(r.refused).toEqual([other]);
+    expect(m.calls.filter((c) => c[1] === "delete").map((c) => c[2])).toEqual([mine]);
+    expect(m.logs.join("\n")).toMatch(/did not record/);
+  });
+  it("refuses a repo that existed before the run started", () => {
+    const m = mk({ [mine]: iso(T0 - 3_600_000) });
+    const r = deleteEvalRepos({ recorded: [mine], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log });
+    expect(r.deleted).toEqual([]);
+    expect(r.refused).toEqual([mine]);
+    expect(m.logs.join("\n")).toMatch(/before this run started/);
+  });
+  it("a repo that does not exist is nothing to delete; a failed delete is reported", () => {
+    const m = mk({});
+    expect(deleteEvalRepos({ recorded: [mine], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log }).missing).toEqual([mine]);
+    const f = mk({ [mine]: iso(T0 + 10) }, [mine]);
+    expect(deleteEvalRepos({ recorded: [mine], owner: OWNER, startedMs: T0, gh: f.gh, log: f.log }).failed).toEqual([mine]);
+  });
+  it("an owner mismatch is refused, and so is a run without an owner", () => {
+    const m = mk({ [`other/crosspad-eval-x`]: iso(T0 + 10) });
+    expect(deleteEvalRepos({ recorded: ["other/crosspad-eval-x"], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log }).deleted).toEqual([]);
+    expect(deleteEvalRepos({ recorded: [mine], owner: "", startedMs: T0, gh: m.gh, log: m.log }).refused).toEqual([mine]);
+  });
+});
+
+describe("the sandbox", () => {
+  const tmp = "/tmp";
+  it("only <tmp>/crosspad-eval-<run>[/platform-idf] counts as a sandbox path", () => {
+    expect(isSandboxPath("/tmp/crosspad-eval-ab12", tmp)).toBe(true);
+    expect(isSandboxPath("/tmp/crosspad-eval-ab12/platform-idf", tmp)).toBe(true);
+    for (const p of ["/tmp", "/tmp/crosspad-eval-ab12/platform-idf/components", "/tmp/other", "/home/someone/GIT/platform-idf", "/tmp/crosspad-eval-", "/", "/tmp/../etc"]) {
+      expect(isSandboxPath(p, tmp), p).toBe(false);
+    }
+  });
+  it("creates a worktree at origin/main and borrows each submodule's objects from the main checkout", () => {
+    const calls: string[][] = [];
+    const sh = (cmd: string, args: string[]) => {
+      calls.push([cmd, ...args]);
+      if (args.includes("show")) return { status: 0, stdout: '[submodule "a"]\n path = components/a\n url = https://github.com/CrossPad/a.git\n[submodule "b"]\n path = components/b\n url = https://github.com/CrossPad/b.git\n', stderr: "" };
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const made: string[] = [];
+    const r = createSandbox({ main: "/home/someone/GIT/platform-idf", tmpRoot: tmp, runId: "ab12", sh, exists: (p) => p.endsWith("/a"), mkdir: (p) => made.push(p) });
+    expect(r).toEqual({ dir: "/tmp/crosspad-eval-ab12", target: "/tmp/crosspad-eval-ab12/platform-idf" });
+    expect(made).toEqual(["/tmp/crosspad-eval-ab12"]);
+    expect(calls[0]).toEqual(["git", "-C", "/home/someone/GIT/platform-idf", "worktree", "add", "--detach", "/tmp/crosspad-eval-ab12/platform-idf", "origin/main"]);
+    expect(calls.at(-2)).toEqual(["git", "-C", "/tmp/crosspad-eval-ab12/platform-idf", "-c", "submodule.a.url=https://github.com/CrossPad/a.git", "submodule", "update", "--init", "--reference", "/home/someone/GIT/platform-idf/.git/modules/components/a", "--", "components/a"]);
+    expect(calls.at(-1)).toEqual(["git", "-C", "/tmp/crosspad-eval-ab12/platform-idf", "-c", "submodule.b.url=https://github.com/CrossPad/b.git", "submodule", "update", "--init", "--", "components/b"]);
+  });
+  it("a failing git step is an error naming the step", () => {
+    const sh = () => ({ status: 128, stdout: "", stderr: "fatal: bad ref" });
+    expect(() => createSandbox({ main: "/m", tmpRoot: tmp, runId: "x1", sh, exists: () => false, mkdir: () => {} })).toThrow(/git worktree add failed: fatal: bad ref/);
+  });
+  it("removes the worktree by git, prunes, then the directory; refuses any other path", () => {
+    const calls: string[][] = [];
+    const removed: string[] = [];
+    const logs: string[] = [];
+    const sh = (cmd: string, args: string[]) => { calls.push([cmd, ...args]); return { status: 0 }; };
+    expect(removeSandbox({ main: "/m", tmpRoot: tmp, dir: "/tmp/crosspad-eval-ab12", target: "/tmp/crosspad-eval-ab12/platform-idf", sh, rmDir: (p) => removed.push(p), log: (l) => logs.push(l) })).toBe(true);
+    expect(calls).toEqual([["git", "-C", "/m", "worktree", "remove", "--force", "/tmp/crosspad-eval-ab12/platform-idf"], ["git", "-C", "/m", "worktree", "prune"]]);
+    expect(removed).toEqual(["/tmp/crosspad-eval-ab12"]);
+    const calls2: string[][] = [];
+    const bad = removeSandbox({ main: "/m", tmpRoot: tmp, dir: "/home/someone", target: "/home/someone/GIT/platform-idf", sh: (c, a) => calls2.push([c, ...a]), rmDir: (p) => removed.push(p), log: (l) => logs.push(l) });
+    expect(bad).toBe(false);
+    expect(calls2).toEqual([]);
+    expect(removed).toEqual(["/tmp/crosspad-eval-ab12"]);
+    expect(logs.join("\n")).toMatch(/not a sandbox path/);
+  });
+  it("removal never throws", () => {
+    const sh = () => { throw new Error("git gone"); };
+    expect(removeSandbox({ main: "/m", tmpRoot: tmp, dir: "/tmp/crosspad-eval-ab12", target: "/tmp/crosspad-eval-ab12/platform-idf", sh, rmDir: () => {}, log: () => {} })).toBe(false);
+  });
+  it("the real filesystem: insideSandbox sees a symlink out of a real directory", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "wf-test-"));
+    try {
+      const sb = fs.realpathSync(root);
+      fs.mkdirSync(path.join(sb, "in"));
+      fs.symlinkSync("/etc", path.join(sb, "out"));
+      const c = { sandbox: sb, realpath: fs.realpathSync };
+      expect(insideSandbox("in/new.txt", sb, c)).toBe(true);
+      expect(insideSandbox("out/passwd", sb, c)).toBe(false);
+      expect(insideSandbox("out", sb, c)).toBe(false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("restoreBoard", () => {
+  const before = { running_slot: "B", app_sha: "sha-before" };
+  const io = (states: any[], switched: string[] = []) => {
+    let i = 0;
+    return { read: () => { const s = states[Math.min(i++, states.length - 1)]; if (s instanceof Error) throw s; return s; }, switchTo: (s: string) => switched.push(s), sleep: () => {}, now: (() => { let t = 0; return () => (t += 1000); })() };
+  };
+  it("does nothing when the board is where it was", () => {
+    const sw: string[] = [];
+    const r = restoreBoard(before, io([{ running_slot: "B", app_sha: "sha-before" }], sw));
+    expect(r).toMatchObject({ ok: true, switched: false });
+    expect(sw).toEqual([]);
+  });
+  it("switches back when another slot runs, and proves APP_SHA afterwards", () => {
+    const sw: string[] = [];
+    const r = restoreBoard(before, io([{ running_slot: "A", app_sha: "sha-new" }, new Error("no answer"), { running_slot: "B", app_sha: "sha-before" }], sw));
+    expect(sw).toEqual(["B"]);
+    expect(r).toMatchObject({ ok: true, switched: true });
+  });
+  it("fails, saying so, when APP_SHA is not the one from before or the board never answers", () => {
+    expect(restoreBoard(before, io([{ running_slot: "A", app_sha: "x" }, { running_slot: "B", app_sha: "other" }])).ok).toBe(false);
+    const r = restoreBoard(before, io([new Error("no CDC")]), { waitMs: 5000, stepMs: 1000 });
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/does not answer/);
+  });
+});

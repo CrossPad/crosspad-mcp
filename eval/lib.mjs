@@ -51,6 +51,8 @@ export function describeResult(block, tool) {
   // A HIL scenario that failed as a setup problem (exit 2, a seed-kit report), in the
   // call's own result or in the task it started.
   if ((tool === "crosspad_hil_run" || tool === "crosspad_task") && SETUP_RE.test(text)) out.setup_failure = true;
+  // The outcome check of a workflow scenario reads the smoke report out of these two.
+  if (tool === "crosspad_hil_run" || tool === "crosspad_task") out.result_text = text.slice(0, 6000);
   if (tool === "ToolSearch" && !isError) {
     out.found_crosspad = /crosspad_[a-z_]+/.test(JSON.stringify(block.content ?? ""));
   }

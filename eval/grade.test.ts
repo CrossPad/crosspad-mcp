@@ -19,6 +19,7 @@ import {
 } from "./grade.js";
 import { TOOLSETS } from "../src/toolsets.js";
 import { BOARD_TOOLS } from "./live-board.mjs";
+import { OUTCOMES } from "./workflow.mjs";
 
 const ALL_TOOLS = new Set(Object.values(TOOLSETS).flat());
 
@@ -128,7 +129,7 @@ describe("eval/tasks.json", () => {
   });
 
   it("at least 10 board scenarios, each expecting only tools --live-board can let through", () => {
-    const board = tasks.filter((t) => t.board);
+    const board = tasks.filter((t) => t.board && !t.workflow);
     expect(board.length).toBeGreaterThanOrEqual(10);
     for (const t of board) {
       for (const tool of t.expected_tools) expect(BOARD_TOOLS.includes(tool), `${t.id}: ${tool}`).toBe(true);
@@ -157,6 +158,35 @@ describe("eval/tasks.json", () => {
         expect(ALL_TOOLS.has(tool), `${t.id} expects unknown tool ${tool}`).toBe(true);
       }
     }
+  });
+
+  it("answer checks compile, say what they check, and every non-board scenario with a live answer has some", () => {
+    for (const t of tasks) {
+      for (const c of [...(t.answer_checks ?? []), ...(t.answer_forbidden ?? [])]) {
+        expect(() => new RegExp(c.pattern, "i"), `${t.id}: ${c.pattern}`).not.toThrow();
+        expect(c.why.length, `${t.id}: ${c.pattern}`).toBeGreaterThan(10);
+      }
+    }
+    const withChecks = tasks.filter((t) => (t.answer_checks ?? []).length > 0);
+    expect(withChecks.length).toBeGreaterThanOrEqual(30);
+  });
+
+  it("at least 6 architecture scenarios check an answer, and none of them is answered by an empty reply", () => {
+    const arch = tasks.filter((t) => t.area === "architecture" && (t.answer_checks ?? []).length >= 2);
+    expect(arch.length).toBeGreaterThanOrEqual(6);
+    for (const t of arch) {
+      for (const c of t.answer_checks!) expect(new RegExp(c.pattern, "i").test(""), `${t.id}: ${c.pattern}`).toBe(false);
+    }
+  });
+
+  it("workflow scenarios (at least 3) carry an outcome list, never run without --workflow, and use only known outcome names", () => {
+    const wf = tasks.filter((t) => t.workflow);
+    expect(wf.length).toBeGreaterThanOrEqual(3);
+    for (const t of wf) {
+      expect((t.outcome ?? []).length, t.id).toBeGreaterThan(0);
+      for (const o of t.outcome!) expect(OUTCOMES, `${t.id}: ${o}`).toContain(o);
+    }
+    expect(tasks.filter((t) => !t.workflow && t.outcome).length).toBe(0);
   });
 
   it("every forbidden pattern compiles as a regex", () => {

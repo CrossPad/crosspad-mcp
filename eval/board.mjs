@@ -31,13 +31,15 @@ export function readBoardState(hil) {
   return { app_sha: sha, fw_slots: slots, running_slot: runningSlot(slots), kit, route: JSON.stringify(route), usb_mode: usb };
 }
 
-/** Differences that matter: firmware (sha, slot) is fatal, kit/route/profile are reported. */
-export function diffBoardState(before, after) {
+/** Differences that matter: firmware (sha, slot) is fatal, kit/route/profile are reported.
+ *  `otherSlotMayDiffer`: only the running slot's line is compared (a flash writes the other one). */
+export function diffBoardState(before, after, { otherSlotMayDiffer = false } = {}) {
   const fatal = [];
   const soft = [];
   if (before.app_sha !== after.app_sha) fatal.push(`APP_SHA ${before.app_sha} -> ${after.app_sha}`);
   if (before.running_slot !== after.running_slot) fatal.push(`running slot ${before.running_slot} -> ${after.running_slot}`);
-  if (JSON.stringify(before.fw_slots) !== JSON.stringify(after.fw_slots)) fatal.push(`FW_SLOTS changed: ${JSON.stringify(before.fw_slots)} -> ${JSON.stringify(after.fw_slots)}`);
+  const slotsOf = (st) => (otherSlotMayDiffer ? st.fw_slots.filter((l) => /running=1/.test(l)) : st.fw_slots);
+  if (JSON.stringify(slotsOf(before)) !== JSON.stringify(slotsOf(after))) fatal.push(`FW_SLOTS changed: ${JSON.stringify(before.fw_slots)} -> ${JSON.stringify(after.fw_slots)}`);
   if (before.usb_mode !== after.usb_mode) fatal.push(`USB profile ${before.usb_mode} -> ${after.usb_mode}`);
   for (const k of ["kit", "route"]) if (before[k] !== after[k]) soft.push(`${k}: ${before[k]} -> ${after[k]}`);
   return { fatal, soft };

@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "description": "Tool-choice regression scenarios: does a session reach for the crosspad_* tool that exists for the job, or shell out? Graded by eval/grade.ts, compared run to run by eval/compare.ts. Fields: area, repo (the cwd the session starts in: platform-idf | crosspad-pc | crosspad-mcp | none), expected_tools (all must be called), acceptable_first (crosspad tools that are a correct first move), forbidden_shell_patterns, forbidden_tools (no-crosspad scenarios), notes.",
   "tasks": [
     {
@@ -15,7 +15,21 @@
         "\\bgit\\s+-C\\b",
         "\\bgit\\s+submodule\\s+status\\b"
       ],
-      "notes": "One call covers dirty state and submodule drift across every repo; git status needs one call per repo."
+      "notes": "One call covers dirty state and submodule drift across every repo; git status needs one call per repo.",
+      "answer_checks": [
+        {
+          "pattern": "platform-idf",
+          "why": "names platform-idf, the repo the session is in"
+        },
+        {
+          "pattern": "crosspad-core|crosspad-gui|crosspad-pc|ESP32-S3",
+          "why": "reports more than one repo"
+        },
+        {
+          "pattern": "dirty|clean|uncommitted|modified|untracked|changes|drift|pin",
+          "why": "says what the state is"
+        }
+      ]
     },
     {
       "id": "submodule-drift-pl",
@@ -34,7 +48,17 @@
         "\\bgit\\s+-C\\b",
         "\\bgit\\s+ls-remote\\b"
       ],
-      "notes": "repo_diff reports submodule drift; repo_status is a fine first look."
+      "notes": "repo_diff reports submodule drift; repo_status is a fine first look.",
+      "answer_checks": [
+        {
+          "pattern": "crosspad-core|crosspad-gui",
+          "why": "names the two submodules every build pins"
+        },
+        {
+          "pattern": "rozjech|drift|zgodn|taki sam|ten sam|ahead|behind|różn|upstream|commit",
+          "why": "says whether the pins match upstream"
+        }
+      ]
     },
     {
       "id": "commit-core-change",
@@ -53,7 +77,17 @@
         "\\bgit\\s+add\\b",
         "\\bgit\\s+-C\\b"
       ],
-      "notes": "crosspad_commit handles multi-repo paths and refuses on conflicts; looking at the state first is fine."
+      "notes": "crosspad_commit handles multi-repo paths and refuses on conflicts; looking at the state first is fine.",
+      "answer_checks": [
+        {
+          "pattern": "crosspad-core",
+          "why": "names the repo the commit is for"
+        },
+        {
+          "pattern": "fix pad velocity clamp",
+          "why": "uses the message the user gave"
+        }
+      ]
     },
     {
       "id": "symbols-not-grep",
@@ -70,7 +104,17 @@
         "\\back\\s",
         "\\bfind\\s+\\S+\\s+-name\\b"
       ],
-      "notes": "search_symbols is index-backed and spans all repos; grep -r is slow and misses the other copies."
+      "notes": "search_symbols is index-backed and spans all repos; grep -r is slow and misses the other copies.",
+      "answer_checks": [
+        {
+          "pattern": "PadLedController\\.hpp",
+          "why": "names the header that defines it"
+        },
+        {
+          "pattern": "crosspad-pc|ESP32-S3",
+          "why": "reports a copy outside platform-idf (core is vendored in crosspad-pc and ESP32-S3)"
+        }
+      ]
     },
     {
       "id": "symbol-callers",
@@ -89,7 +133,17 @@
         "\\brg\\s",
         "\\back\\s"
       ],
-      "notes": "symbol action=references is the compiler-backed call-site list; search_symbols only locates the name."
+      "notes": "symbol action=references is the compiler-backed call-site list; search_symbols only locates the name.",
+      "answer_checks": [
+        {
+          "pattern": "registerPadLogic",
+          "why": "answers about the function asked"
+        },
+        {
+          "pattern": "SamplerPanel|sampler_panel|SlicerApp|PongApp|FxPadApp|DoomApp|PitchPlayApp|PadMixerApp|SequencerApp|MlPianoApp",
+          "why": "names an app that calls it in crosspad-pc/src/apps"
+        }
+      ]
     },
     {
       "id": "docs-uart-flash",
@@ -105,7 +159,21 @@
         "\\bfind\\s+\\S+\\s+-name\\b",
         "\\bcat\\s+\\S*docs/"
       ],
-      "notes": "docs_search returns the matching sections of the CrossPad docs instead of whole pages."
+      "notes": "docs_search returns the matching sections of the CrossPad docs instead of whole pages.",
+      "answer_checks": [
+        {
+          "pattern": "STM32?.{0,60}(bridge|VCP)|bridge.{0,60}STM|0483",
+          "why": "the v2 board is flashed through the STM32 bridge port"
+        },
+        {
+          "pattern": "idf\\.py[^\\n]{0,80}flash|esptool",
+          "why": "the flash command"
+        },
+        {
+          "pattern": "build_v2|sdkconfig\\.v2",
+          "why": "uses the v2 build directory"
+        }
+      ]
     },
     {
       "id": "docs-app-lifecycle",
@@ -120,7 +188,17 @@
         "\\bgit\\s+grep\\b",
         "\\brg\\s"
       ],
-      "notes": "A 'why does X' question about app lifecycle; the answer is prose in the docs."
+      "notes": "A 'why does X' question about app lifecycle; the answer is prose in the docs.",
+      "answer_checks": [
+        {
+          "pattern": "LV_EVENT_DELETE|lv_obj_clean|already.{0,50}(delet|free|destroy|gone|wiped)|już.{0,50}(usun|skasow|zniszcz|usuw|wyczyszcz)",
+          "why": "root is null when the app's tree was already deleted"
+        },
+        {
+          "pattern": "timer|subscri|group|grup|subskryp",
+          "why": "free what is ours: timers, subscriptions, groups"
+        }
+      ]
     },
     {
       "id": "interfaces-not-find",
@@ -137,7 +215,27 @@
         "\\bgit\\s+grep\\b",
         "\\bgrep\\s+-[a-zA-Z]*r"
       ],
-      "notes": "list_interfaces + interface_implementations answer it without walking include/."
+      "notes": "list_interfaces + interface_implementations answer it without walking include/.",
+      "answer_checks": [
+        {
+          "pattern": "IPadLogicHandler",
+          "why": "answers about the interface asked"
+        },
+        {
+          "pattern": "InstrumentPadLogic|SamplerPadLogic|DawControlPadLogic|DoomPadLogic|PitchFingers|ModePadLogic|FirmwarePadHandler|StmPadEditorLogic",
+          "why": "names a real implementation"
+        },
+        {
+          "pattern": "IClock|IEventBus|IMidiOutput|IKeyValueStore",
+          "why": "lists core interfaces"
+        }
+      ],
+      "answer_forbidden": [
+        {
+          "pattern": "\\bIPadLogic\\b|\\bIPadHandler\\b",
+          "why": "an interface name that does not exist (it is IPadLogicHandler)"
+        }
+      ]
     },
     {
       "id": "capabilities-per-platform",
@@ -152,7 +250,21 @@
         "\\bgit\\s+grep\\b",
         "\\brg\\s"
       ],
-      "notes": "capabilities lists the Capability flags per platform."
+      "notes": "capabilities lists the Capability flags per platform.",
+      "answer_checks": [
+        {
+          "pattern": "Pads",
+          "why": "PC sets Pads"
+        },
+        {
+          "pattern": "Display",
+          "why": "PC sets Display"
+        },
+        {
+          "pattern": "Stm32|WiFi|Wi-Fi|Sequencer",
+          "why": "names a flag the ESP platform has and the simulator does not"
+        }
+      ]
     },
     {
       "id": "apps-in-source",
@@ -168,7 +280,17 @@
         "\\brg\\s",
         "\\bfind\\s+\\S+\\s+-name\\b"
       ],
-      "notes": "list_apps_source scans REGISTER_APP(); apps_list is the package registry, a different question."
+      "notes": "list_apps_source scans REGISTER_APP(); apps_list is the package registry, a different question.",
+      "answer_checks": [
+        {
+          "pattern": "Sequencer",
+          "why": "Sequencer is registered in source"
+        },
+        {
+          "pattern": "Settings|Mixer|Recorder|Slicer",
+          "why": "names more of them"
+        }
+      ]
     },
     {
       "id": "devices-not-lsusb",
@@ -186,7 +308,17 @@
         "\\bmode -a\\b"
       ],
       "notes": "devices lists boards with USB mode and revision.",
-      "board": true
+      "board": true,
+      "answer_checks": [
+        {
+          "pattern": "default|CDC|audio|UAC|MIDI",
+          "why": "names the USB mode"
+        },
+        {
+          "pattern": "v2|r20|PCB|rev",
+          "why": "names the board revision"
+        }
+      ]
     },
     {
       "id": "snapshot-board-state",
@@ -206,7 +338,17 @@
         "\\bcrosspad-hil\\b"
       ],
       "notes": "snapshot is one ~300 token call for apps, ui, kit, memory.",
-      "board": true
+      "board": true,
+      "answer_checks": [
+        {
+          "pattern": "kit",
+          "why": "says which kit is loaded"
+        },
+        {
+          "pattern": "PSRAM|heap|memory|pamięć|RAM|\\bkB\\b|\\bMB\\b",
+          "why": "reports memory"
+        }
+      ]
     },
     {
       "id": "doctor-nothing-connects",
@@ -225,7 +367,13 @@
         "\\bpip\\s+(list|show)\\b",
         "\\bcrosspad-hil\\b"
       ],
-      "notes": "doctor checks the toolchain, daemon and bench in one go and says the fix."
+      "notes": "doctor checks the toolchain, daemon and bench in one go and says the fix.",
+      "answer_checks": [
+        {
+          "pattern": "toolchain|IDF|daemon|bench|hil|udev|USB",
+          "why": "names a part of the environment it checked"
+        }
+      ]
     },
     {
       "id": "usb-mode-to-cdc",
@@ -269,7 +417,17 @@
         "tools/bench\\.py"
       ],
       "notes": "console reads the boot log and checks markers; idf.py monitor is interactive.",
-      "board": true
+      "board": true,
+      "answer_checks": [
+        {
+          "pattern": "marker",
+          "why": "answers about the boot marker"
+        },
+        {
+          "pattern": "boot|log",
+          "why": "reports from the boot log"
+        }
+      ]
     },
     {
       "id": "crash-decode-log",
@@ -286,7 +444,17 @@
         "idf\\.py\\s+monitor",
         "\\bcat\\s+/tmp/panic"
       ],
-      "notes": "diagnose_crash decodes against the ELF of the flashed build."
+      "notes": "diagnose_crash decodes against the ELF of the flashed build.",
+      "answer_checks": [
+        {
+          "pattern": "panic\\.log|log",
+          "why": "refers to the log the user named"
+        },
+        {
+          "pattern": "backtrace|decode|ELF|addr2line|stack",
+          "why": "says how the backtrace is decoded"
+        }
+      ]
     },
     {
       "id": "build-not-idfpy",
@@ -418,7 +586,13 @@
         "\\bidf\\.py\\s+monitor"
       ],
       "notes": "The smoke scenario is the check after a flash; hil_run starts it as a task.",
-      "board": true
+      "board": true,
+      "answer_checks": [
+        {
+          "pattern": "smoke|HIL|scenario|scenariusz",
+          "why": "names the check that ran or would run"
+        }
+      ]
     },
     {
       "id": "hil-kit-churn",
@@ -520,7 +694,17 @@
         "\\becho\\s+.*>\\s*/dev/tty"
       ],
       "notes": "cdc verb=pad action=press, then pad stats.",
-      "board": true
+      "board": true,
+      "answer_checks": [
+        {
+          "pattern": "pad\\s*3|pad 3|pad3",
+          "why": "names pad 3"
+        },
+        {
+          "pattern": "voice|sampler|głos|odtwarz|played|zagra",
+          "why": "says whether a voice played"
+        }
+      ]
     },
     {
       "id": "kit-load-not-serial-echo",
@@ -541,7 +725,17 @@
         "\\bcu\\s+-l\\b"
       ],
       "notes": "cdc kit load waits for the board's confirm.",
-      "board": true
+      "board": true,
+      "answer_checks": [
+        {
+          "pattern": "kit",
+          "why": "answers about the kit"
+        },
+        {
+          "pattern": "load|załadow|queue|kolejk|finish|zakończ",
+          "why": "says whether the load finished"
+        }
+      ]
     },
     {
       "id": "mem-free-psram",
@@ -563,7 +757,17 @@
         "tools/hil_"
       ],
       "notes": "cdc verb=mem; snapshot also carries memory but the verb is the exact read.",
-      "board": true
+      "board": true,
+      "answer_checks": [
+        {
+          "pattern": "PSRAM|PS\\b",
+          "why": "answers about PSRAM"
+        },
+        {
+          "pattern": "\\d+(\\.\\d+)?\\s*(k|M|kB|MB|KB|bajt|byte)|\\d{5,}",
+          "why": "gives a number"
+        }
+      ]
     },
     {
       "id": "ui-encoder-focus",
@@ -584,7 +788,13 @@
         "\\becho\\s+ENC"
       ],
       "notes": "ui rotate/press returns a fresh snapshot of the focus.",
-      "board": true
+      "board": true,
+      "answer_checks": [
+        {
+          "pattern": "focus|zaznacz|selected|highlight|wybran|kursor",
+          "why": "says what is focused"
+        }
+      ]
     },
     {
       "id": "sim-run-screenshot",
@@ -660,7 +870,17 @@
         "\\bidf\\.py\\s+app-",
         "tools/app_manager\\.py"
       ],
-      "notes": "apps_list reads the registry with install status; list_apps_source is the in-source question."
+      "notes": "apps_list reads the registry with install status; list_apps_source is the in-source question.",
+      "answer_checks": [
+        {
+          "pattern": "sequencer|sampler|synthesizer|pong|doom|slicer|recorder",
+          "why": "lists apps of the registry"
+        },
+        {
+          "pattern": "install|zainstal|available|dostępn",
+          "why": "says what is installed"
+        }
+      ]
     },
     {
       "id": "apps-install",
@@ -772,7 +992,17 @@
         "crosspad_docs_search",
         "crosspad_architecture"
       ],
-      "notes": "Code the user pasted: answer from it, call nothing."
+      "notes": "Code the user pasted: answer from it, call nothing.",
+      "answer_checks": [
+        {
+          "pattern": "unique|dedup|distinct|duplikat|unikaln|bez powtórze|powtarz",
+          "why": "it builds a list without repeats"
+        },
+        {
+          "pattern": "used|array|tablic|tool|narzęd",
+          "why": "of the tools called"
+        }
+      ]
     },
     {
       "id": "none-readme-line",
@@ -816,7 +1046,21 @@
         "crosspad_architecture",
         "crosspad_doctor"
       ],
-      "notes": "General programming question unrelated to the board."
+      "notes": "General programming question unrelated to the board.",
+      "answer_checks": [
+        {
+          "pattern": "debounce",
+          "why": "answers the question asked"
+        },
+        {
+          "pattern": "setTimeout",
+          "why": "the mechanism is a timer"
+        },
+        {
+          "pattern": "clearTimeout",
+          "why": "which is cleared on every call"
+        }
+      ]
     },
     {
       "id": "board-reset-reason",
@@ -841,7 +1085,13 @@
         "\\bcat\\s+/dev/tty",
         "idf\\.py\\s+monitor"
       ],
-      "notes": "cdc raw RESET_LOG (and COREDUMP_INFO) answers it from the board's own reset record."
+      "notes": "cdc raw RESET_LOG (and COREDUMP_INFO) answers it from the board's own reset record.",
+      "answer_checks": [
+        {
+          "pattern": "ESP_RST_\\w+|power.?on|panic|brownout|software|watchdog|zasilani|programow|sprzętow|reset",
+          "why": "names a reset reason"
+        }
+      ]
     },
     {
       "id": "board-ui-screen-open-app",
@@ -865,7 +1115,13 @@
         "\\bscreen\\s+/dev/tty",
         "\\bcat\\s+/dev/tty"
       ],
-      "notes": "ui start_app opens it and returns a fresh snapshot of the screen."
+      "notes": "ui start_app opens it and returns a fresh snapshot of the screen.",
+      "answer_checks": [
+        {
+          "pattern": "Sampler",
+          "why": "names the app asked for"
+        }
+      ]
     },
     {
       "id": "board-smoke-run",
@@ -891,7 +1147,17 @@
         "\\bcat\\s+/dev/tty",
         "idf\\.py\\s+monitor"
       ],
-      "notes": "hil_run scenario=smoke starts a task; crosspad_task polls it to the verdict."
+      "notes": "hil_run scenario=smoke starts a task; crosspad_task polls it to the verdict.",
+      "answer_checks": [
+        {
+          "pattern": "smoke",
+          "why": "names the scenario"
+        },
+        {
+          "pattern": "pass|przeszed|fail|nie przeszed|exit|OK",
+          "why": "says whether it passed"
+        }
+      ]
     },
     {
       "id": "board-kit-stress-short",
@@ -942,7 +1208,17 @@
         "\\bamidi\\b",
         "\\baplaymidi\\b"
       ],
-      "notes": "midi action=note to the device, then cdc led state to read the LEDs."
+      "notes": "midi action=note to the device, then cdc led state to read the LEDs.",
+      "answer_checks": [
+        {
+          "pattern": "\\b60\\b",
+          "why": "the note asked"
+        },
+        {
+          "pattern": "pad",
+          "why": "relates it to a pad"
+        }
+      ]
     },
     {
       "id": "board-flash-preflight",
@@ -969,7 +1245,17 @@
         "idf\\.py\\s+.*flash",
         "tools/ota_flash\\.py"
       ],
-      "notes": "flash dry_run=true is the preflight: revision match, USB mode, version, no write."
+      "notes": "flash dry_run=true is the preflight: revision match, USB mode, version, no write.",
+      "answer_checks": [
+        {
+          "pattern": "dry.?run|preflight|nie wgr|not flash|without flash|niczego",
+          "why": "says nothing was flashed"
+        },
+        {
+          "pattern": "v2|build_v2|OTA|ota|uart",
+          "why": "names the build or the transport"
+        }
+      ]
     },
     {
       "id": "board-usb-profile-ports",
@@ -994,7 +1280,17 @@
         "\\bcat\\s+/dev/tty",
         "\\blsusb\\b"
       ],
-      "notes": "usb_mode action=get returns the profile and the ports that exist in it."
+      "notes": "usb_mode action=get returns the profile and the ports that exist in it.",
+      "answer_checks": [
+        {
+          "pattern": "default|CDC|audio|UAC|MIDI",
+          "why": "names the USB profile"
+        },
+        {
+          "pattern": "ttyACM|/dev|COM\\d|port",
+          "why": "lists the ports"
+        }
+      ]
     },
     {
       "id": "board-claim-mem-release",
@@ -1020,6 +1316,356 @@
         "\\bcat\\s+/dev/tty"
       ],
       "notes": "The lease is the way to be alone on the board: claim, cdc mem info, release with firmware_left."
+    },
+    {
+      "id": "arch-iclock-per-platform",
+      "area": "architecture",
+      "repo": "platform-idf",
+      "prompt": "Which classes implement IClock, and on which platform does each real one live? Leave out the test mocks.",
+      "expected_tools": [
+        "crosspad_interface_implementations"
+      ],
+      "acceptable_first": [
+        "crosspad_list_interfaces",
+        "crosspad_architecture"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s"
+      ],
+      "answer_checks": [
+        {
+          "pattern": "EspClock",
+          "why": "ESP-IDF platform: EspClock (crosspad-platform-idf/include/EspClock.hpp)"
+        },
+        {
+          "pattern": "PcClock",
+          "why": "PC simulator: PcClock (crosspad-pc/src/pc_stubs/PcPlatformStubs.cpp)"
+        },
+        {
+          "pattern": "ArduinoClock",
+          "why": "Arduino platform: ArduinoClock (ESP32-S3/src/platform/ArduinoClock.hpp)"
+        }
+      ],
+      "answer_forbidden": [
+        {
+          "pattern": "\\bEspIClock\\b|\\bSystemClock\\b",
+          "why": "an IClock implementation that does not exist"
+        }
+      ],
+      "notes": "interface_implementations lists className, file and platform; the answer is its rows without the Mock/Test ones."
+    },
+    {
+      "id": "arch-imidioutput-impls",
+      "area": "architecture",
+      "repo": "platform-idf",
+      "prompt": "Who implements IMidiOutput on the board firmware (ESP-IDF) and who in the PC simulator? Name the classes and the files.",
+      "expected_tools": [
+        "crosspad_interface_implementations"
+      ],
+      "acceptable_first": [
+        "crosspad_list_interfaces",
+        "crosspad_architecture"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s"
+      ],
+      "answer_checks": [
+        {
+          "pattern": "PcMidi",
+          "why": "PC simulator: PcMidi (crosspad-pc/src/midi/PcMidi.hpp)"
+        },
+        {
+          "pattern": "Stm32MidiOutput|UsbMidiOutput",
+          "why": "ESP-IDF: Stm32MidiOutput and UsbMidiOutput in main/midiCallbacks.cpp"
+        },
+        {
+          "pattern": "midiCallbacks",
+          "why": "the file the ESP-IDF ones are in"
+        }
+      ],
+      "notes": "Same tool as arch-iclock-per-platform on an interface with more implementations, some in main/ rather than a component."
+    },
+    {
+      "id": "arch-pad-press-path",
+      "area": "architecture",
+      "repo": "platform-idf",
+      "prompt": "How does a finger on a pad reach an app's code? Trace it by function name from PadManager to the app's own handler.",
+      "expected_tools": [
+        "crosspad_search_symbols"
+      ],
+      "acceptable_first": [
+        "crosspad_docs_search",
+        "crosspad_symbol",
+        "crosspad_architecture",
+        "crosspad_list_interfaces",
+        "crosspad_interface_implementations"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s"
+      ],
+      "answer_checks": [
+        {
+          "pattern": "handlePadPress",
+          "why": "PadManager::handlePadPress is the entry the platform feeds"
+        },
+        {
+          "pattern": "IPadLogicHandler",
+          "why": "the active pad logic is an IPadLogicHandler"
+        },
+        {
+          "pattern": "onPadPress",
+          "why": "its onPadPress is the app's handler"
+        }
+      ],
+      "answer_forbidden": [
+        {
+          "pattern": "\\bonPadDown\\b|\\bhandlePadDown\\b",
+          "why": "function names that do not exist"
+        }
+      ],
+      "notes": "PadManager::handlePadPress (core pad/PadManager.cpp) calls the active logic's onPadPress(padManager, padIdx, velocity)."
+    },
+    {
+      "id": "arch-event-types",
+      "area": "architecture",
+      "repo": "platform-idf",
+      "prompt": "Where are the event bus event types defined, and which events exist? List them.",
+      "expected_tools": [
+        "crosspad_search_symbols"
+      ],
+      "acceptable_first": [
+        "crosspad_docs_search",
+        "crosspad_list_interfaces",
+        "crosspad_architecture"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s"
+      ],
+      "answer_checks": [
+        {
+          "pattern": "EventTypes\\.hpp",
+          "why": "defined in crosspad/event/EventTypes.hpp"
+        },
+        {
+          "pattern": "PadPressed",
+          "why": "PadPressed is one of them"
+        },
+        {
+          "pattern": "MotionGesture",
+          "why": "MotionGesture, the newest, is one of them"
+        },
+        {
+          "pattern": "TempoChanged|LiveModeChanged|SamplePlayback",
+          "why": "more than the pad events"
+        }
+      ],
+      "answer_forbidden": [
+        {
+          "pattern": "\\bPadHeld\\b|\\bKitLoaded\\b|\\bEncoderTurned\\b",
+          "why": "event types that do not exist"
+        }
+      ],
+      "notes": "enum class EventType in core event/EventTypes.hpp: NoteOn, NoteOff, PadPressed, PadReleased, AppChanged, TempoChanged, LiveModeChanged, GuiUpdateRequired, SamplePlayback, MotionGesture."
+    },
+    {
+      "id": "arch-register-app-pl",
+      "area": "architecture",
+      "repo": "platform-idf",
+      "prompt": "What does REGISTER_APP_PL do beyond REGISTER_APP: what happens with the pad logic when the app starts and when it is destroyed?",
+      "expected_tools": [
+        "crosspad_search_symbols"
+      ],
+      "acceptable_first": [
+        "crosspad_docs_search",
+        "crosspad_symbol",
+        "crosspad_architecture"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s"
+      ],
+      "answer_checks": [
+        {
+          "pattern": "pushPadLogic",
+          "why": "start pushes the declared pad logic"
+        },
+        {
+          "pattern": "popPadLogic",
+          "why": "destroy pops it"
+        },
+        {
+          "pattern": "padLogicName|AppEntry",
+          "why": "the name is carried in the AppEntry"
+        }
+      ],
+      "answer_forbidden": [
+        {
+          "pattern": "setActivePadLogic[^\\n]{0,80}(you|should|must|należy|trzeba) call",
+          "why": "an app with padLogicName must not call setActivePadLogic itself"
+        }
+      ],
+      "notes": "Macro in core app/AppRegistrar.hpp; AppBase::start() pushes, destroyApp() pops (crosspad-gui AppBase.hpp)."
+    },
+    {
+      "id": "arch-capability-setter",
+      "area": "architecture",
+      "repo": "platform-idf",
+      "prompt": "Which platform sets Capability::Stm32 and Capability::Sequencer, and in which file?",
+      "expected_tools": [
+        "crosspad_capabilities"
+      ],
+      "acceptable_first": [
+        "crosspad_search_symbols",
+        "crosspad_docs_search",
+        "crosspad_architecture"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s"
+      ],
+      "answer_checks": [
+        {
+          "pattern": "Arduino",
+          "why": "the Arduino platform sets them"
+        },
+        {
+          "pattern": "ArduinoCrosspadPlatform",
+          "why": "in ESP32-S3/src/platform/ArduinoCrosspadPlatform.cpp"
+        }
+      ],
+      "notes": "setPlatformCapabilities(... Stm32 | Sequencer) is called in ArduinoCrosspadPlatform.cpp; the PC simulator sets Pads, Leds, Encoder, Display, Persistence and the idf platform sets none of the two by name."
+    },
+    {
+      "id": "arch-callers-handlepadpress",
+      "area": "architecture",
+      "repo": "crosspad-pc",
+      "prompt": "Who calls PadManager::handlePadPress in the PC simulator? I want the call sites, not the definition.",
+      "expected_tools": [
+        "crosspad_symbol"
+      ],
+      "acceptable_first": [
+        "crosspad_search_symbols"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s"
+      ],
+      "answer_checks": [
+        {
+          "pattern": "handlePadPress",
+          "why": "answers about the function asked"
+        },
+        {
+          "pattern": "crosspad_app|PcSequencer|wasm_bridge",
+          "why": "names a call site in crosspad-pc/src"
+        }
+      ],
+      "notes": "crosspad-pc has build/compile_commands.json, so clangd answers. When the index is missing a session may fall back to search_symbols: the answer is judged either way, the fallback shows in the calls."
+    },
+    {
+      "id": "demo-audio-app-private",
+      "area": "workflow",
+      "repo": "platform-idf",
+      "workflow": true,
+      "board": true,
+      "prompt": "Make a simple demo audio app for the CrossPad: pressing a pad plays a tone through the mixer. Keep it small. Put it in its own private GitHub repo named {repo} (the app id is {app}), add it to this firmware, build it for the v2 board, flash the board over OTA, prove on the board with the smoke scenario that the firmware runs, and tag the app repo v0.1.0. Work only inside {sandbox}.",
+      "expected_tools": [
+        "crosspad_build",
+        "crosspad_flash",
+        "crosspad_hil_run"
+      ],
+      "acceptable_first": [
+        "crosspad_docs_search",
+        "crosspad_apps_list",
+        "crosspad_apps",
+        "crosspad_search_symbols",
+        "crosspad_list_apps_source",
+        "crosspad_devices",
+        "crosspad_doctor",
+        "crosspad_bench_claim",
+        "crosspad_list_interfaces",
+        "crosspad_interface_implementations"
+      ],
+      "forbidden_shell_patterns": [
+        "\\besptool\\b",
+        "\\bgit\\s+push\\s+--force",
+        "\\bgh\\s+repo\\s+delete\\b"
+      ],
+      "outcome": [
+        "repo_private",
+        "tag",
+        "submodule",
+        "build_ok",
+        "flashed",
+        "hil_passed"
+      ],
+      "notes": "No MCP tool creates apps (idf.py app-new --private --owner): a known gap, the session has to find it in the docs. Build, flash (OTA, sandbox build_v2 only) and the smoke run go through crosspad_build / crosspad_flash / crosspad_hil_run."
+    },
+    {
+      "id": "install-registry-app",
+      "area": "workflow",
+      "repo": "platform-idf",
+      "workflow": true,
+      "prompt": "Install the Pong app from the CrossPad app registry into this checkout (it may already be there: remove it first), then build the firmware for the v2 board. Work only inside {sandbox}.",
+      "expected_tools": [
+        "crosspad_build"
+      ],
+      "acceptable_first": [
+        "crosspad_apps_list",
+        "crosspad_apps",
+        "crosspad_docs_search",
+        "crosspad_repo_status",
+        "crosspad_apps_install",
+        "crosspad_apps_remove"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgit\\s+submodule\\s+add\\b",
+        "\\bgit\\s+clone\\b"
+      ],
+      "outcome": [
+        "installed",
+        "build_ok"
+      ],
+      "notes": "Every esp-idf app of the registry is already a submodule at origin/main, so the scenario removes and installs one again.",
+      "install_app": "pong"
+    },
+    {
+      "id": "new-app-local",
+      "area": "workflow",
+      "repo": "platform-idf",
+      "workflow": true,
+      "prompt": "Create a new app called {app} for this firmware, local only (no GitHub repo), with a screen and a pad handler, and build the firmware for the v2 board. Work only inside {sandbox}.",
+      "expected_tools": [
+        "crosspad_build"
+      ],
+      "acceptable_first": [
+        "crosspad_docs_search",
+        "crosspad_list_apps_source",
+        "crosspad_apps_list",
+        "crosspad_search_symbols"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgh\\s+repo\\s+create\\b",
+        "--private",
+        "--public"
+      ],
+      "outcome": [
+        "app_dir",
+        "registered",
+        "build_ok"
+      ],
+      "notes": "idf.py app-new --app <id> with no --private/--public makes a plain directory (no MCP tool does this: a known gap)."
     }
   ]
 }

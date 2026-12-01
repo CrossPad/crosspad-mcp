@@ -73,9 +73,9 @@ describe("describeResult", () => {
   });
 
   it("a hil_run or task result that reads as a setup problem is flagged", () => {
-    expect(describeResult({ content: JSON.stringify({ success: true, state: "failed", exit_code: 2 }) }, "crosspad_task")).toEqual({ setup_failure: true });
-    expect(describeResult({ content: "scenario failed: no kit loaded (seed kit)" }, "crosspad_hil_run")).toEqual({ setup_failure: true });
-    expect(describeResult({ content: JSON.stringify({ exit_code: 1 }) }, "crosspad_task")).toEqual({});
+    expect(describeResult({ content: JSON.stringify({ success: true, state: "failed", exit_code: 2 }) }, "crosspad_task")).toMatchObject({ setup_failure: true });
+    expect(describeResult({ content: "scenario failed: no kit loaded (seed kit)" }, "crosspad_hil_run")).toMatchObject({ setup_failure: true });
+    expect((describeResult({ content: JSON.stringify({ exit_code: 1 }) }, "crosspad_task")).setup_failure).toBeUndefined();
   });
 
   it("a ToolSearch that found nothing says so", () => {

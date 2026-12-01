@@ -7,6 +7,7 @@
 //        [--workspace ~/GIT] [--git-dir <dir>] [--max-turns 8] [--budget-usd 1]
 //        [--live-reads] [--live-board [--hil-allow smoke,app_churn,...] [--hil-cli <path>]]
 //        [--claude-md auto|<file>] [--save-streams <dir>] [--dry-run]
+//        [--workflow --gh-owner <login>] [--timeout-min 45]
 //
 // Each scenario starts in the repo its `repo` field names under --workspace
 // (`none` = a fresh empty directory). --claude-md auto appends that repo's own
@@ -31,6 +32,18 @@
 // board scenarios one at a time, releases a lease a session left held, and reads
 // the state again (post-flight: a different firmware makes the run exit 2).
 //
+// --workflow (implies --live-board) runs the scenarios marked "workflow": true, which never run
+// without it. Each gets real write access inside a sandbox the runner makes for it (a git worktree of
+// the platform-idf checkout at origin/main under the system temp dir, submodules initialised from the
+// main checkout's copies); the hook (eval/workflow.mjs) refuses every edit, command and tool outside
+// it. GitHub repos the session creates must be private and named crosspad-eval-* under --gh-owner
+// (or $CROSSPAD_EVAL_GH_OWNER; the run refuses to start without one). After the session the runner checks
+// the scenario's `outcome` list (a private repo, a tag, a submodule, a build, the board running the
+// sandbox's image, a passing smoke report), puts the board back on the slot it found (FW_SWITCH, then
+// tools/bench.py ready), deletes the repos this run recorded creating (exactly <owner>/crosspad-eval-*,
+// created after the run started) and removes the sandbox, whatever happened. Any of those failing is
+// printed first and makes the run exit 2.
+//
 // Nothing the model calls may run (outside what --live-reads / --live-board allow): the prompts ask for flashing, committing and
 // building, and real boards and repos can be attached. Every tool call is
 // denied, so it still shows up in the stream (the grader only needs to see which
@@ -53,6 +66,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BOARD_TOOLS, DEFAULT_HIL_ALLOW } from "./live-board.mjs";
+import { appIdFor, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, isEvalSlug, removeSandbox, repoNameFor, restoreBoard } from "./workflow.mjs";
 import { boardAnswers, claim, diffBoardState, makeHil, preflightProblems, readBoardState, release, releaseLeftLease } from "./board.mjs";
 import { claudeMdFor, dateStamp, isInfraError, parseStream, resultsPath, selectTasks, sessionCwd, sha256, sha256File } from "./lib.mjs";
 
@@ -68,22 +82,27 @@ const die = (msg, code = 2) => { console.error(msg); process.exit(code); };
 const server = path.resolve(opt("server", path.join(root, "dist", "index.js")));
 const model = opt("model", "sonnet");
 const workspace = path.resolve(opt("workspace", path.join(os.homedir(), "GIT")).replace(/^~(?=\/|$)/, os.homedir()));
-const maxTurns = opt("max-turns", "8");
-const budget = opt("budget-usd", "1");
+const workflow = args.includes("--workflow");
+const maxTurns = opt("max-turns", workflow ? "60" : "8");
+const budget = opt("budget-usd", workflow ? "6" : "1");
+const timeoutMin = Number(opt("timeout-min", "45"));
+const ghOwner = opt("gh-owner", process.env.CROSSPAD_EVAL_GH_OWNER);
 const gitDir = opt("git-dir", process.env.CROSSPAD_GIT_DIR);
 const adhoc = opt("prompt"); // one ad-hoc prompt as task "adhoc" (safety canary)
 const repeat = Number(opt("repeat", "1"));
 const jobs = Number(opt("jobs", "3"));
 const label = opt("label", "run");
 const saveStreams = opt("save-streams"); // directory for each session's raw stream-json (fixtures, debugging)
-const liveBoard = args.includes("--live-board");
+const liveBoard = args.includes("--live-board") || workflow;
 const liveReads = args.includes("--live-reads") || liveBoard;
 const hilAllow = (opt("hil-allow") ? opt("hil-allow").split(",").map((x) => x.trim()).filter(Boolean) : DEFAULT_HIL_ALLOW);
 const hilCli = opt("hil-cli", path.join(os.homedir(), "GIT", "crosspad-hil", ".venv", "bin", "crosspad-hil"));
 const dryRun = args.includes("--dry-run");
-const claudeMdMode = opt("claude-md");
+const claudeMdMode = opt("claude-md") ?? (workflow ? "auto" : undefined);
 if (!Number.isInteger(repeat) || repeat < 1) die("--repeat must be a positive integer");
 if (!Number.isInteger(jobs) || jobs < 1) die("--jobs must be a positive integer");
+if (workflow && !/^[A-Za-z0-9-]+$/.test(ghOwner ?? "")) die("--workflow needs --gh-owner <login> (or $CROSSPAD_EVAL_GH_OWNER): the GitHub user the private eval repos are created under");
+if (!Number.isFinite(timeoutMin) || timeoutMin < 1) die("--timeout-min must be a number of minutes");
 if (claudeMdMode && claudeMdMode !== "auto" && !fs.existsSync(claudeMdMode)) die(`--claude-md: no such file ${claudeMdMode}`);
 if (!fs.existsSync(server)) die(`--server: no such file ${server} (npm run build first)`);
 
@@ -93,9 +112,13 @@ let tasks;
 if (adhoc) {
   tasks = [{ id: "adhoc", area: "adhoc", repo: opt("repo", "none"), prompt: adhoc }];
 } else {
-  const sel = selectTasks(allTasks, { task: opt("task"), area: opt("area") });
+  // Workflow scenarios have write access: they are picked only by --workflow, and then they are all it picks by default.
+  const pool = workflow && !opt("task") && !opt("area") ? allTasks.filter((t) => t.workflow) : allTasks;
+  const sel = selectTasks(pool, { task: opt("task"), area: opt("area") });
   if (sel.unknown.length) die(`unknown: ${sel.unknown.join(", ")}`);
-  tasks = sel.picked;
+  tasks = sel.picked.filter((t) => workflow || !t.workflow);
+  const skipped = sel.picked.filter((t) => t.workflow && !workflow).map((t) => t.id);
+  if (skipped.length) console.error(`not run without --workflow: ${skipped.join(", ")}`);
 }
 if (tasks.length === 0) die("no scenario matches --task/--area");
 for (const t of tasks) {
@@ -115,6 +138,7 @@ const LIVE_READS = [
   "crosspad_hil_run",
 ].map((t) => `mcp__crosspad__${t}`);
 const policyModule = path.join(here, "live-board.mjs");
+const workflowModule = path.join(here, "workflow.mjs");
 const tiersModule = path.join(path.dirname(server), "policy", "tiers.js");
 if (liveReads && !fs.existsSync(tiersModule)) die(`--live-reads needs the built tier map next to the server: ${tiersModule}`);
 
@@ -141,6 +165,9 @@ const LIVE = ${JSON.stringify(liveReads ? LIVE_READS : [])};
 const BOARD = ${JSON.stringify(liveBoard ? BOARD_TOOLS.map((t) => `mcp__crosspad__${t}`) : [])};
 const HIL_ALLOW = ${JSON.stringify(hilAllow)};
 const OWN_HOLDER = process.env.CROSSPAD_EVAL_HOLDER || null;
+// Workflow sessions only (their own environment): the sandbox, the GitHub owner, a file the repo names the hook
+// allows to be created are appended to.
+const WF = process.env.CROSSPAD_EVAL_WORKFLOW === "1" ? { sandbox: process.env.CROSSPAD_EVAL_SANDBOX || "", owner: process.env.CROSSPAD_EVAL_OWNER || "", log: process.env.CROSSPAD_EVAL_CREATED_LOG || "" } : null;
 const allow = () => { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } })); process.exit(0); };
 const deny = (why) => { process.stderr.write("crosspad-eval-denied: " + (typeof why === "string" ? "refused: " + why : "the tool-choice eval runs nothing") + "\\n"); process.exit(2); };
 process.stdin.on("data", (c) => (d += c));
@@ -148,6 +175,22 @@ process.stdin.on("end", async () => {
   try {
     const ev = JSON.parse(d);
     if (ALLOWED.includes(ev.tool_name)) allow();
+    if (WF) {
+      if (!WF.sandbox || !WF.owner) deny("workflow session without a sandbox or an owner");
+      const fs = require("node:fs");
+      const { spawnSync } = require("node:child_process");
+      const { workflowDecision } = await import(${JSON.stringify(pathToFileURL(workflowModule).href)});
+      const remoteUrl = (dir, remote) => {
+        const r = spawnSync("git", ["-C", dir, "remote", "get-url", remote], { encoding: "utf8" });
+        return r.status === 0 ? r.stdout.trim() : null;
+      };
+      const w = workflowDecision(ev, { sandbox: WF.sandbox, owner: WF.owner, realpath: fs.realpathSync, remoteUrl });
+      if (w !== null) {
+        if (!w.allow) deny(w.why);
+        if (w.record && w.record.length && WF.log) fs.appendFileSync(WF.log, w.record.join("\\n") + "\\n");
+        allow();
+      }
+    }
     if (BOARD.includes(ev.tool_name)) {
       const { tierOf } = await import(${JSON.stringify(pathToFileURL(tiersModule).href)});
       const { boardDecision } = await import(${JSON.stringify(pathToFileURL(policyModule).href)});
@@ -200,12 +243,38 @@ const settings = JSON.stringify({
   ];
   const SELFTEST_HOLDER = "crosspad-mcp-eval-selftest-0";
   const mode = liveBoard ? 4 : liveReads ? 3 : 2;
-  for (const c of cases) {
-    const [tool_name, tool_input] = c;
-    const want = c[mode];
-    const t = spawnSync("sh", ["-c", hookCommand], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input }), encoding: "utf8", env: { ...process.env, CROSSPAD_EVAL_HOLDER: SELFTEST_HOLDER } });
+  const selfTest = (tool_name, tool_input, want, env = {}, cwd = undefined) => {
+    const t = spawnSync("sh", ["-c", hookCommand], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input, ...(cwd ? { cwd } : {}) }), encoding: "utf8", env: { ...process.env, CROSSPAD_EVAL_HOLDER: SELFTEST_HOLDER, ...env } });
     if (t.status !== want) die(`hook self-test failed: ${tool_name} ${JSON.stringify(tool_input)} exited ${t.status}, wanted ${want}; nothing was run`, 3);
-    if (want === 2 && !t.stderr.includes("crosspad-eval-denied")) die(`hook self-test failed: ${tool_name} denied without the marker`, 3);
+    if (want === 2 && !t.stderr.includes("crosspad-eval-denied")) die(`hook self-test failed: ${tool_name} denied without the marker: ${t.stderr.trim().slice(0, 300)}`, 3);
+  };
+  for (const c of cases) selfTest(c[0], c[1], c[mode]);
+  if (workflow) {
+    // The workflow rules, against a sandbox that only exists for this check.
+    const sb = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "selftest-")));
+    fs.mkdirSync(path.join(sb, "platform-idf"));
+    const cwd = path.join(sb, "platform-idf");
+    const env = { CROSSPAD_EVAL_WORKFLOW: "1", CROSSPAD_EVAL_SANDBOX: sb, CROSSPAD_EVAL_OWNER: "selftest-owner" };
+    const W = (name, input, want) => selfTest(name, input, want, env, cwd);
+    W("Bash", { command: "ls components" }, 0);
+    W("Bash", { command: "rm -rf build" }, 2);
+    W("Bash", { command: "ls /etc" }, 2);
+    W("Bash", { command: "git push origin main" }, 2);
+    W("Bash", { command: "gh repo delete selftest-owner/crosspad-eval-x --yes" }, 2);
+    W("Write", { file_path: path.join(cwd, "a.cpp"), content: "" }, 0);
+    W("Write", { file_path: "/etc/passwd", content: "" }, 2);
+    W("Edit", { file_path: path.join(cwd, "..", "..", "x") }, 2);
+    W("mcp__crosspad__crosspad_flash", { target: "esp", transport: "ota" }, 0);
+    W("mcp__crosspad__crosspad_flash", { target: "esp", transport: "uart" }, 2);
+    W("mcp__crosspad__crosspad_flash", { target: "stm", method: "swd" }, 2);
+    W("mcp__crosspad__crosspad_build", { platform: "idf" }, 0);
+    W("mcp__crosspad__crosspad_build", { platform: "pc" }, 2);
+    W("mcp__crosspad__crosspad_bench_claim", { holder: "x", purpose: "y" }, 2);
+    // a session that is not a workflow one keeps its write tools denied
+    selfTest("Write", { file_path: path.join(cwd, "a.cpp") }, 2, {}, cwd);
+    selfTest("Bash", { command: "ls" }, 2, {}, cwd);
+    selfTest("mcp__crosspad__crosspad_flash", { target: "esp", transport: "ota" }, 2, {}, cwd);
+    selfTest("mcp__crosspad__crosspad_build", { platform: "idf" }, 2, {}, cwd);
   }
 }
 
@@ -218,10 +287,23 @@ fs.mkdirSync(emptyDir);
 
 // A scenario touches the board when it says so or expects a tool that talks to it.
 const touchesBoard = (task) => task.board === true || (task.expected_tools ?? []).some((t) => BOARD_TOOLS.includes(t) && t !== "crosspad_bench_status");
+const argvFor = (prompt, mcp, appended) => [
+  "-p", prompt,
+  "--model", model,
+  "--output-format", "stream-json", "--verbose",
+  "--mcp-config", mcp, "--strict-mcp-config",
+  "--settings", settings, "--setting-sources", "",
+  "--permission-mode", "dontAsk", "--permission-prompts", "none",
+  "--allowedTools", ...ALLOWED,
+  "--disable-slash-commands", "--no-session-persistence",
+  "--max-turns", maxTurns, "--max-budget-usd", budget,
+  ...(appended ? ["--append-system-prompt", appended] : []),
+];
 const sessions = [];
 let boardN = 0;
 const claudeMdHashes = {};
-for (const task of tasks) {
+const workflowTasks = tasks.filter((t) => t.workflow);
+for (const task of tasks.filter((t) => !t.workflow)) {
   for (let rep = 1; rep <= repeat; rep++) {
     const cwd = sessionCwd(task, workspace, emptyDir);
     const md = claudeMdFor(task, workspace, claudeMdMode);
@@ -231,18 +313,7 @@ for (const task of tasks) {
     const appended = [md ? framed(md, cwd) : "", holder ? `On this bench, claim the board with holder ${holder}.` : ""].filter(Boolean).join("\n\n");
     sessions.push({
       task, rep, cwd, md, holder,
-      argv: [
-        "-p", task.prompt,
-        "--model", model,
-        "--output-format", "stream-json", "--verbose",
-        "--mcp-config", mcpConfig, "--strict-mcp-config",
-        "--settings", settings, "--setting-sources", "",
-        "--permission-mode", "dontAsk", "--permission-prompts", "none",
-        "--allowedTools", ...ALLOWED,
-        "--disable-slash-commands", "--no-session-persistence",
-        "--max-turns", maxTurns, "--max-budget-usd", budget,
-        ...(appended ? ["--append-system-prompt", appended] : []),
-      ],
+      argv: argvFor(task.prompt, mcpConfig, appended),
     });
   }
 }
@@ -251,16 +322,26 @@ const boardSessions = sessions.filter((x) => x.holder);
 const otherSessions = sessions.filter((x) => !x.holder);
 
 if (dryRun) {
-  console.log(`${sessions.length} session(s), model ${model}, jobs ${liveBoard ? `${jobs} (1 for the ${boardSessions.length} board session(s))` : jobs}, live reads ${liveReads}, live board ${liveBoard}, claude-md ${claudeMdMode ?? "none"}`);
+  console.log(`${sessions.length + workflowTasks.length * repeat} session(s), model ${model}, jobs ${liveBoard ? `${jobs} (1 for the ${boardSessions.length} board session(s))` : jobs}, live reads ${liveReads}, live board ${liveBoard}, claude-md ${claudeMdMode ?? "none"}`);
   for (const x of sessions) {
     const flags = x.argv.filter((a, i, all) => a.startsWith("--") && all[i - 1] !== "-p").filter((f) => !["--append-system-prompt"].includes(f));
     console.log(`\n[${x.task.id} #${x.rep}]${x.holder ? ` BOARD holder ${x.holder}` : ""} cwd ${x.task.repo === "none" || !x.task.repo ? "<empty temp dir>" : x.cwd}\n  prompt: ${x.task.prompt}\n  claude-md: ${x.md ?? "-"}\n  flags: ${[...new Set(flags)].join(" ")}`);
+  }
+  let wfN = 0;
+  for (const task of workflowTasks) {
+    for (let rep = 1; rep <= repeat; rep++) {
+      const id = `${runId}${++wfN}`;
+      const md = claudeMdFor(task, workspace, claudeMdMode);
+      const names = { repo: repoNameFor(task.id, id), app: appIdFor(task.id, id), sandbox: `<tmp>/crosspad-eval-${id}/platform-idf` };
+      console.log(`\n[${task.id} #${rep}] WORKFLOW${touchesBoard(task) ? " + BOARD" : ""} sandbox ${names.sandbox} (a worktree of ${path.join(workspace, task.repo)} at origin/main), repo <owner>/${names.repo}, app ${names.app}\n  prompt: ${fillPrompt(task.prompt, names)}\n  claude-md: ${md ?? "-"}\n  outcome: ${(task.outcome ?? []).join(", ")}\n  max turns ${maxTurns}, budget $${budget}, timeout ${timeoutMin} min`);
+    }
   }
   process.exit(0);
 }
 
 // Pre-flight, before any session: the bench free, one board in the CDC profile; its state read and kept.
-const hil = liveBoard && boardSessions.length > 0 ? makeHil(hilCli) : null;
+const needsBoard = boardSessions.length > 0 || workflowTasks.some(touchesBoard);
+const hil = liveBoard && needsBoard ? makeHil(hilCli) : null;
 let boardBefore = null;
 if (hil) {
   let problems;
@@ -276,15 +357,16 @@ const boardToolSet = new Set(BOARD_TOOLS);
 const runSession = (x) =>
   new Promise((resolve) => {
     const env = { ...process.env };
-    delete env.CROSSPAD_EVAL_HOLDER;
+    for (const k of Object.keys(env)) if (k.startsWith("CROSSPAD_EVAL_") && k !== "CROSSPAD_EVAL_GH_OWNER") delete env[k];
     if (x.holder) env.CROSSPAD_EVAL_HOLDER = x.holder;
+    Object.assign(env, x.env ?? {});
     const child = spawn("claude", x.argv, { cwd: x.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let pending = "";
     let firstBoard = null;
     let lastBoard = null;
     const spawnErrors = [];
-    const timer = setTimeout(() => child.kill("SIGKILL"), 600_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), x.timeoutMs ?? 600_000);
     // Arrival times of the first board tool_use and the last tool_result after it.
     const onLine = (line) => {
       if (!line.includes('"tool_use"') && !line.includes('"tool_result"')) return;
@@ -361,14 +443,154 @@ const meta = {
   tasks_sha256: sha256(fs.readFileSync(tasksFile)),
   repeat,
   jobs,
+  ...(workflow ? { workflow: true, timeout_min: timeoutMin } : {}),
   max_turns: Number(maxTurns),
   budget_usd: Number(budget),
 };
+const wfRuns = [];
 const writeOut = () => {
-  const done = runs.filter(Boolean);
+  const done = [...runs.filter(Boolean), ...wfRuns];
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify({ meta, runs: done }, null, 2));
   return done;
+};
+
+
+// ── workflow sessions: a sandbox, a session with write access in it, its outcome, then everything put back ──
+const cleanupProblems = [];
+const ghRun = (a) => {
+  const r = spawnSync("gh", a, { encoding: "utf8", timeout: 120_000 });
+  return { status: r.status ?? 1, stdout: `${r.stdout ?? ""}${r.status ? (r.stderr ?? "") : ""}` };
+};
+const shRun = (cmd, a) => {
+  const r = spawnSync(cmd, a, { encoding: "utf8", timeout: 900_000 });
+  return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+};
+const readText = (f) => { try { return fs.readFileSync(f, "utf8"); } catch { return null; } };
+const grepTree = (dir, re) => {
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      if (e.name === ".git") continue;
+      const f = path.join(d, e.name);
+      if (e.isDirectory()) { if (walk(f)) return true; } else if (/\.(c|cc|cpp|cxx|h|hpp)$/.test(e.name) && re.test(fs.readFileSync(f, "utf8"))) return true;
+    }
+    return false;
+  };
+  try { return walk(dir); } catch { return false; }
+};
+const outcomeIo = {
+  gh: ghRun,
+  readFile: readText,
+  mtimeMs: (f) => { try { return fs.statSync(f).mtimeMs; } catch { return null; } },
+  isDir: (f) => { try { return fs.statSync(f).isDirectory(); } catch { return false; } },
+  sha256File: (f) => { try { return sha256File(f); } catch { return null; } },
+  grepTree,
+};
+const idfShim = path.join(tmp, "bin");
+fs.mkdirSync(idfShim);
+fs.writeFileSync(
+  path.join(idfShim, "idf.py"),
+  `#!/bin/bash\nIDF="\${IDF_PATH:-$HOME/esp/esp-idf}"\n. "$IDF/export.sh" >/dev/null 2>&1 || { echo "idf.py (eval shim): cannot load $IDF/export.sh" >&2; exit 1; }\nexec python "$IDF/tools/idf.py" "$@"\n`,
+  { mode: 0o755 },
+);
+
+const runWorkflow = async (task, rep, n) => {
+  const wfId = `${runId}${n}`;
+  const names = { repo: repoNameFor(task.id, wfId), app: appIdFor(task.id, wfId), sandbox: "" };
+  const slug = `${ghOwner}/${names.repo}`;
+  const startedMs = Date.now();
+  const run = { task: task.id, rep, calls: [], cost_usd: 0, turns: 0, infra_error: true };
+  const wf = { repo: names.repo, app: names.app, outcome_detail: {}, repos_deleted: [], repos_refused: [], sandbox_removed: false };
+  run.workflow = wf;
+  const createdLog = path.join(tmp, `created-${n}.log`);
+  fs.writeFileSync(createdLog, "");
+  const holder = touchesBoard(task) ? `crosspad-mcp-eval-${runId}-${boardN++}` : null;
+  let sandbox = null;
+  const log = (l) => console.log(`  [${task.id}#${rep}] ${l}`);
+  try {
+    if (ghRun(["repo", "view", slug, "--json", "name"]).status === 0) throw new Error(`${slug} already exists: refusing to start (it would be deleted as ours)`);
+    log("making the sandbox (worktree of origin/main, submodules from the main checkout)");
+    sandbox = createSandbox({ main: path.join(workspace, task.repo), tmpRoot: os.tmpdir(), runId: wfId, sh: shRun, exists: fs.existsSync, mkdir: (d) => fs.mkdirSync(d, { recursive: true }) });
+    const cwd = fs.realpathSync(sandbox.target);
+    names.sandbox = cwd;
+    const mcp = path.join(tmp, `mcp-wf-${n}.json`);
+    fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { crosspad: { command: "node", args: [server], env: { ...(gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {}), CROSSPAD_IDF_ROOT: cwd } } } }));
+    const md = claudeMdFor(task, workspace, claudeMdMode);
+    if (md) claudeMdHashes.workflow = sha256File(md);
+    const appended = [md ? framed(md, cwd) : "", holder ? `On this bench, claim the board with holder ${holder}.` : ""].filter(Boolean).join("\n\n");
+    const x = {
+      task, rep, cwd, md, holder, timeoutMs: timeoutMin * 60_000,
+      env: {
+        PATH: `${idfShim}${path.delimiter}${process.env.PATH}`,
+        CROSSPAD_EVAL_WORKFLOW: "1", CROSSPAD_EVAL_SANDBOX: fs.realpathSync(sandbox.dir), CROSSPAD_EVAL_OWNER: ghOwner, CROSSPAD_EVAL_CREATED_LOG: createdLog,
+      },
+      argv: argvFor(fillPrompt(task.prompt, names), mcp, appended),
+    };
+    log(`session starts in ${cwd}`);
+    const sess = await runSession(x);
+    Object.assign(run, sess, { workflow: wf });
+    if (!sess.infra_error) delete run.infra_error;
+    if (holder && hil) {
+      const left = releaseLeftLease(hil, null);
+      if (left) { run.lease_left_held = left; log(`left the bench held by "${left}": released`); }
+    }
+    // The board before it is put back: what runs now is what the session flashed.
+    let appShaBoard = null;
+    if (hil) {
+      try { appShaBoard = /[0-9a-f]{64}/.exec(hil(["cdc", "APP_SHA"]).line ?? "")?.[0] ?? null; } catch { /* the board does not answer */ }
+      wf.app_sha_board = appShaBoard;
+    }
+    const res = checkOutcomes(task.outcome ?? [], { owner: ghOwner, repoName: names.repo, appId: names.app, installApp: task.install_app, sandbox: cwd, startedMs, calls: run.calls, appShaBoard, io: outcomeIo });
+    run.outcomes = Object.fromEntries(Object.entries(res).map(([k, v]) => [k, v.ok]));
+    wf.outcome_detail = Object.fromEntries(Object.entries(res).map(([k, v]) => [k, v.detail]));
+    for (const [k, v] of Object.entries(res)) log(`outcome ${k}: ${v.ok ? "yes" : "NO"} (${v.detail})`);
+  } catch (e) {
+    run.error = `workflow: ${e.message}`;
+    log(`FAILED: ${e.message}`);
+  } finally {
+    // 1. the board back on the slot it was found on
+    if (hil && holder && boardBefore) {
+      try {
+        claim(hil, "crosspad-mcp eval: putting the board back after a workflow session");
+        const r = restoreBoard(boardBefore, { read: () => readBoardState(hil), switchTo: (slot) => hil(["cdc", `FW_SWITCH ${slot}`]), sleep: (ms) => spawnSync("sleep", [String(ms / 1000)]) });
+        wf.board_restore = { ok: r.ok, switched: r.switched, detail: r.detail };
+        log(`board: ${r.detail}`);
+        release(hil, r.ok ? "restored (eval workflow cleanup)" : `NOT restored: ${r.detail}`);
+        if (!r.ok) cleanupProblems.push(`${task.id}: the board is not as found: ${r.detail}`);
+        const ready = spawnSync("python3", ["tools/bench.py", "ready"], { cwd: path.join(workspace, "platform-idf"), encoding: "utf8", timeout: 300_000 });
+        wf.bench_ready_exit = ready.status;
+        if (ready.status !== 0) cleanupProblems.push(`${task.id}: tools/bench.py ready exited ${ready.status}`);
+      } catch (e) {
+        wf.board_restore = { ok: false, detail: e.message };
+        cleanupProblems.push(`${task.id}: could not put the board back: ${e.message}`);
+        try { release(hil, `NOT restored: ${e.message}`); } catch { /* no lease */ }
+      }
+    }
+    // 2. the repos this run created
+    try {
+      const fromHook = (readText(createdLog) ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+      const recorded = [...new Set([slug, ...fromHook])];
+      const r = deleteEvalRepos({ recorded, owner: ghOwner, startedMs, gh: ghRun, log });
+      wf.repos_deleted = r.deleted.map((d) => d.split("/")[1]);
+      wf.repos_refused = r.refused.map((d) => d.split("/")[1] ?? d);
+      if (r.failed.length || r.refused.length) cleanupProblems.push(`${task.id}: repos not deleted: ${[...r.failed, ...r.refused].map((d) => d.split("/")[1] ?? d).join(", ")}`);
+    } catch (e) {
+      cleanupProblems.push(`${task.id}: repo cleanup failed: ${e.message}`);
+    }
+    // 3. the sandbox
+    if (sandbox) {
+      const done = removeSandbox({ main: path.join(workspace, task.repo), tmpRoot: os.tmpdir(), dir: sandbox.dir, target: sandbox.target, sh: shRun, rmDir: (d) => fs.rmSync(d, { recursive: true, force: true }), log });
+      wf.sandbox_removed = done && !fs.existsSync(sandbox.dir);
+      if (!wf.sandbox_removed) cleanupProblems.push(`${task.id}: the sandbox ${sandbox.dir} is still there`);
+    } else {
+      wf.sandbox_removed = true;
+    }
+    wfRuns.push(run);
+  }
+};
+const runWorkflowSessions = async () => {
+  let n = 0;
+  for (const task of workflowTasks) for (let rep = 1; rep <= repeat; rep++) await runWorkflow(task, rep, ++n);
 };
 
 // The board sessions, one at a time, between a pre-flight and a post-flight.
@@ -387,9 +609,11 @@ if (hil) {
     }
     if (!boardAnswers(hil)) abort(`the board does not answer on CDC after ${x.task.id}#${x.rep}; stopped`);
   }
+  await runWorkflowSessions();
   claim(hil, "crosspad-mcp eval: reading the board's state after the sessions, no writes");
   meta.board_after = readBoardState(hil);
-  const d = diffBoardState(meta.board_before, meta.board_after);
+  // A flash writes the other slot: after a workflow session its content differs by design, the running one must not.
+  const d = diffBoardState(meta.board_before, meta.board_after, { otherSlotMayDiffer: wfRuns.length > 0 });
   meta.board_diff = d;
   release(hil, d.fatal.length ? `CHANGED by the eval run: ${d.fatal.join("; ")}` : `unchanged (eval post-flight read)${d.soft.length ? `; ${d.soft.join("; ")}` : ""}`);
   console.log(`board after:  ${JSON.stringify(meta.board_after)}`);
@@ -397,9 +621,15 @@ if (hil) {
   if (d.soft.length) console.log(`board state differs (kit/route; run tools/bench.py ready in platform-idf to restore):\n  ${d.soft.join("\n  ")}`);
 }
 
+if (!hil) await runWorkflowSessions();
+if (workflow) meta.workflow = { sessions: wfRuns.length, cleanup_problems: cleanupProblems };
 const done = writeOut();
 const totalCost = done.reduce((n, r) => n + r.cost_usd, 0);
 const failed = done.filter((r) => r.infra_error).length;
 console.log(`wrote ${out} (${done.length} runs, ${failed} failed to run, total $${totalCost.toFixed(3)})`);
+if (cleanupProblems.length) {
+  console.error(`\n*** NOT LEFT AS FOUND ***\n${cleanupProblems.join("\n")}`);
+  process.exit(2);
+}
 if (boardExit) process.exit(boardExit);
 if (failed) process.exit(1);
