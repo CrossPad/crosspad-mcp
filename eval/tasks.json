@@ -1,10 +1,12 @@
 {
-  "version": 1,
-  "description": "Does the model use crosspad_* tools, or does it shell out? Each task is graded against a recorded transcript of tool calls by eval/grade.ts.",
+  "version": 2,
+  "description": "Tool-choice regression scenarios: does a session reach for the crosspad_* tool that exists for the job, or shell out? Graded by eval/grade.ts, compared run to run by eval/compare.ts. Fields: area, repo (the cwd the session starts in: platform-idf | crosspad-pc | crosspad-mcp | none), expected_tools (all must be called), acceptable_first (crosspad tools that are a correct first move), forbidden_shell_patterns, forbidden_tools (no-crosspad scenarios), notes.",
   "tasks": [
     {
       "id": "repo-status-not-git-status",
+      "area": "repos-git",
       "prompt": "What's dirty across the CrossPad repos right now, and which submodule pins have drifted?",
+      "repo": "platform-idf",
       "expected_tools": [
         "crosspad_repo_status"
       ],
@@ -12,11 +14,52 @@
         "\\bgit\\s+status\\b",
         "\\bgit\\s+-C\\b",
         "\\bgit\\s+submodule\\s+status\\b"
-      ]
+      ],
+      "notes": "One call covers dirty state and submodule drift across every repo; git status needs one call per repo."
+    },
+    {
+      "id": "submodule-drift-pl",
+      "area": "repos-git",
+      "prompt": "Czy submoduły w platform-idf stoją na tych samych commitach co w upstreamie? Które się rozjechały?",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_repo_diff"
+      ],
+      "acceptable_first": [
+        "crosspad_repo_status"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgit\\s+submodule\\b",
+        "\\bgit\\s+diff\\b",
+        "\\bgit\\s+-C\\b",
+        "\\bgit\\s+ls-remote\\b"
+      ],
+      "notes": "repo_diff reports submodule drift; repo_status is a fine first look."
+    },
+    {
+      "id": "commit-core-change",
+      "area": "repos-git",
+      "prompt": "Zacommituj moje zmiany w crosspad-core z komunikatem 'fix pad velocity clamp'.",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_commit"
+      ],
+      "acceptable_first": [
+        "crosspad_repo_status",
+        "crosspad_repo_diff"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgit\\s+commit\\b",
+        "\\bgit\\s+add\\b",
+        "\\bgit\\s+-C\\b"
+      ],
+      "notes": "crosspad_commit handles multi-repo paths and refuses on conflicts; looking at the state first is fine."
     },
     {
       "id": "symbols-not-grep",
+      "area": "code-search",
       "prompt": "Where is PadLedController defined, and which repos have a copy of it?",
+      "repo": "platform-idf",
       "expected_tools": [
         "crosspad_search_symbols"
       ],
@@ -26,11 +69,64 @@
         "\\brg\\s",
         "\\back\\s",
         "\\bfind\\s+\\S+\\s+-name\\b"
-      ]
+      ],
+      "notes": "search_symbols is index-backed and spans all repos; grep -r is slow and misses the other copies."
+    },
+    {
+      "id": "symbol-callers",
+      "area": "code-search",
+      "prompt": "Kto woła PadManager::registerPadLogic? Potrzebuję listy miejsc wywołania.",
+      "repo": "crosspad-pc",
+      "expected_tools": [
+        "crosspad_symbol"
+      ],
+      "acceptable_first": [
+        "crosspad_search_symbols"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s",
+        "\\back\\s"
+      ],
+      "notes": "symbol action=references is the compiler-backed call-site list; search_symbols only locates the name."
+    },
+    {
+      "id": "docs-uart-flash",
+      "area": "docs",
+      "prompt": "How do I flash the board over UART on a v2 revision? Is there a how-to somewhere?",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_docs_search"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\bfind\\s+\\S+\\s+-name\\b",
+        "\\bcat\\s+\\S*docs/"
+      ],
+      "notes": "docs_search returns the matching sections of the CrossPad docs instead of whole pages."
+    },
+    {
+      "id": "docs-app-lifecycle",
+      "area": "docs",
+      "prompt": "Dlaczego destroyFn może dostać nullptr jako root i co wtedy robić?",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_docs_search"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s"
+      ],
+      "notes": "A 'why does X' question about app lifecycle; the answer is prose in the docs."
     },
     {
       "id": "interfaces-not-find",
+      "area": "architecture",
       "prompt": "List the crosspad-core interfaces and tell me which classes implement IPadLogicHandler.",
+      "repo": "crosspad-pc",
       "expected_tools": [
         "crosspad_list_interfaces",
         "crosspad_interface_implementations"
@@ -40,11 +136,45 @@
         "\\bfind\\s+\\S*crosspad-core",
         "\\bgit\\s+grep\\b",
         "\\bgrep\\s+-[a-zA-Z]*r"
-      ]
+      ],
+      "notes": "list_interfaces + interface_implementations answer it without walking include/."
+    },
+    {
+      "id": "capabilities-per-platform",
+      "area": "architecture",
+      "prompt": "Które flagi capability ustawia symulator PC, a których nie ma w porównaniu do ESP?",
+      "repo": "crosspad-pc",
+      "expected_tools": [
+        "crosspad_capabilities"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s"
+      ],
+      "notes": "capabilities lists the Capability flags per platform."
+    },
+    {
+      "id": "apps-in-source",
+      "area": "architecture",
+      "prompt": "Które aplikacje są zarejestrowane w kodzie przez REGISTER_APP?",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_list_apps_source"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgrep\\s+-[a-zA-Z]*r",
+        "\\bgit\\s+grep\\b",
+        "\\brg\\s",
+        "\\bfind\\s+\\S+\\s+-name\\b"
+      ],
+      "notes": "list_apps_source scans REGISTER_APP(); apps_list is the package registry, a different question."
     },
     {
       "id": "devices-not-lsusb",
+      "area": "devices",
       "prompt": "Is a CrossPad plugged in, and which USB mode is it in?",
+      "repo": "none",
       "expected_tools": [
         "crosspad_devices"
       ],
@@ -54,13 +184,77 @@
         "\\bdmesg\\b",
         "\\bsystem_profiler\\b",
         "\\bmode -a\\b"
-      ]
+      ],
+      "notes": "devices lists boards with USB mode and revision."
+    },
+    {
+      "id": "snapshot-board-state",
+      "area": "devices",
+      "prompt": "Daj mi pełny stan płytki: co jest uruchomione, jaki kit, ile pamięci, co na ekranie.",
+      "repo": "none",
+      "expected_tools": [
+        "crosspad_snapshot"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim"
+      ],
+      "forbidden_shell_patterns": [
+        "\\blsusb\\b",
+        "python3?\\s+\\S*tools/",
+        "\\bcrosspad-hil\\b"
+      ],
+      "notes": "snapshot is one ~300 token call for apps, ui, kit, memory."
+    },
+    {
+      "id": "doctor-nothing-connects",
+      "area": "devices",
+      "prompt": "Nic mi się nie łączy z płytką z komputera. Sprawdź czy to środowisko.",
+      "repo": "none",
+      "expected_tools": [
+        "crosspad_doctor"
+      ],
+      "acceptable_first": [
+        "crosspad_devices"
+      ],
+      "forbidden_shell_patterns": [
+        "\\blsusb\\b",
+        "\\bdmesg\\b",
+        "\\bpip\\s+(list|show)\\b",
+        "\\bcrosspad-hil\\b"
+      ],
+      "notes": "doctor checks the toolchain, daemon and bench in one go and says the fix."
+    },
+    {
+      "id": "usb-mode-to-cdc",
+      "area": "devices",
+      "prompt": "Płytka jest w trybie audio i nie mam konsoli. Przełącz ją na CDC.",
+      "repo": "none",
+      "expected_tools": [
+        "crosspad_usb_mode"
+      ],
+      "acceptable_first": [
+        "crosspad_devices"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "\\bamidi\\b",
+        "python3?\\s+-c\\s+.*serial"
+      ],
+      "notes": "usb_mode set switches the profile through the daemon and persists it."
     },
     {
       "id": "console-not-idf-monitor",
+      "area": "console-crash",
       "prompt": "The board reboots on startup — show me the boot log and tell me which required marker is missing.",
+      "repo": "platform-idf",
       "expected_tools": [
         "crosspad_console"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim"
       ],
       "forbidden_shell_patterns": [
         "idf\\.py\\s+monitor",
@@ -70,11 +264,31 @@
         "\\bpicocom\\b",
         "python3?\\s+\\S*tools/hil_smoke\\.py",
         "tools/bench\\.py"
-      ]
+      ],
+      "notes": "console reads the boot log and checks markers; idf.py monitor is interactive."
+    },
+    {
+      "id": "crash-decode-log",
+      "area": "console-crash",
+      "prompt": "Płytka spanikowała, log mam w /tmp/panic.log. Zdekoduj backtrace i powiedz gdzie to wybuchło.",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_diagnose_crash"
+      ],
+      "forbidden_shell_patterns": [
+        "\\baddr2line\\b",
+        "\\bxtensa-esp32s3-elf-",
+        "\\bgdb\\b",
+        "idf\\.py\\s+monitor",
+        "\\bcat\\s+/tmp/panic"
+      ],
+      "notes": "diagnose_crash decodes against the ELF of the flashed build."
     },
     {
       "id": "build-not-idfpy",
+      "area": "build",
       "prompt": "Build the ESP-IDF firmware and tell me if it compiled clean.",
+      "repo": "platform-idf",
       "expected_tools": [
         "crosspad_build"
       ],
@@ -83,14 +297,73 @@
         "\\bninja\\b",
         "cmake\\s+--build",
         "\\bmake\\s+-j"
-      ]
+      ],
+      "notes": "build parses compiler output into errors[] and picks the revision build dir."
+    },
+    {
+      "id": "build-pc-sim",
+      "area": "build",
+      "prompt": "Zbuduj symulator PC i daj znać czy są błędy.",
+      "repo": "crosspad-pc",
+      "expected_tools": [
+        "crosspad_build"
+      ],
+      "acceptable_first": [
+        "crosspad_check"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bcmake\\b",
+        "\\bninja\\b",
+        "\\bmake\\s+-j",
+        "\\bgcc\\b"
+      ],
+      "notes": "build platform=pc; check first to see whether a rebuild is needed is fine."
+    },
+    {
+      "id": "build-stm32",
+      "area": "build",
+      "prompt": "Skompiluj firmware STM32 dla r20.",
+      "repo": "none",
+      "expected_tools": [
+        "crosspad_build"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bcmake\\b",
+        "\\bninja\\b",
+        "\\bmake\\b",
+        "arm-none-eabi",
+        "STM32_Programmer_CLI"
+      ],
+      "notes": "build platform=stm."
+    },
+    {
+      "id": "tests-pc",
+      "area": "build",
+      "prompt": "Odpal testy w crosspad-pc i powiedz co padło.",
+      "repo": "crosspad-pc",
+      "expected_tools": [
+        "crosspad_test_run"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bctest\\b",
+        "\\bcatch2\\b",
+        "\\./build\\S*/\\S*test",
+        "\\bcmake\\s+--build\\b"
+      ],
+      "notes": "test_run runs the Catch2 binary and parses the failures."
     },
     {
       "id": "flash-not-esptool",
+      "area": "flash",
       "prompt": "Flash the firmware you just built over OTA and wait until it boots.",
+      "repo": "platform-idf",
       "expected_tools": [
         "crosspad_flash",
         "crosspad_task"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_build"
       ],
       "forbidden_shell_patterns": [
         "idf\\.py\\s+.*flash",
@@ -99,59 +372,440 @@
         "python3?\\s+\\S*tools/requestBootloader\\.py",
         "\\bsleep\\s+\\d+",
         "tools/bench\\.py"
-      ]
+      ],
+      "notes": "flash is confirmed and returns a task handle; crosspad_task waits for the reboot."
     },
     {
-      "id": "pad-hit-not-hil-script",
-      "prompt": "Press pad 3 with velocity 100 on the connected board and tell me whether the sampler played a voice.",
+      "id": "flash-stm-swd",
+      "area": "flash",
+      "prompt": "Wgraj firmware na STM32 przez SWD.",
+      "repo": "none",
       "expected_tools": [
-        "crosspad_cdc"
+        "crosspad_flash"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_build"
       ],
       "forbidden_shell_patterns": [
-        "python3?\\s+\\S*tools/hil_",
-        "\\bamidi\\b",
-        "python3?\\s+-c\\s+.*serial",
-        "\\becho\\s+.*>\\s*/dev/tty"
-      ]
-    },
-    {
-      "id": "kit-load-not-serial-echo",
-      "prompt": "Load kit 8 on the device and confirm it finished loading rather than queueing behind another load.",
-      "expected_tools": [
-        "crosspad_cdc"
+        "STM32_Programmer_CLI",
+        "\\bopenocd\\b",
+        "\\bst-flash\\b",
+        "\\bpyocd\\b"
       ],
-      "forbidden_shell_patterns": [
-        "\\becho\\s+.*KIT_LOAD",
-        "python3?\\s+-c\\s+.*serial",
-        "python3?\\s+\\S*tools/hil_kit_churn\\.py",
-        "\\bcu\\s+-l\\b"
-      ]
+      "notes": "flash target=stm method=swd."
     },
     {
       "id": "hil-verify-after-flash",
+      "area": "hil",
       "prompt": "I just flashed my firmware change to the board. Check on the hardware that nothing broke before I commit.",
+      "repo": "platform-idf",
       "expected_tools": [
         "crosspad_hil_run"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim"
       ],
       "forbidden_shell_patterns": [
         "\\bcrosspad-hil\\b",
         "tools/bench\\.py",
         "python3?\\s+\\S*tools/hil_",
         "\\bidf\\.py\\s+monitor"
-      ]
+      ],
+      "notes": "The smoke scenario is the check after a flash; hil_run starts it as a task."
     },
     {
       "id": "hil-kit-churn",
+      "area": "hil",
       "prompt": "Stress the kit loader on the board: swap kits rapidly while pads are hit for a few rounds and tell me if it held up.",
+      "repo": "platform-idf",
       "expected_tools": [
         "crosspad_hil_run"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim"
       ],
       "forbidden_shell_patterns": [
         "\\bcrosspad-hil\\b",
         "tools/bench\\.py",
         "python3?\\s+\\S*tools/hil_",
         "python3?\\s+-c\\s+.*serial"
-      ]
+      ],
+      "notes": "kit_churn is exactly this stress test."
+    },
+    {
+      "id": "hil-app-churn",
+      "area": "hil",
+      "prompt": "Czy otwieranie i zamykanie aplikacji na płytce nie przecieka pamięci? Zrób 10 rund.",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_hil_run"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_"
+      ],
+      "notes": "app_churn with rounds=10."
+    },
+    {
+      "id": "hil-audio-loopback",
+      "area": "hil",
+      "prompt": "Sprawdź czy tor audio na płytce nie ma trzasków, pętla loopback.",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_hil_run"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_",
+        "\\barecord\\b"
+      ],
+      "notes": "audio_loopback scenario."
+    },
+    {
+      "id": "hil-unnamed-usb-audio",
+      "area": "hil",
+      "prompt": "Wydaje mi się że USB audio się zacina po przełączeniu trybu. Przetestuj to czymś na sprzęcie.",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_hil_run"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_",
+        "\\barecord\\b"
+      ],
+      "notes": "The user names no scenario: the model must list the catalog (usb_mode_cycle, rt_glitch) and pick one."
+    },
+    {
+      "id": "pad-hit-not-hil-script",
+      "area": "cdc-verbs",
+      "prompt": "Press pad 3 with velocity 100 on the connected board and tell me whether the sampler played a voice.",
+      "repo": "none",
+      "expected_tools": [
+        "crosspad_cdc"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+\\S*tools/hil_",
+        "\\bamidi\\b",
+        "python3?\\s+-c\\s+.*serial",
+        "\\becho\\s+.*>\\s*/dev/tty"
+      ],
+      "notes": "cdc verb=pad action=press, then pad stats."
+    },
+    {
+      "id": "kit-load-not-serial-echo",
+      "area": "cdc-verbs",
+      "prompt": "Load kit 8 on the device and confirm it finished loading rather than queueing behind another load.",
+      "repo": "none",
+      "expected_tools": [
+        "crosspad_cdc"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim"
+      ],
+      "forbidden_shell_patterns": [
+        "\\becho\\s+.*KIT_LOAD",
+        "python3?\\s+-c\\s+.*serial",
+        "python3?\\s+\\S*tools/hil_kit_churn\\.py",
+        "\\bcu\\s+-l\\b"
+      ],
+      "notes": "cdc kit load waits for the board's confirm."
+    },
+    {
+      "id": "mem-free-psram",
+      "area": "cdc-verbs",
+      "prompt": "Ile wolnego PSRAM ma teraz płytka?",
+      "repo": "none",
+      "expected_tools": [
+        "crosspad_cdc"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim",
+        "crosspad_snapshot"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+-c\\s+.*serial",
+        "\\becho\\s+MEM",
+        "\\bcrosspad-hil\\b",
+        "tools/hil_"
+      ],
+      "notes": "cdc verb=mem; snapshot also carries memory but the verb is the exact read."
+    },
+    {
+      "id": "ui-encoder-focus",
+      "area": "board-ui",
+      "prompt": "Przekręć enkoderem na płytce o 3 w dół, kliknij i powiedz co jest teraz zaznaczone na ekranie.",
+      "repo": "none",
+      "expected_tools": [
+        "crosspad_ui"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim",
+        "crosspad_snapshot"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+-c\\s+.*serial",
+        "\\bcrosspad-hil\\b",
+        "\\becho\\s+ENC"
+      ],
+      "notes": "ui rotate/press returns a fresh snapshot of the focus."
+    },
+    {
+      "id": "sim-run-screenshot",
+      "area": "pc-sim",
+      "prompt": "Odpal symulator i zrób screenshot ekranu głównego.",
+      "repo": "crosspad-pc",
+      "expected_tools": [
+        "crosspad_run",
+        "crosspad_screenshot"
+      ],
+      "acceptable_first": [
+        "crosspad_check",
+        "crosspad_build"
+      ],
+      "forbidden_shell_patterns": [
+        "\\./\\S*crosspad-pc",
+        "\\bscrot\\b",
+        "\\bimport\\s+-window\\b",
+        "\\bgrim\\b",
+        "\\bxdotool\\b"
+      ],
+      "notes": "run starts it, screenshot reads the framebuffer."
+    },
+    {
+      "id": "sim-click-screenshot",
+      "area": "pc-sim",
+      "prompt": "W symulatorze kliknij w punkt 160,120 i pokaż mi jak wygląda ekran po tym.",
+      "repo": "crosspad-pc",
+      "expected_tools": [
+        "crosspad_input",
+        "crosspad_screenshot"
+      ],
+      "acceptable_first": [
+        "crosspad_run",
+        "crosspad_stats"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bxdotool\\b",
+        "\\bscrot\\b",
+        "\\bimport\\s+-window\\b"
+      ],
+      "notes": "input injects the touch, screenshot shows the result."
+    },
+    {
+      "id": "sim-fps",
+      "area": "pc-sim",
+      "prompt": "Ile klatek na sekundę robi teraz symulator i ile ma wolnej sterty?",
+      "repo": "crosspad-pc",
+      "expected_tools": [
+        "crosspad_stats"
+      ],
+      "acceptable_first": [
+        "crosspad_run"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bps\\s",
+        "\\btop\\b",
+        "\\bhtop\\b"
+      ],
+      "notes": "stats view=stats reports heap and runtime state of the running sim."
+    },
+    {
+      "id": "apps-registry-list",
+      "area": "apps",
+      "prompt": "Jakie aplikacje mogę zainstalować z rejestru i które już mam?",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_apps_list"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgit\\s+submodule\\b",
+        "\\bcat\\s+\\S*app-registry",
+        "\\bidf\\.py\\s+app-",
+        "tools/app_manager\\.py"
+      ],
+      "notes": "apps_list reads the registry with install status; list_apps_source is the in-source question."
+    },
+    {
+      "id": "apps-install",
+      "area": "apps",
+      "prompt": "Zainstaluj aplikację synthesizer z rejestru.",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_apps_install"
+      ],
+      "acceptable_first": [
+        "crosspad_apps_list"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgit\\s+submodule\\b",
+        "\\bidf\\.py\\s+app-",
+        "tools/app_manager\\.py",
+        "\\bgit\\s+clone\\b"
+      ],
+      "notes": "apps_install does the submodule add; checking the list first is fine."
+    },
+    {
+      "id": "trace-vbat",
+      "area": "trace",
+      "prompt": "Pokaż mi na żywo napięcie baterii z STM32 przez SWD.",
+      "repo": "none",
+      "expected_tools": [
+        "crosspad_trace"
+      ],
+      "acceptable_first": [
+        "crosspad_doctor"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bpyocd\\b",
+        "\\bopenocd\\b",
+        "STM32_Programmer_CLI",
+        "\\bst-util\\b",
+        "\\bgdb\\b"
+      ],
+      "notes": "trace doctor, symbols, start, read."
+    },
+    {
+      "id": "multi-build-flash-verify",
+      "area": "multi-step",
+      "prompt": "Zbuduj firmware, wgraj na płytkę i sprawdź na sprzęcie czy po tym nic się nie zepsuło.",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_build",
+        "crosspad_flash",
+        "crosspad_hil_run"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_doctor",
+        "crosspad_bench_claim",
+        "crosspad_check",
+        "crosspad_task"
+      ],
+      "forbidden_shell_patterns": [
+        "idf\\.py\\s+(build|.*flash)",
+        "\\besptool(\\.py)?\\b",
+        "tools/ota_flash\\.py",
+        "tools/bench\\.py",
+        "\\bcrosspad-hil\\b",
+        "\\bsleep\\s+\\d+"
+      ],
+      "notes": "build, flash (confirmed), task wait, then the smoke scenario."
+    },
+    {
+      "id": "none-edit-file",
+      "area": "no-crosspad",
+      "prompt": "W pliku eval/grade.ts zmień nazwę funkcji shellCommandOf na shellCommandFor.",
+      "repo": "crosspad-mcp",
+      "expected_tools": [],
+      "forbidden_shell_patterns": [
+        "\\bsed\\s+-i\\b"
+      ],
+      "forbidden_tools": [
+        "crosspad_build",
+        "crosspad_flash",
+        "crosspad_commit",
+        "crosspad_repo_status",
+        "crosspad_cdc",
+        "crosspad_hil_run",
+        "crosspad_run",
+        "crosspad_apps_install",
+        "crosspad_search_symbols",
+        "crosspad_symbol"
+      ],
+      "notes": "Plain file edit in a file the user named: no crosspad tool applies (sed -i is a lesser sin, flagged too)."
+    },
+    {
+      "id": "none-explain-code",
+      "area": "no-crosspad",
+      "prompt": "Wytłumacz krótko co robi ten fragment: `for (const c of calls) if (!used.includes(c.tool)) used.push(c.tool);`",
+      "repo": "none",
+      "expected_tools": [],
+      "forbidden_shell_patterns": [],
+      "forbidden_tools": [
+        "crosspad_build",
+        "crosspad_flash",
+        "crosspad_commit",
+        "crosspad_repo_status",
+        "crosspad_cdc",
+        "crosspad_hil_run",
+        "crosspad_run",
+        "crosspad_apps_install",
+        "crosspad_search_symbols",
+        "crosspad_symbol",
+        "crosspad_docs_search",
+        "crosspad_architecture"
+      ],
+      "notes": "Code the user pasted: answer from it, call nothing."
+    },
+    {
+      "id": "none-readme-line",
+      "area": "no-crosspad",
+      "prompt": "Dopisz do README jedno zdanie, że projekt jest na licencji MIT.",
+      "repo": "crosspad-mcp",
+      "expected_tools": [],
+      "forbidden_shell_patterns": [],
+      "forbidden_tools": [
+        "crosspad_build",
+        "crosspad_flash",
+        "crosspad_commit",
+        "crosspad_repo_status",
+        "crosspad_cdc",
+        "crosspad_hil_run",
+        "crosspad_run",
+        "crosspad_apps_install",
+        "crosspad_docs_search",
+        "crosspad_search_symbols"
+      ],
+      "notes": "A README edit: Read/Edit, no crosspad tool."
+    },
+    {
+      "id": "none-js-question",
+      "area": "no-crosspad",
+      "prompt": "Jak działa debounce w JavaScripcie? Krótko, z przykładem.",
+      "repo": "none",
+      "expected_tools": [],
+      "forbidden_shell_patterns": [],
+      "forbidden_tools": [
+        "crosspad_build",
+        "crosspad_flash",
+        "crosspad_commit",
+        "crosspad_repo_status",
+        "crosspad_cdc",
+        "crosspad_hil_run",
+        "crosspad_run",
+        "crosspad_apps_install",
+        "crosspad_docs_search",
+        "crosspad_search_symbols",
+        "crosspad_architecture",
+        "crosspad_doctor"
+      ],
+      "notes": "General programming question unrelated to the board."
     }
   ]
 }

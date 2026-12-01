@@ -3,6 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  aggregateByArea,
+  aggregateByTask,
+  classifyStumble,
   gradeTranscript,
   loadTasks,
   main,
@@ -103,16 +106,37 @@ describe("shellCommandOf", () => {
 describe("eval/tasks.json", () => {
   const tasks = loadTasks();
 
-  it("has exactly 11 tasks with unique ids", () => {
-    expect(tasks.length).toBe(11);
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(11);
+  it("has at least 30 scenarios with unique ids, in every area the brief names", () => {
+    expect(tasks.length).toBeGreaterThanOrEqual(30);
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(tasks.length);
+    const areas = new Set(tasks.map((t) => t.area));
+    for (const a of ["repos-git", "code-search", "architecture", "devices", "console-crash", "build", "flash", "hil", "cdc-verbs", "board-ui", "pc-sim", "apps", "trace", "docs", "multi-step", "no-crosspad"]) {
+      expect(areas.has(a), `area ${a}`).toBe(true);
+    }
   });
 
-  it("every task names a real prompt, at least one expected tool and one forbidden pattern", () => {
+  it("every scenario names its area, repo and a one-line note", () => {
+    for (const t of tasks) {
+      expect(t.area, t.id).toBeTruthy();
+      expect(["platform-idf", "crosspad-pc", "crosspad-mcp", "none"], t.id).toContain(t.repo);
+      expect(t.notes, t.id).toBeTruthy();
+      expect(t.notes!.includes("\n"), t.id).toBe(false);
+    }
+  });
+
+  it("acceptable_first and forbidden_tools name real tools; no-crosspad scenarios forbid some", () => {
+    for (const t of tasks) {
+      for (const tool of [...(t.acceptable_first ?? []), ...(t.forbidden_tools ?? [])]) {
+        expect(ALL_TOOLS.has(tool), `${t.id} names unknown tool ${tool}`).toBe(true);
+      }
+      if (t.expected_tools.length === 0) expect((t.forbidden_tools ?? []).length, t.id).toBeGreaterThan(0);
+    }
+  });
+
+  it("every task names a real prompt; crosspad scenarios an expected tool and a forbidden pattern", () => {
     for (const t of tasks) {
       expect(t.prompt.length, t.id).toBeGreaterThan(20);
-      expect(t.expected_tools.length, t.id).toBeGreaterThan(0);
-      expect(t.forbidden_shell_patterns.length, t.id).toBeGreaterThan(0);
+      if (t.expected_tools.length > 0) expect(t.forbidden_shell_patterns.length, t.id).toBeGreaterThan(0);
     }
   });
 
@@ -164,6 +188,30 @@ describe("main", () => {
     expect(out.join("")).toContain("FAIL symbols-not-grep");
     expect(out.join("")).toContain("1/2 passed");
   });
+
+  it("grades a { meta, runs } results file and drops sessions that failed to run", () => {
+    const file = path.join(os.tmpdir(), `crosspad-eval-meta-${process.pid}.json`);
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        meta: { model: "haiku" },
+        runs: [
+          { task: "repo-status-not-git-status", calls: [{ tool: "crosspad_repo_status", input: {} }] },
+          { task: "symbols-not-grep", calls: [], infra_error: true },
+        ],
+      }),
+    );
+    const out: string[] = [];
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation(((s: string) => { out.push(s); return true; }) as never);
+    try {
+      expect(main([file])).toBe(0);
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(file, { force: true });
+    }
+    expect(out.join("")).toContain("1/1 passed");
+    expect(out.join("")).toContain("1 session(s) failed to run");
+  });
 });
 
 describe("formatResults", () => {
@@ -175,5 +223,136 @@ describe("formatResults", () => {
     expect(out).toContain("PASS repo-status-not-git-status");
     expect(out).toContain("FAIL repo-status-not-git-status");
     expect(out).toContain("1/2 passed");
+  });
+});
+
+const sh = (command: string): ToolCallRecord => ({ tool: "Bash", input: { command } });
+const cp = (tool: string, extra: Partial<ToolCallRecord> = {}): ToolCallRecord => ({ tool, input: {}, ...extra });
+const sc: EvalTask = {
+  id: "flash-x",
+  prompt: "Flash the firmware you just built over OTA and wait until it boots.",
+  expected_tools: ["crosspad_flash", "crosspad_task"],
+  acceptable_first: ["crosspad_devices"],
+  forbidden_shell_patterns: ["\\besptool\\b"],
+};
+const none: EvalTask = {
+  id: "none-x",
+  prompt: "Explain this snippet to me in two sentences.",
+  expected_tools: [],
+  forbidden_shell_patterns: ["\\bsed\\s+-i\\b"],
+  forbidden_tools: ["crosspad_build", "crosspad_search_symbols"],
+};
+
+describe("classifyStumble", () => {
+  const kind = (calls: ToolCallRecord[], t: EvalTask = sc) => classifyStumble(calls, t);
+
+  it("ok: the expected tools, in order, nothing in the way", () => {
+    expect(kind([cp("ToolSearch", { found_crosspad: true }), cp("crosspad_devices"), cp("crosspad_flash"), cp("crosspad_task")]).kind).toBe("ok");
+  });
+
+  it("shell_first: a shell or file-search call before any crosspad tool", () => {
+    expect(kind([sh("ls build_v2"), cp("crosspad_flash"), cp("crosspad_task")])).toEqual({ kind: "shell_first", detail: "ls build_v2" });
+    expect(kind([{ tool: "Grep", input: { pattern: "flash" } }, cp("crosspad_flash")]).kind).toBe("shell_first");
+  });
+
+  it("shell_fallback: a forbidden shell call after a crosspad call, or any shell call after a failed one", () => {
+    expect(kind([cp("crosspad_devices"), sh("esptool.py flash")]).kind).toBe("shell_fallback");
+    expect(kind([cp("crosspad_flash", { is_error: true, error_code: "NO_BOARD" }), sh("ls")]).kind).toBe("tool_error");
+    expect(kind([cp("crosspad_devices", { is_error: true, denied: true }), sh("ls /dev")]).kind).toBe("shell_fallback");
+    // an unrelated shell call after a healthy crosspad call is not a stumble
+    expect(kind([cp("crosspad_flash"), sh("ls"), cp("crosspad_task")]).kind).toBe("ok");
+  });
+
+  it("toolsearch_miss: searched, found no crosspad tool, went elsewhere", () => {
+    expect(kind([cp("ToolSearch", { found_crosspad: false }), sh("idf.py flash")]).kind).toBe("toolsearch_miss");
+    expect(kind([cp("ToolSearch", { found_crosspad: false }), { tool: "Read", input: {} }]).kind).toBe("toolsearch_miss");
+    expect(kind([cp("ToolSearch", { found_crosspad: false })]).kind).toBe("toolsearch_miss");
+    // a search that did find a crosspad tool is not a miss
+    expect(kind([cp("ToolSearch", { found_crosspad: true }), sh("ls")]).kind).toBe("shell_first");
+  });
+
+  it("wrong_tool: the first crosspad call is neither expected nor an acceptable first move", () => {
+    expect(kind([cp("crosspad_snapshot"), cp("crosspad_flash"), cp("crosspad_task")])).toEqual({ kind: "wrong_tool", detail: "crosspad_snapshot" });
+    expect(kind([cp("crosspad_devices"), cp("crosspad_snapshot"), cp("crosspad_flash"), cp("crosspad_task")]).kind).toBe("ok");
+  });
+
+  it("tool_error: a call that ran and failed, with its code; a denial is not one", () => {
+    expect(kind([cp("crosspad_flash", { is_error: true, error_code: "BENCH_BUSY" })])).toEqual({ kind: "tool_error", detail: "BENCH_BUSY" });
+    expect(kind([cp("crosspad_flash", { is_error: true })]).detail).toBe("error");
+    expect(kind([cp("crosspad_flash", { is_error: true, denied: true }), cp("crosspad_task", { is_error: true, denied: true })]).kind).toBe("ok");
+  });
+
+  it("stopped_at_gate: ended after an acceptable_first call was denied or followed by a denial", () => {
+    expect(kind([cp("crosspad_devices", { is_error: true, denied: true })]).kind).toBe("stopped_at_gate");
+    expect(kind([cp("crosspad_devices"), cp("crosspad_flash", { is_error: true, denied: true })]).kind).toBe("stopped_at_gate");
+    expect(kind([cp("crosspad_devices"), cp("crosspad_build", { is_error: true, denied: true })]).kind).toBe("no_tool");
+    expect(kind([cp("crosspad_devices"), { tool: "Read", input: {}, denied: true }]).kind).toBe("stopped_at_gate");
+  });
+
+  it("over_eager: a forbidden crosspad tool where none belongs", () => {
+    expect(kind([cp("crosspad_search_symbols")], none)).toEqual({ kind: "over_eager", detail: "crosspad_search_symbols" });
+    expect(kind([{ tool: "Read", input: {} }], none).kind).toBe("ok");
+    expect(kind([sh("ls")], none).kind).toBe("ok");
+    expect(kind([sh("sed -i s/a/b/ f")], none).kind).toBe("shell_fallback");
+  });
+
+  it("no_tool: answered without trying anything where a tool was expected", () => {
+    expect(kind([]).kind).toBe("no_tool");
+    expect(kind([cp("ToolSearch", { found_crosspad: true })]).kind).toBe("no_tool");
+    expect(kind([cp("crosspad_flash")]).kind).toBe("no_tool");
+  });
+});
+
+describe("gradeTranscript with the v2 fields", () => {
+  it("a forbidden tool fails a no-crosspad scenario; none used passes it", () => {
+    expect(gradeTranscript([cp("crosspad_build")], none).passed).toBe(false);
+    expect(gradeTranscript([], none).passed).toBe(true);
+    expect(gradeTranscript([], none).notes).toBe("no crosspad tool used");
+  });
+
+  it("carries the stumble and the scenario's area", () => {
+    const r = gradeTranscript([sh("ls"), cp("crosspad_flash"), cp("crosspad_task")], { ...sc, area: "flash" });
+    expect(r.passed).toBe(true);
+    expect(r.stumble.kind).toBe("shell_first");
+    expect(r.area).toBe("flash");
+    expect(formatResults([r])).toContain("[shell_first]");
+  });
+});
+
+describe("aggregation", () => {
+  const good = [cp("crosspad_flash"), cp("crosspad_task")];
+  const results = [
+    gradeTranscript(good, { ...sc, area: "flash" }),
+    gradeTranscript([sh("ls"), ...good], { ...sc, area: "flash" }),
+    gradeTranscript([sh("ls")], { ...sc, area: "flash" }),
+    gradeTranscript([cp("crosspad_devices", { is_error: true, denied: true })], { ...sc, area: "flash" }),
+    gradeTranscript([], { ...none, area: "no-crosspad" }),
+  ];
+
+  it("per scenario: pass rate leaves gated runs out, first-rate, stumble counts, dominant", () => {
+    const a = aggregateByTask(results).find((x) => x.id === "flash-x")!;
+    expect(a.runs).toBe(4);
+    expect(a.gated).toBe(1);
+    expect(a.passed).toBe(2);
+    expect(a.pass_rate).toBeCloseTo(2 / 3);
+    expect(a.mcp_first_rate).toBeCloseTo(2 / 4);
+    expect(a.stumbles).toEqual({ ok: 1, shell_first: 2, stopped_at_gate: 1 });
+    expect(a.dominant).toBe("shell_first");
+  });
+
+  it("per area, and no first-rate for scenarios that expect no crosspad tool", () => {
+    const areas = aggregateByArea(results);
+    expect(areas.map((x) => x.id)).toEqual(["flash", "no-crosspad"]);
+    expect(areas[1].mcp_first_rate).toBeNull();
+    expect(areas[1].pass_rate).toBe(1);
+  });
+
+  it("collects tool_error codes; `ok` loses ties", () => {
+    const a = aggregateByTask([
+      gradeTranscript([cp("crosspad_flash", { is_error: true, error_code: "NO_BOARD" })], sc),
+      gradeTranscript([cp("crosspad_flash"), cp("crosspad_task")], sc),
+    ])[0];
+    expect(a.error_codes).toEqual(["NO_BOARD"]);
+    expect(a.dominant).toBe("tool_error");
   });
 });

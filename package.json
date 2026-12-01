@@ -50,7 +50,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "docs:tools": "tsc && node scripts/gen-tool-table.mjs && node scripts/gen-tool-reference.mjs",
+    "eval:run": "node eval/run.mjs",
     "eval:grade": "node eval/grade.ts",
+    "eval:compare": "node eval/compare.ts",
     "typecheck:eval": "tsc -p tsconfig.eval.json --noEmit"
   },
   "dependencies": {
