@@ -773,13 +773,28 @@ export function restoreBoard(before, io, { waitMs = 90_000, stepMs = 3_000 } = {
 
 // ── OS-level containment ─────────────────────────────────────────────────
 
-/** The session's git (and the server's, for crosspad_commit): no system config, no hooks, no fsmonitor. */
-export const GIT_HARDENING_ENV = {
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_COUNT: "2",
-  GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "/dev/null",
-  GIT_CONFIG_KEY_1: "core.fsmonitor", GIT_CONFIG_VALUE_1: "",
-};
+/**
+ * The session's git (and the server's, for crosspad_commit): pinned through the environment, the highest scope of git's
+ * config, so no `.git/config` a session plants can switch a hook, a pager, an ssh or gpg program, an `ext::` transport
+ * or the credential helper. No system config either.
+ */
+export const GIT_HARDENING_ENV = (() => {
+  const pins = [
+    ["credential.helper", "!gh auth git-credential"],
+    ["core.hooksPath", "/dev/null"],
+    ["core.fsmonitor", ""],
+    ["core.sshCommand", "ssh"],
+    ["core.pager", "cat"],
+    ["gpg.program", "gpg"],
+    ["protocol.ext.allow", "never"],
+  ];
+  const env = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: String(pins.length) };
+  pins.forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${i}`] = k; env[`GIT_CONFIG_VALUE_${i}`] = v; });
+  return env;
+})();
+
+/** Under the home directory: where credentials live (the bot's token file's folder among them). */
+export const SECRET_PATHS = [".config/gh", ".config/crosspad-eval", ".git-credentials", ".claude", ".claude.json", ".codex", ".gemini", ".npmrc", ".pypirc", ".config/git", ".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".netrc", "GIT/crosspad-private"];
 
 /** What a workflow session's Bash may reach on the network: GitHub (repo, API, tarballs) and the ESP-IDF component registry. */
 export const NETWORK_ALLOW = [
@@ -797,7 +812,7 @@ export function sandboxSettings({ dir, home, readable = [], extraWrite = [] }) {
   // `allowWrite` anyway, so this opens .git/config of the sandbox clone and its submodules and of nothing else.
   // The whole home directory is unreadable but for what a build and the session need (`readable`); the
   // places that hold credentials are named too, so a `readable` entry above one of them still does not open it.
-  const secrets = [".config/gh", ".config/crosspad-eval", ".git-credentials", ".claude", ".claude.json", ".codex", ".gemini", ".npmrc", ".pypirc", ".config/git", ".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".netrc", "GIT/crosspad-private"];
+  const secrets = SECRET_PATHS;
   return {
     enabled: true,
     failIfUnavailable: true,
@@ -845,8 +860,8 @@ export function botIdentity(user) {
 export const botProblem = (botLogin, operatorLogin) =>
   operatorLogin && botLogin.toLowerCase() === String(operatorLogin).trim().toLowerCase() ? "the token is the operator's own login: workflow mode needs a separate bot account" : null;
 
-/** The bot's global git config: the gh credential helper and an identity, nothing else. */
-export const botGitConfig = (bot) => `[credential]\n\thelper = !gh auth git-credential\n[user]\n\tname = ${bot.name}\n\temail = ${bot.email}\n`;
+/** The bot's global git config: an identity, nothing else (the credential helper is pinned in the environment). */
+export const botGitConfig = (bot) => `[user]\n\tname = ${bot.name}\n\temail = ${bot.email}\n`;
 
 /**
  * What a workflow session (and its server) runs with: the bot's token, an empty gh config dir so gh never reads the
@@ -862,4 +877,33 @@ export const botSessionEnv = ({ token, ghConfigDir, gitConfigFile }) => ({
 /** `crosspad-eval-*` repos of the bot older than `hours`: reported, never deleted. */
 export function staleEvalRepos(repos, nowMs, hours = 24) {
   return (repos ?? []).filter((r) => String(r.name).startsWith(EVAL_PREFIX) && Date.parse(r.createdAt) < nowMs - hours * 3_600_000).map((r) => r.name);
+}
+
+// ── the server's own jail ────────────────────────────────────────────────
+
+/**
+ * bwrap arguments (up to and including `--` and the command) that run the crosspad MCP server in a jail of its own: its tools run
+ * git, idf.py and a CMake build on files the session wrote, so it must not be able to do more than the session's shell.
+ * Root read-only, devices through (the board's ports), /tmp private but for the sandbox and the runner's read-only dirs,
+ * writable only: the sandbox dir, the hub's runtime dir and the bench's state dir; the credential stores and the token file masked.
+ * The network is left alone (the build fetches components).
+ * @param {{ home: string, sandboxDir: string, sandboxTmp: string, runtimeDir: string, readOnlyDirs?: string[], maskFiles?: string[], kind: (p: string) => "dir" | "file" | null, command: string[] }} o
+ */
+export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs = [], maskFiles = [], kind, command }) {
+  const a = ["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"];
+  a.push("--bind", sandboxDir, sandboxDir);
+  if (sandboxTmp !== sandboxDir && !sandboxTmp.startsWith(sandboxDir + path.sep)) a.push("--bind", sandboxTmp, sandboxTmp);
+  for (const d of [path.join(runtimeDir, "crosspad-hil"), path.join(home, ".local", "state", "crosspad-hil"), path.join(home, ".cache", "crosspad-hil")]) {
+    if (kind(d) === "dir") a.push("--bind", d, d);
+  }
+  for (const d of readOnlyDirs) a.push("--ro-bind", d, d);
+  for (const rel of SECRET_PATHS) {
+    const p = path.join(home, rel);
+    const k = kind(p);
+    if (k === "dir") a.push("--tmpfs", p);
+    else if (k === "file") a.push("--ro-bind", "/dev/null", p);
+  }
+  for (const f of maskFiles) if (kind(f) === "file") a.push("--ro-bind", "/dev/null", f);
+  a.push("--unshare-pid", "--die-with-parent", "--chdir", sandboxDir, "--", ...command);
+  return a;
 }

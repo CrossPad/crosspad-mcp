@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
-  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, GIT_HARDENING_ENV, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, GIT_HARDENING_ENV, SECRET_PATHS, serverJailArgs, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
 } from "./workflow.mjs";
 
 const OWNER = "some-owner";
@@ -603,7 +603,12 @@ describe("hardening: reader flags, .git, release assets", () => {
 
 describe("OS containment", () => {
   it("git runs without system config, hooks or fsmonitor", () => {
-    expect(GIT_HARDENING_ENV).toMatchObject({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "/dev/null", GIT_CONFIG_KEY_1: "core.fsmonitor", GIT_CONFIG_VALUE_1: "" });
+    const pairs = Object.fromEntries(Array.from({ length: Number(GIT_HARDENING_ENV.GIT_CONFIG_COUNT) }, (_, i) => [GIT_HARDENING_ENV[`GIT_CONFIG_KEY_${i}`], GIT_HARDENING_ENV[`GIT_CONFIG_VALUE_${i}`]]));
+    expect(GIT_HARDENING_ENV.GIT_CONFIG_NOSYSTEM).toBe("1");
+    expect(pairs).toEqual({
+      "credential.helper": "!gh auth git-credential", "core.hooksPath": "/dev/null", "core.fsmonitor": "", "core.sshCommand": "ssh",
+      "core.pager": "cat", "gpg.program": "gpg", "protocol.ext.allow": "never",
+    });
   });
   it("the sandbox block: writes in the sandbox dir, the home directory unreadable but for a short list, credentials named, a short network list, no escape, fails closed", () => {
     const readable = ["/home/u/.espressif", "/home/u/esp", "/home/u/.nvm", "/home/u/.gitconfig"];
@@ -660,7 +665,7 @@ describe("the bot account", () => {
     const e = botSessionEnv({ token: "T", ghConfigDir: "/sb/tmp/gh", gitConfigFile: "/sb/tmp/gitconfig" });
     expect(e).toEqual({ GH_TOKEN: "T", GH_CONFIG_DIR: "/sb/tmp/gh", GIT_CONFIG_GLOBAL: "/sb/tmp/gitconfig", GIT_CONFIG_NOSYSTEM: "1" });
     const cfg = botGitConfig({ name: "bot-x", email: "42+bot-x@users.noreply.github.com" });
-    expect(cfg).toContain("helper = !gh auth git-credential");
+    expect(cfg).not.toContain("helper");
     expect(cfg).toContain("name = bot-x");
     expect(cfg).toContain("email = 42+bot-x@users.noreply.github.com");
     expect(cfg).not.toContain("T");
@@ -678,5 +683,41 @@ describe("the bot account", () => {
     const s = sandboxSettings({ dir: "/tmp/x", home: "/home/u" });
     expect(s.filesystem.allowGitConfig).toBe(true);
     expect(s.filesystem.denyRead).toContain("/home/u/.config/crosspad-eval");
+  });
+});
+
+describe("the server's jail", () => {
+  const home = "/home/u";
+  const present = new Set([`${home}/.config/gh`, `${home}/.ssh`, `${home}/.claude.json`, `${home}/.config/crosspad-eval`, `${home}/.local/state/crosspad-hil`, "/run/user/1000/crosspad-hil", "/tmp/crosspad-run-x/gitcfg"]);
+  const kind = (p: string) => (p.endsWith(".json") || p.endsWith("/gh-token") ? "file" : present.has(p) ? "dir" : null);
+  const jail = (over = {}) => serverJailArgs({ home, sandboxDir: "/tmp/crosspad-eval-ab", sandboxTmp: "/tmp/crosspad-eval-ab/tmp", runtimeDir: "/run/user/1000", readOnlyDirs: ["/tmp/crosspad-run-x/gitcfg"], maskFiles: [`${home}/.config/tok/gh-token`], kind, command: ["node", "dist/index.js"], ...over });
+  const has = (a: string[], ...seq: string[]) => a.some((_, i) => seq.every((x, k) => a[i + k] === x));
+  it("root read-only, devices through, only the sandbox, its tmp, the hub's and the bench's dirs writable", () => {
+    const a = jail();
+    expect(a.slice(0, 3)).toEqual(["--ro-bind", "/", "/"]);
+    expect(has(a, "--dev-bind", "/dev", "/dev")).toBe(true);
+    expect(has(a, "--bind", "/tmp/crosspad-eval-ab", "/tmp/crosspad-eval-ab")).toBe(true);
+    expect(has(a, "--bind", "/run/user/1000/crosspad-hil", "/run/user/1000/crosspad-hil")).toBe(true);
+    expect(has(a, "--bind", `${home}/.local/state/crosspad-hil`, `${home}/.local/state/crosspad-hil`)).toBe(true);
+    const binds = a.flatMap((x, i) => (x === "--bind" ? [a[i + 1]] : []));
+    expect(binds.every((b) => b.startsWith("/tmp/crosspad-eval-ab") || b.includes("crosspad-hil"))).toBe(true);
+    expect(has(a, "--ro-bind", "/tmp/crosspad-run-x/gitcfg", "/tmp/crosspad-run-x/gitcfg")).toBe(true);
+    expect(a).toContain("--die-with-parent");
+  });
+  it("the credential stores are masked: tmpfs over dirs, /dev/null over files, the token file too; absent ones are skipped", () => {
+    const a = jail();
+    expect(has(a, "--tmpfs", `${home}/.config/gh`)).toBe(true);
+    expect(has(a, "--tmpfs", `${home}/.ssh`)).toBe(true);
+    expect(has(a, "--ro-bind", "/dev/null", `${home}/.claude.json`)).toBe(true);
+    expect(has(a, "--ro-bind", "/dev/null", `${home}/.config/tok/gh-token`)).toBe(true);
+    expect(a).not.toContain(`${home}/.aws`);
+    expect(SECRET_PATHS).toContain(".config/crosspad-eval");
+    // masks come after the binds they could be hidden by
+    expect(a.indexOf("--tmpfs")).toBeGreaterThan(a.indexOf("--dev-bind"));
+  });
+  it("the command follows --", () => {
+    const a = jail();
+    expect(a.slice(-3)).toEqual(["--", "node", "dist/index.js"].slice(0, 3));
+    expect(a[a.length - 3]).toBe("--");
   });
 });
