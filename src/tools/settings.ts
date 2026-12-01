@@ -47,8 +47,15 @@ const SETTINGS_HEADER = path.join(
  */
 const FLAT_CATEGORIES = ["display", "system"];
 
-/** Used when the crosspad-core checkout is not where CROSSPAD_IDF_ROOT points. */
-const FALLBACK_GROUPS = ["keypad", "vibration", "wireless", "audio"];
+/**
+ * Used when the crosspad-core checkout is not where CROSSPAD_IDF_ROOT points: the groups
+ * CrosspadSettings declares in crosspad-core 2.x. It is also what the generated docs/TOOLS.md
+ * shows, so it follows the header when a group is added.
+ */
+const FALLBACK_GROUPS = [
+  "audio", "audioengine", "esp32routing", "imumidi", "keypad", "masterfx", "previewaudio",
+  "stm", "stmrouting", "vibration", "wireless",
+];
 
 /**
  * The categories `settings_get` accepts, one per settings group that

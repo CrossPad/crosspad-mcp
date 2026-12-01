@@ -71,21 +71,9 @@ describe("settingsCategories", () => {
   it("falls back to the known groups when there is no checkout to parse", async () => {
     const nowhere = path.join(os.tmpdir(), "crosspad-no-such-checkout");
     expect(await categoriesFor(nowhere)).toEqual([
-      "all", "audio", "display", "keypad", "system", "vibration", "wireless",
+      "all", "audio", "audioengine", "display", "esp32routing", "imumidi", "keypad", "masterfx", "previewaudio",
+      "stm", "stmrouting", "system", "vibration", "wireless",
     ]);
-  });
-
-  it("reads more groups off the real checkout than the fallback lists", () => {
-    // The fallback is four groups plus two flat ones; the firmware header has
-    // grown well past that. If this ever equals the fallback, the parse died.
-    const header = path.join(
-      process.env.CROSSPAD_IDF_ROOT ?? path.join(os.homedir(), "GIT", "platform-idf"),
-      "components/crosspad-core/include/crosspad/settings/CrosspadSettings.hpp",
-    );
-    if (!fs.existsSync(header)) return; // no platform-idf checkout here
-    const cats = settingsCategories();
-    expect(cats.length).toBeGreaterThan(7);
-    expect(cats).toContain("stm");
   });
 });
 

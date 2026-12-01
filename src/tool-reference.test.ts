@@ -1,8 +1,11 @@
 // The per-tool reference (docs/TOOLS.md): every tool has an example a client
 // accepts, the renderer fills its columns from the schema a client sees, and
 // the sections follow the toolset order.
+import fs from "node:fs";
 import os from "node:os";
-import { describe, it, expect } from "vitest";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, it, expect, vi } from "vitest";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
 import { listReferenceTools, renderToolReference, type ReferenceTool } from "./tool-reference.js";
 import { TOOL_EXAMPLES } from "./tool-examples.js";
@@ -232,4 +235,45 @@ describe("the tier probes", () => {
       for (const p of probes) expect(tierOf(tool, p.args), `${tool}: ${p.when}`).toBe(p.tier);
     }
   });
+});
+
+describe("the generated reference does not depend on the machine", () => {
+  const HERE = path.dirname(fileURLToPath(import.meta.url));
+  const FIXTURE_CORE = path.join(HERE, "tools", "__fixtures__", "settings-idf", "components", "crosspad-core");
+
+  /** docs/TOOLS.md as a machine with `env` would generate it: the modules are loaded afresh under that environment. */
+  async function generatedOn(env: Record<string, string>): Promise<string> {
+    const saved = { ...process.env };
+    Object.assign(process.env, env);
+    vi.resetModules();
+    try {
+      const { enterBareEnvironment } = await import("./docs-env.js");
+      const leave = enterBareEnvironment();
+      try {
+        const mod = await import("./tool-reference.js");
+        return mod.renderToolReference(await mod.listReferenceTools());
+      } finally {
+        leave();
+      }
+    } finally {
+      for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+      Object.assign(process.env, saved);
+      vi.resetModules();
+    }
+  }
+
+  it("is the same on a machine with a CrossPad checkout declaring more settings groups and on a bare one", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-docs-machine-"));
+    try {
+      const gitDir = path.join(tmp, "GIT");
+      fs.mkdirSync(path.join(gitDir, "platform-idf", "components"), { recursive: true });
+      fs.cpSync(FIXTURE_CORE, path.join(gitDir, "platform-idf", "components", "crosspad-core"), { recursive: true });
+      const withCheckout = await generatedOn({ CROSSPAD_GIT_DIR: gitDir, HOME: tmp });
+      const bare = await generatedOn({ CROSSPAD_GIT_DIR: path.join(tmp, "nothing-here"), HOME: path.join(tmp, "empty") });
+      expect(withCheckout).toBe(bare);
+      expect(bare).toContain("currently all, audio, audioengine, display");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

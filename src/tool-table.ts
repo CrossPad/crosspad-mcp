@@ -5,6 +5,7 @@
 // Development only: it talks to the server through the MCP client, a dev
 // dependency, so package.json keeps this file out of the published package.
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { enterBareEnvironment } from "./docs-env.js";
 import { toolsetOf, toolsetOrder, toolOrder } from "./toolsets.js";
 import { TOOL_TIERS } from "./policy/tiers.js";
 
@@ -67,19 +68,26 @@ export function renderToolTables(tools: ListedTool[]): string {
 /** Every tool as `tools/list` answers a client of the default (modern) protocol era,
  *  with default flags and no user policy file: schemas and annotations included. */
 export async function listServerToolsRaw() {
-  const { loadShared, createServer } = await import("./index.js");
-  // An env of its own: no toolset filter, no read-only, no policy file of this machine.
-  const shared = await loadShared([], { CROSSPAD_MCP_POLICY_FILE: "/nonexistent/crosspad-mcp/policy.json" });
-  const server = createServer(shared);
-  const [ct, st] = InMemoryTransport.createLinkedPair();
-  await server.connect(st);
-  const client = new Client({ name: "crosspad-docs", version: "0.0.0" });
-  await client.connect(ct);
+  // Descriptions embed what the server discovers on start (settings groups, ...): the server is
+  // loaded and listed on a bare machine, so the text is the same wherever the docs are generated.
+  const leave = enterBareEnvironment();
   try {
-    return (await client.listTools()).tools;
+    const { loadShared, createServer } = await import("./index.js");
+    // An env of its own: no toolset filter, no read-only, no policy file of this machine.
+    const shared = await loadShared([], { CROSSPAD_MCP_POLICY_FILE: "/nonexistent/crosspad-mcp/policy.json" });
+    const server = createServer(shared);
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    const client = new Client({ name: "crosspad-docs", version: "0.0.0" });
+    await client.connect(ct);
+    try {
+      return (await client.listTools()).tools;
+    } finally {
+      await client.close();
+      await server.close();
+    }
   } finally {
-    await client.close();
-    await server.close();
+    leave();
   }
 }
 

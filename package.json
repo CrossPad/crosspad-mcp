@@ -13,6 +13,7 @@
     "dist/",
     "!dist/tool-table.*",
     "!dist/tool-reference.*",
+    "!dist/docs-env.*",
     "!dist/tool-examples.*",
     "tracer/",
     "skills/",

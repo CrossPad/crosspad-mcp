@@ -6,7 +6,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractBlock, listServerTools, renderToolTables, replaceBlock } from "../dist/tool-table.js";
+// The bare environment first: nothing may read the machine's CrossPad checkouts before it is set.
+import { enterBareEnvironment } from "../dist/docs-env.js";
+enterBareEnvironment();
+const { extractBlock, listServerTools, renderToolTables, replaceBlock } = await import("../dist/tool-table.js");
 
 const file = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "docs", "USAGE.md");
 const doc = fs.readFileSync(file, "utf-8");

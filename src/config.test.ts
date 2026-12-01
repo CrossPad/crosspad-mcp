@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import path from "path";
 import os from "os";
 
@@ -9,10 +9,19 @@ describe("config module", () => {
   const HOME = os.homedir();
   const GIT_DIR = path.join(HOME, "GIT");
 
+  // These tests are about the default layout, ~/GIT/<repo>: the suite's bare environment points
+  // CROSSPAD_GIT_DIR elsewhere, and that is not what they are testing.
+  const LOCATION_VARS = Object.keys(process.env).filter((k) => /^CROSSPAD_(GIT_DIR|.*_ROOT)$/.test(k));
+  const savedLocations = Object.fromEntries(LOCATION_VARS.map((k) => [k, process.env[k]]));
+
   // Reset modules between tests to clear caches
   beforeEach(() => {
+    for (const k of LOCATION_VARS) delete process.env[k];
     vi.resetModules();
     vi.restoreAllMocks();
+  });
+  afterEach(() => {
+    Object.assign(process.env, savedLocations);
   });
 
   describe("getRepos", () => {
