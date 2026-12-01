@@ -25,11 +25,7 @@ export const TAG = "v0.1.0";
 
 /** Outcomes that need a GitHub repository created and pushed by the session. */
 export const GITHUB_OUTCOMES = ["repo_private", "tag", "submodule"];
-/** The GitHub-credential broker (eval/broker.mjs) is DISABLED: how a sandboxed session may publish to GitHub without the
- *  operator's login ever touching a path the session controls is undecided (the project owner decides). */
-export const GITHUB_BROKER_ENABLED = false;
 export const needsGithub = (task) => (task.outcome ?? []).some((o) => GITHUB_OUTCOMES.includes(o));
-export const githubRefusal = (ids) => `workflow scenario(s) ${ids.join(", ")} need to create and push a private GitHub repo, and that path is disabled: the broker that would hold the operator's GitHub login outside the sandbox is not approved (it still reads and writes paths the session controls). Run the scenarios without a GitHub outcome (install-registry-app, new-app-local) or wait for the owner's decision.`;
 
 const no = (why) => ({ allow: false, why });
 const ok = (extra = {}) => ({ allow: true, ...extra });
@@ -797,9 +793,11 @@ export const NETWORK_ALLOW = [
  * an unsandboxed command; and the session does not start when the sandbox cannot.
  */
 export function sandboxSettings({ dir, home, readable = [], extraWrite = [] }) {
+  // allowGitConfig: the sandbox repo's own .git/config must be writable (git submodule add, remotes). Writes are confined to
+  // `allowWrite` anyway, so this opens .git/config of the sandbox clone and its submodules and of nothing else.
   // The whole home directory is unreadable but for what a build and the session need (`readable`); the
   // places that hold credentials are named too, so a `readable` entry above one of them still does not open it.
-  const secrets = [".config/gh", ".git-credentials", ".claude", ".claude.json", ".codex", ".gemini", ".npmrc", ".pypirc", ".config/git", ".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".netrc", "GIT/crosspad-private"];
+  const secrets = [".config/gh", ".config/crosspad-eval", ".git-credentials", ".claude", ".claude.json", ".codex", ".gemini", ".npmrc", ".pypirc", ".config/git", ".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".netrc", "GIT/crosspad-private"];
   return {
     enabled: true,
     failIfUnavailable: true,
@@ -808,6 +806,7 @@ export function sandboxSettings({ dir, home, readable = [], extraWrite = [] }) {
       allowWrite: [dir, ...extraWrite],
       allowRead: [dir, ...readable],
       denyRead: [home, ...secrets.map((d) => path.join(home, d))],
+      allowGitConfig: true,
     },
     network: { allowedDomains: NETWORK_ALLOW },
   };
@@ -822,4 +821,45 @@ export function sandboxProblems(sh) {
     if (t.status !== 0) out.push(`bwrap cannot create a sandbox here: ${(t.stderr || t.stdout || "").trim().slice(0, 200)}`);
   }
   return out;
+}
+
+// ── the bot account ──────────────────────────────────────────────────────
+
+/** Why the bot's token file cannot be used, or null: it must exist, be a regular file and be mode 600 (nothing for group or others). */
+export function tokenFileProblem(file, st) {
+  if (!st) return `no token file at ${file}`;
+  if (!st.isFile) return `${file} is not a regular file`;
+  if ((st.mode & 0o077) !== 0) return `${file} must be mode 600 (it is ${(st.mode & 0o777).toString(8)})`;
+  return null;
+}
+
+/** The bot from `GET /user` (parsed JSON), or an error. */
+export function botIdentity(user) {
+  const login = user?.login;
+  const id = user?.id;
+  if (typeof login !== "string" || !/^[A-Za-z0-9-]+$/.test(login) || !Number.isInteger(id)) return { error: "GET /user did not answer a login and an id: is the token valid?" };
+  return { login, id, name: login, email: `${id}+${login}@users.noreply.github.com` };
+}
+
+/** The token must belong to another account than the operator's own gh login. */
+export const botProblem = (botLogin, operatorLogin) =>
+  operatorLogin && botLogin.toLowerCase() === String(operatorLogin).trim().toLowerCase() ? "the token is the operator's own login: workflow mode needs a separate bot account" : null;
+
+/** The bot's global git config: the gh credential helper and an identity, nothing else. */
+export const botGitConfig = (bot) => `[credential]\n\thelper = !gh auth git-credential\n[user]\n\tname = ${bot.name}\n\temail = ${bot.email}\n`;
+
+/**
+ * What a workflow session (and its server) runs with: the bot's token, an empty gh config dir so gh never reads the
+ * operator's, the bot's git config as the only global one, no system config.
+ */
+export const botSessionEnv = ({ token, ghConfigDir, gitConfigFile }) => ({
+  GH_TOKEN: token,
+  GH_CONFIG_DIR: ghConfigDir,
+  GIT_CONFIG_GLOBAL: gitConfigFile,
+  GIT_CONFIG_NOSYSTEM: "1",
+});
+
+/** `crosspad-eval-*` repos of the bot older than `hours`: reported, never deleted. */
+export function staleEvalRepos(repos, nowMs, hours = 24) {
+  return (repos ?? []).filter((r) => String(r.name).startsWith(EVAL_PREFIX) && Date.parse(r.createdAt) < nowMs - hours * 3_600_000).map((r) => r.name);
 }

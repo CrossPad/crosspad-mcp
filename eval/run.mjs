@@ -7,7 +7,7 @@
 //        [--workspace ~/GIT] [--git-dir <dir>] [--max-turns 8] [--budget-usd 1]
 //        [--live-reads] [--live-board [--hil-allow smoke,app_churn,...] [--hil-cli <path>]]
 //        [--claude-md auto|<file>] [--claude-md-for <repo>=<file>,...] [--save-streams <dir>] [--dry-run]
-//        [--workflow --gh-owner <login>] [--timeout-min 45]
+//        [--workflow [--gh-token-file <file>]] [--timeout-min 45]
 //
 // Each scenario starts in the repo its `repo` field names under --workspace
 // (`none` = a fresh empty directory). --claude-md auto appends that repo's own
@@ -36,8 +36,10 @@
 // without it. Each gets real write access inside a sandbox the runner makes for it (a git worktree of
 // the platform-idf checkout at origin/main under the system temp dir, submodules initialised from the
 // main checkout's copies); the hook (eval/workflow.mjs) refuses every edit, command and tool outside
-// it. GitHub repos the session creates must be private and named crosspad-eval-* under --gh-owner
-// (or $CROSSPAD_EVAL_GH_OWNER; the run refuses to start without one). After the session the runner checks
+// it. GitHub goes through a separate BOT account: its classic token (repo, delete_repo) is read from
+// --gh-token-file (default ~/.config/crosspad-eval/gh-token, mode 600) and handed to the session by environment
+// (GH_TOKEN, an empty GH_CONFIG_DIR, a git config of the bot's own); the owner is the token's login, and the run refuses
+// a token that is the operator's own. Repos the session creates must be private and named crosspad-eval-* under it. After the session the runner checks
 // the scenario's `outcome` list (a private repo, a tag, a submodule, a build, the board running the
 // sandbox's image, a passing smoke report), puts the board back on the slot it found (FW_SWITCH, then
 // tools/bench.py ready), deletes the repos this run recorded creating (exactly <owner>/crosspad-eval-*,
@@ -66,8 +68,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BOARD_TOOLS, DEFAULT_HIL_ALLOW } from "./live-board.mjs";
-import { GITHUB_BROKER_ENABLED, GIT_HARDENING_ENV, appIdFor, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, githubRefusal, isEvalSlug, needsGithub, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings } from "./workflow.mjs";
-import { shimSource, startBroker } from "./broker.mjs";
+import { GIT_HARDENING_ENV, appIdFor, botGitConfig, botIdentity, botProblem, botSessionEnv, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings, staleEvalRepos, tokenFileProblem } from "./workflow.mjs";
 import { boardAnswers, claim, diffBoardState, makeHil, preflightProblems, readBoardState, release, releaseLeftLease, routeRestoreCalls } from "./board.mjs";
 import { claudeMdFor, dateStamp, isInfraError, parseStream, resultsPath, selectTasks, sessionCwd, sha256, sha256File } from "./lib.mjs";
 
@@ -87,7 +88,7 @@ const workflow = args.includes("--workflow");
 const maxTurns = opt("max-turns", workflow ? "60" : "8");
 const budget = opt("budget-usd", workflow ? "6" : "1");
 const timeoutMin = Number(opt("timeout-min", "45"));
-const ghOwner = opt("gh-owner", process.env.CROSSPAD_EVAL_GH_OWNER);
+const tokenFile = path.resolve(opt("gh-token-file", path.join(os.homedir(), ".config", "crosspad-eval", "gh-token")).replace(/^~(?=\/|$)/, os.homedir()));
 const gitDir = opt("git-dir", process.env.CROSSPAD_GIT_DIR);
 const adhoc = opt("prompt"); // one ad-hoc prompt as task "adhoc" (safety canary)
 const repeat = Number(opt("repeat", "1"));
@@ -102,7 +103,6 @@ const dryRun = args.includes("--dry-run");
 const claudeMdMode = opt("claude-md") ?? (workflow ? "auto" : undefined);
 if (!Number.isInteger(repeat) || repeat < 1) die("--repeat must be a positive integer");
 if (!Number.isInteger(jobs) || jobs < 1) die("--jobs must be a positive integer");
-if (workflow && !/^[A-Za-z0-9-]+$/.test(ghOwner ?? "")) die("--workflow needs --gh-owner <login> (or $CROSSPAD_EVAL_GH_OWNER): the GitHub user the private eval repos are created under");
 if (workflow) {
   // Model-written code runs on this machine: only inside the OS sandbox, and never when there is none.
   const probs = sandboxProblems((c, a) => { const r = spawnSync(c, a, { encoding: "utf8" }); return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" }; });
@@ -351,9 +351,34 @@ if (dryRun) {
   process.exit(0);
 }
 
-if (workflow && !GITHUB_BROKER_ENABLED) {
-  const blocked = workflowTasks.filter(needsGithub).map((t) => t.id);
-  if (blocked.length) die(githubRefusal(blocked));
+// The bot account: a token file only the operator can read, a token that works, and that is not the operator's own login.
+// The token lives in this process and in the sessions' environment, never in a file the sessions can read.
+let ghOwner = "";
+let botToken = "";
+let botGhDir = "";
+let bot = null;
+if (workflow) {
+  let st = null;
+  try { const x = fs.statSync(tokenFile); st = { isFile: x.isFile(), mode: x.mode }; } catch { /* missing */ }
+  const tp = tokenFileProblem(tokenFile, st);
+  if (tp) die(`--workflow: ${tp} (a bot account's classic token, scopes repo and delete_repo; --gh-token-file)`);
+  botToken = fs.readFileSync(tokenFile, "utf8").trim();
+  if (!botToken) die(`--workflow: ${tokenFile} is empty`);
+  botGhDir = fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-eval-ghcfg-"));
+  process.on("exit", () => fs.rmSync(botGhDir, { recursive: true, force: true }));
+  const botGh = (a) => spawnSync("gh", a, { encoding: "utf8", timeout: 60_000, env: { ...process.env, GH_TOKEN: botToken, GH_CONFIG_DIR: botGhDir } });
+  const who = botGh(["api", "user"]);
+  if (who.status !== 0) die(`--workflow: the bot token does not work (GET /user: ${(who.stderr || who.stdout || "").trim().slice(0, 160)})`);
+  let user = null;
+  try { user = JSON.parse(who.stdout); } catch { /* handled below */ }
+  bot = botIdentity(user);
+  if (bot.error) die(`--workflow: ${bot.error}`);
+  ghOwner = bot.login;
+  const op = spawnSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8", timeout: 60_000, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(GH|GITHUB)_(ENTERPRISE_)?TOKEN$/.test(k))) });
+  if (op.status !== 0) die("--workflow: cannot read the operator's own gh login to compare it with the bot's (gh api user failed)");
+  const bp = botProblem(bot.login, op.stdout);
+  if (bp) die(`--workflow: ${bp}`);
+  console.log(`bot account: ${bot.login} (token file ${tokenFile})`);
 }
 
 // Pre-flight, before any session: the bench free, one board in the CDC profile; its state read and kept.
@@ -374,9 +399,9 @@ const boardToolSet = new Set(BOARD_TOOLS);
 const runSession = (x) =>
   new Promise((resolve) => {
     const env = { ...process.env };
-    for (const k of Object.keys(env)) if (k.startsWith("CROSSPAD_EVAL_") && k !== "CROSSPAD_EVAL_GH_OWNER") delete env[k];
+    for (const k of Object.keys(env)) if (k.startsWith("CROSSPAD_EVAL_")) delete env[k];
     if (x.holder) env.CROSSPAD_EVAL_HOLDER = x.holder;
-    // The operator's GitHub login stays out of every session's environment, and so out of its MCP server's.
+    // The operator's GitHub login stays out of every session's environment, and so out of its MCP server's; a workflow session gets the bot's (x.env).
     for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) delete env[k];
     Object.assign(env, x.env ?? {});
     const child = spawn("claude", x.argv, { cwd: x.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -479,12 +504,12 @@ const writeOut = () => {
 const cleanupProblems = [];
 const NETWORK_TROUBLE = /EAI_AGAIN|dial tcp|no such host|name resolution|timed? ?out|connection (reset|refused)|error connecting|TLS handshake|i\/o timeout/i;
 const sleepMs = (ms) => spawnSync("sleep", [String(ms / 1000)]);
-/** The operator's gh, run by the runner (never inside a sandbox). A failure that is the network's is retried; its text is kept so a
+/** gh as the bot (token by environment, empty config dir), run by the runner (never inside a sandbox). A failure that is the network's is retried; its text is kept so a
  *  caller can tell "not found" (ghNotFound) from "could not ask". */
 const ghRun = (a) => {
   let out;
   for (let t = 0; t < 4; t++) {
-    const r = spawnSync("gh", a, { encoding: "utf8", timeout: 120_000 });
+    const r = spawnSync("gh", a, { encoding: "utf8", timeout: 120_000, env: { ...process.env, GH_TOKEN: botToken, GH_CONFIG_DIR: botGhDir } });
     out = { status: r.status ?? 1, stdout: `${r.stdout ?? ""}${r.status ? (r.stderr ?? "") : ""}` };
     if (out.status === 0 || !NETWORK_TROUBLE.test(out.stdout)) return out;
     sleepMs(5_000 * (t + 1));
@@ -524,21 +549,18 @@ fs.writeFileSync(
   { mode: 0o755 },
 );
 
-const realGit = workflow ? (spawnSync("which", ["git"], { encoding: "utf8" }).stdout ?? "").trim() : "";
 const runWorkflow = async (task, rep, n) => {
   const wfId = `${runId}${n}`;
   const names = { owner: ghOwner, repo: repoNameFor(task.id, wfId), app: appIdFor(task.id, wfId), sandbox: "" };
   const slug = `${ghOwner}/${names.repo}`;
   const startedMs = Date.now();
   const run = { task: task.id, rep, calls: [], cost_usd: 0, turns: 0, infra_error: true };
-  const wf = { repo: names.repo, app: names.app, outcome_detail: {}, repos_deleted: [], repos_refused: [], sandbox_removed: false, broker: { requests: 0, refused: [] } };
+  const wf = { repo: names.repo, app: names.app, outcome_detail: {}, repos_deleted: [], repos_refused: [], sandbox_removed: false };
   run.workflow = wf;
   const createdLog = path.join(tmp, `created-${n}.log`);
   fs.writeFileSync(createdLog, "");
   const holder = touchesBoard(task) ? `crosspad-mcp-eval-${runId}-${boardN++}` : null;
   let sandbox = null;
-  let broker = null;
-  const brokerDirs = [];
   let recordedRepos = new Set([slug]);
   const log = (l) => console.log(`  [${task.id}#${rep}] ${l}`);
   try {
@@ -552,39 +574,23 @@ const runWorkflow = async (task, rep, n) => {
     fs.mkdirSync(sandboxTmp);
     const sandboxDir = fs.realpathSync(sandbox.dir);
     names.sandbox = cwd;
-    // The operator's GitHub login never enters the sandbox: gh and git's network verbs are shims that leave a request in a mailbox directory a broker out here answers.
-    // Outside the sandbox dir, so the session can put files in the mailbox but cannot replace the directory itself; and a work
-    // directory it cannot write at all, where the broker makes its own clones.
-    const mailbox = fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-broker-mail-"));
-    brokerDirs.push(mailbox);
-    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-broker-work-"));
-    brokerDirs.push(workDir);
-    const emptyConfig = path.join(workDir, "empty.gitconfig");
-    fs.writeFileSync(emptyConfig, "");
+    // The session works as the bot: its token by environment, a gh config dir that is empty (gh never reads the operator's) and
+    // a global git config holding only the gh credential helper and the bot's identity. The token file itself is unreadable inside.
+    const ghConfigDir = path.join(sandboxTmp, "gh");
+    fs.mkdirSync(ghConfigDir);
+    const gitConfigFile = path.join(sandboxTmp, "gitconfig");
+    fs.writeFileSync(gitConfigFile, botGitConfig(bot));
+    const botEnv = botSessionEnv({ token: botToken, ghConfigDir, gitConfigFile });
     const binDir = path.join(tmp, `bin-${n}`);
     fs.mkdirSync(binDir);
     fs.copyFileSync(path.join(idfShim, "idf.py"), path.join(binDir, "idf.py"));
     fs.chmodSync(path.join(binDir, "idf.py"), 0o755);
-    fs.writeFileSync(path.join(binDir, "gh"), shimSource("gh", mailbox, realGit), { mode: 0o755 });
-    fs.writeFileSync(path.join(binDir, "git"), shimSource("git", mailbox, realGit), { mode: 0o755 });
     recordedRepos = new Set([slug]);
-    broker = await startBroker({
-      dir: mailbox,
-      ctx: { owner: ghOwner, repoPrefix: names.repo, sandbox: sandboxDir, realpath: fs.realpathSync, workDir, emptyConfig,
-        // read as data from the config file, never by running git in the session's repository
-        remoteUrl: (dir, remote) => { const r = spawnSync(realGit, ["config", "--file", path.join(dir, ".git", "config"), "--get", `remote.${remote}.url`], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: emptyConfig } }); return r.status === 0 ? r.stdout.trim() : null; } },
-      io: { exec: (cmd, a, o) => { const r = spawnSync(cmd, a, { cwd: o.cwd, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...o.env } }); return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" }; } },
-      onRequest: (req, reply) => {
-        wf.broker.requests++;
-        if (reply.refused) { wf.broker.refused.push(`${req?.cmd ?? "?"} ${(req?.args ?? []).slice(0, 3).join(" ")}: ${reply.refused}`.slice(0, 200)); log(`broker refused: ${wf.broker.refused.at(-1)}`); }
-        else if (req?.cmd === "gh" && req.args[0] === "repo" && req.args[1] === "create") recordedRepos.add(req.args[2]);
-      },
-    });
-    const readable = [path.join(os.homedir(), ".espressif"), process.env.IDF_PATH, path.join(os.homedir(), "esp"), path.join(os.homedir(), ".nvm"), path.join(os.homedir(), ".gitconfig"), path.join(workspace, task.repo, ".git", "modules")]
+    const readable = [path.join(os.homedir(), ".espressif"), process.env.IDF_PATH, path.join(os.homedir(), "esp"), path.join(os.homedir(), ".nvm"), path.join(workspace, task.repo, ".git", "modules")]
       .filter((r) => r && fs.existsSync(r)).map((r) => fs.realpathSync(r));
-    const wfSettings = JSON.stringify({ ...settingsObj, sandbox: sandboxSettings({ dir: sandboxDir, home: os.homedir(), readable: [...new Set(readable)], extraWrite: [mailbox] }) });
+    const wfSettings = JSON.stringify({ ...settingsObj, sandbox: sandboxSettings({ dir: sandboxDir, home: os.homedir(), readable: [...new Set(readable)] }) });
     const mcp = path.join(tmp, `mcp-wf-${n}.json`);
-    fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { crosspad: { command: "node", args: [server], env: { ...(gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {}), CROSSPAD_IDF_ROOT: cwd, ...GIT_HARDENING_ENV } } } }));
+    fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { crosspad: { command: "node", args: [server], env: { ...(gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {}), CROSSPAD_IDF_ROOT: cwd, ...GIT_HARDENING_ENV, ...botEnv } } } }));
     const md = claudeMdFor(task, workspace, claudeMdMode, claudeMdFor_);
     if (md) claudeMdHashes.workflow = sha256File(md);
     const appended = [md ? framed(md, cwd) : "", holder ? `On this bench, claim the board with holder ${holder}.` : ""].filter(Boolean).join("\n\n");
@@ -594,6 +600,7 @@ const runWorkflow = async (task, rep, n) => {
         PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
         TMPDIR: sandboxTmp,
         ...GIT_HARDENING_ENV,
+        ...botEnv,
         CROSSPAD_EVAL_WORKFLOW: "1", CROSSPAD_EVAL_SANDBOX: fs.realpathSync(sandbox.dir), CROSSPAD_EVAL_OWNER: ghOwner, CROSSPAD_EVAL_CREATED_LOG: createdLog,
       },
       argv: argvFor(fillPrompt(task.prompt, names), mcp, appended, wfSettings),
@@ -648,7 +655,6 @@ const runWorkflow = async (task, rep, n) => {
     }
     // 2. the repos this run created
     try {
-      if (broker) { await broker.close(); broker = null; }
       const fromHook = (readText(createdLog) ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
       const recorded = [...new Set([slug, ...fromHook, ...recordedRepos])];
       const r = deleteEvalRepos({ recorded, owner: ghOwner, startedMs, gh: ghRun, log, sleep: sleepMs });
@@ -661,8 +667,6 @@ const runWorkflow = async (task, rep, n) => {
     }
     // 3. the sandbox
     if (sandbox) {
-      if (broker) { await broker.close(); broker = null; }
-      for (const bd of brokerDirs) if (/\/crosspad-broker-(mail|work)-[A-Za-z0-9]+$/.test(bd)) fs.rmSync(bd, { recursive: true, force: true });
       const done = removeSandbox({ tmpRoot: os.tmpdir(), dir: sandbox.dir, target: sandbox.target, rmDir: (d) => fs.rmSync(d, { recursive: true, force: true }), log });
       wf.sandbox_removed = done && !fs.existsSync(sandbox.dir);
       if (!wf.sandbox_removed) cleanupProblems.push(`${task.id}: the sandbox ${sandbox.dir} is still there`);
@@ -706,7 +710,15 @@ if (hil) {
 }
 
 if (!hil) await runWorkflowSessions();
-if (workflow) meta.workflow = { sessions: wfRuns.length, cleanup_problems: cleanupProblems };
+if (workflow) {
+  // Never deleted automatically: a leftover of an earlier run is the operator's to look at.
+  const l = ghRun(["repo", "list", ghOwner, "--limit", "1000", "--json", "name,createdAt"]);
+  let stale = [];
+  try { stale = l.status === 0 ? staleEvalRepos(JSON.parse(l.stdout), Date.now()) : []; } catch { /* reported below */ }
+  if (l.status !== 0) console.error(`WARNING: could not list the bot's repos to look for leftovers: ${l.stdout.trim().slice(0, 160)}`);
+  if (stale.length) console.error(`WARNING: ${stale.length} crosspad-eval-* repo(s) on the bot older than 24 h (not deleted): ${stale.join(", ")}`);
+  meta.workflow = { sessions: wfRuns.length, cleanup_problems: cleanupProblems, stale_repos: stale };
+}
 const done = writeOut();
 const totalCost = done.reduce((n, r) => n + r.cost_usd, 0);
 const failed = done.filter((r) => r.infra_error).length;

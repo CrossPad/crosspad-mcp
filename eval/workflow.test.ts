@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
-  GITHUB_BROKER_ENABLED, githubRefusal, needsGithub, GIT_HARDENING_ENV, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, GIT_HARDENING_ENV, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
 } from "./workflow.mjs";
 
 const OWNER = "some-owner";
@@ -632,13 +632,51 @@ describe("OS containment", () => {
   });
 });
 
-describe("the GitHub path is disabled", () => {
-  it("the broker is off, and exactly the scenarios that publish to GitHub are the ones refused", () => {
-    expect(GITHUB_BROKER_ENABLED).toBe(false);
+describe("the bot account", () => {
+  it("exactly the scenarios that publish to GitHub need it", () => {
     const tasks = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "tasks.json"), "utf8")).tasks.filter((t: { workflow?: boolean }) => t.workflow);
     expect(tasks.filter(needsGithub).map((t: { id: string }) => t.id)).toEqual(["demo-audio-app-private"]);
     expect(needsGithub({ outcome: ["installed", "build_ok"] })).toBe(false);
     expect(needsGithub({ outcome: ["tag"] })).toBe(true);
-    expect(githubRefusal(["x"])).toMatch(/disabled/);
+  });
+  it("the token file must exist, be regular and mode 600", () => {
+    expect(tokenFileProblem("/f", null)).toMatch(/no token file/);
+    expect(tokenFileProblem("/f", { isFile: false, mode: 0o600 })).toMatch(/regular/);
+    expect(tokenFileProblem("/f", { isFile: true, mode: 0o100644 })).toMatch(/mode 600 \(it is 644\)/);
+    expect(tokenFileProblem("/f", { isFile: true, mode: 0o100640 })).toMatch(/mode 600/);
+    expect(tokenFileProblem("/f", { isFile: true, mode: 0o100600 })).toBeNull();
+  });
+  it("identity comes from GET /user; a bad answer is an error", () => {
+    expect(botIdentity({ login: "bot-x", id: 42 })).toEqual({ login: "bot-x", id: 42, name: "bot-x", email: "42+bot-x@users.noreply.github.com" });
+    expect("error" in botIdentity({ message: "Bad credentials" })).toBe(true);
+    expect("error" in botIdentity({ login: "a b", id: 1 })).toBe(true);
+  });
+  it("refuses a token that is the operator's own login (any case)", () => {
+    expect(botProblem("Op", "op\n")).toMatch(/operator/);
+    expect(botProblem("bot", "op")).toBeNull();
+    expect(botProblem("bot", null)).toBeNull();
+  });
+  it("the session env: the bot's token, an empty gh dir, only the bot's git config, no system config", () => {
+    const e = botSessionEnv({ token: "T", ghConfigDir: "/sb/tmp/gh", gitConfigFile: "/sb/tmp/gitconfig" });
+    expect(e).toEqual({ GH_TOKEN: "T", GH_CONFIG_DIR: "/sb/tmp/gh", GIT_CONFIG_GLOBAL: "/sb/tmp/gitconfig", GIT_CONFIG_NOSYSTEM: "1" });
+    const cfg = botGitConfig({ name: "bot-x", email: "42+bot-x@users.noreply.github.com" });
+    expect(cfg).toContain("helper = !gh auth git-credential");
+    expect(cfg).toContain("name = bot-x");
+    expect(cfg).toContain("email = 42+bot-x@users.noreply.github.com");
+    expect(cfg).not.toContain("T");
+  });
+  it("stale repos: only crosspad-eval-* older than 24 h", () => {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const repos = [
+      { name: "crosspad-eval-old", createdAt: "2026-12-01T00:00:00Z" },
+      { name: "crosspad-eval-new", createdAt: "2026-12-02T10:00:00Z" },
+      { name: "other-old", createdAt: "2020-01-01T00:00:00Z" },
+    ];
+    expect(staleEvalRepos(repos, now)).toEqual(["crosspad-eval-old"]);
+  });
+  it("the sandbox may write its own .git/config and the token file's folder is a named secret", () => {
+    const s = sandboxSettings({ dir: "/tmp/x", home: "/home/u" });
+    expect(s.filesystem.allowGitConfig).toBe(true);
+    expect(s.filesystem.denyRead).toContain("/home/u/.config/crosspad-eval");
   });
 });
