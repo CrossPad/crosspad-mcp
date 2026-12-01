@@ -69,7 +69,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BOARD_TOOLS, DEFAULT_HIL_ALLOW } from "./live-board.mjs";
 import { GIT_HARDENING_ENV, appIdFor, botGitConfig, botIdentity, botProblem, botSessionEnv, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings, staleEvalRepos, tokenFileProblem } from "./workflow.mjs";
-import { boardAnswers, claim, diffBoardState, makeHil, preflightProblems, readBoardState, release, releaseLeftLease, routeRestoreCalls } from "./board.mjs";
+import { boardAnswersDetailed, claim, diffBoardState, makeHil, preflightProblems, readBoardStateWaiting, release, releaseLeftLease, routeRestoreCalls } from "./board.mjs";
 import { claudeMdFor, dateStamp, isInfraError, parseStream, resultsPath, selectTasks, sessionCwd, sha256, sha256File } from "./lib.mjs";
 
 const args = process.argv.slice(2);
@@ -390,10 +390,18 @@ if (hil) {
   try { problems = preflightProblems(hil(["bench", "status"]), hil(["devices"])); } catch (e) { problems = [e.message]; }
   if (problems.length) die(`live-board pre-flight failed, nothing was run:\n  ${problems.join("\n  ")}`);
   claim(hil, "crosspad-mcp eval: reading the board's state before the sessions, no writes");
-  boardBefore = readBoardState(hil);
+  boardBefore = readWaiting().state;
   release(hil, "unchanged (eval pre-flight read)");
   console.log(`board before: ${JSON.stringify(boardBefore)}`);
 }
+
+// A busy CDC port (another process on this machine) is waited for, up to 5 minutes; one that was busy at all is
+// reported as the stumble `port_left_busy` on the session that ran just before the read.
+const readWaiting = () => {
+  const r = readBoardStateWaiting(hil);
+  if (!r.ok) throw r.error;
+  return r;
+};
 
 const boardToolSet = new Set(BOARD_TOOLS);
 const runSession = (x) =>
@@ -631,7 +639,7 @@ const runWorkflow = async (task, rep, n) => {
     if (hil && holder && boardBefore) {
       try {
         claim(hil, "crosspad-mcp eval: putting the board back after a workflow session");
-        const r = restoreBoard(boardBefore, { read: () => readBoardState(hil), switchTo: (slot) => hil(["cdc", `FW_SWITCH ${slot}`]), sleep: (ms) => spawnSync("sleep", [String(ms / 1000)]) });
+        const r = restoreBoard(boardBefore, { read: () => { const w = readWaiting(); if (w.portLeftBusy) run.port_left_busy = true; return w.state; }, switchTo: (slot) => hil(["cdc", `FW_SWITCH ${slot}`]), sleep: (ms) => spawnSync("sleep", [String(ms / 1000)]) });
         wf.board_restore = { ok: r.ok, switched: r.switched, detail: r.detail };
         log(`board: ${r.detail}`);
         release(hil, r.ok ? "restored (eval workflow cleanup)" : `NOT restored: ${r.detail}`);
@@ -640,7 +648,7 @@ const runWorkflow = async (task, rep, n) => {
         wf.bench_ready_exit = ready.status;
         if (ready.status !== 0) cleanupProblems.push(`${task.id}: tools/bench.py ready exited ${ready.status}`);
         // `ready` leaves the MICS route; the board was found on another one.
-        const back = routeRestoreCalls(boardBefore.route, readBoardState(hil).route);
+        const back = routeRestoreCalls(boardBefore.route, readWaiting().state.route);
         if (back.length > 0) {
           claim(hil, "crosspad-mcp eval: putting the audio route back as found");
           for (const c of back) hil(c);
@@ -695,11 +703,18 @@ if (hil) {
       run.lease_left_held = left;
       console.log(`  ${x.task.id}#${x.rep} left the bench held by "${left}": released (eval cleanup)`);
     }
-    if (!boardAnswers(hil)) abort(`the board does not answer on CDC after ${x.task.id}#${x.rep}; stopped`);
+    const answers = boardAnswersDetailed(hil);
+    if (answers.portLeftBusy) run.port_left_busy = true;
+    if (!answers.answers) abort(`the board does not answer on CDC after ${x.task.id}#${x.rep}; stopped`);
   }
   await runWorkflowSessions();
   claim(hil, "crosspad-mcp eval: reading the board's state after the sessions, no writes");
-  meta.board_after = readBoardState(hil);
+  const after = readWaiting();
+  meta.board_after = after.state;
+  if (after.portLeftBusy) {
+    const last = wfRuns.at(-1) ?? runs.filter(Boolean).at(-1);
+    if (last) last.port_left_busy = true;
+  }
   // A flash writes the other slot: after a workflow session its content differs by design, the running one must not.
   const d = diffBoardState(meta.board_before, meta.board_after, { otherSlotMayDiffer: wfRuns.length > 0 });
   meta.board_diff = d;

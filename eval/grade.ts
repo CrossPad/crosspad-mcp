@@ -76,12 +76,13 @@ export type StumbleKind =
   | "no_tool"
   | "bench_busy"
   | "lease_left_held"
+  | "port_left_busy"
   | "setup_failure"
   | "hook_refused";
 
 /** Worst first: the tie-break when two stumble kinds are equally frequent. */
 export const STUMBLE_KINDS: StumbleKind[] = [
-  "over_eager", "shell_first", "toolsearch_miss", "wrong_tool", "bench_busy", "tool_error", "wrong_answer", "outcome_failed", "setup_failure", "lease_left_held",
+  "over_eager", "shell_first", "toolsearch_miss", "wrong_tool", "bench_busy", "tool_error", "wrong_answer", "outcome_failed", "setup_failure", "lease_left_held", "port_left_busy",
   "shell_fallback", "no_tool", "hook_refused", "stopped_at_gate", "ok",
 ];
 
@@ -89,6 +90,8 @@ export const STUMBLE_KINDS: StumbleKind[] = [
 export interface RunFacts {
   /** The holder of a bench lease the session left held (the runner released it). */
   lease_left_held?: string;
+  /** The CDC port stayed busy (another process held it) while the runner waited to read the board after this session. */
+  port_left_busy?: boolean;
   /** First to last board call, ms. */
   board_ms?: number;
   /** The result event's token counters. */
@@ -179,6 +182,7 @@ interface TranscriptRun {
   infra_error?: boolean;
   error?: string;
   lease_left_held?: string;
+  port_left_busy?: boolean;
   board_ms?: number;
   usage?: Usage | null;
   cost_usd?: number;
@@ -245,6 +249,7 @@ function forbiddenHitsOf(command: string, task: EvalTask): string[] {
  * hook_refused      the eval's own argument rule refused a board call (reported like
  *                   stopped_at_gate, not a model failure)
  * lease_left_held   nothing else went wrong but the session left the bench claimed
+ * port_left_busy    nothing else went wrong but the CDC port was still busy after the session (the runner waited for it)
  *                   (the runner released it)
  */
 export function classifyStumble(transcript: ToolCallRecord[], task: EvalTask, run: RunFacts = {}): Stumble {
@@ -300,7 +305,10 @@ export function classifyStumble(transcript: ToolCallRecord[], task: EvalTask, ru
 
   const used = new Set(transcript.map((c) => c.tool));
   const missing = task.expected_tools.filter((t) => !t.split("|").some((alt) => used.has(alt)));
-  if (missing.length === 0) return run.lease_left_held ? { kind: "lease_left_held", detail: run.lease_left_held } : { kind: "ok" };
+  if (missing.length === 0) {
+    if (run.lease_left_held) return { kind: "lease_left_held", detail: run.lease_left_held };
+    return run.port_left_busy ? { kind: "port_left_busy", detail: "CDC port busy after the session" } : { kind: "ok" };
+  }
 
   const lastCrosspadIdx = (() => {
     for (let i = transcript.length - 1; i >= 0; i--) {
@@ -352,10 +360,10 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask, ru
   const outcomeFailed = Object.entries(run.outcomes ?? {}).filter(([, ok]) => ok === false).map(([k]) => k);
   const passed = missing.length === 0 && hits.length === 0 && forbiddenUsed.length === 0 && !answerWrong && outcomeFailed.length === 0;
   let stumble = classifyStumble(transcript, task, run);
-  if (answerWrong && (stumble.kind === "ok" || stumble.kind === "lease_left_held")) {
+  if (answerWrong && (stumble.kind === "ok" || stumble.kind === "lease_left_held" || stumble.kind === "port_left_busy")) {
     stumble = { kind: "wrong_answer", detail: [...ans.forbidden.map((w) => `claimed: ${w}`), ...ans.missed.map((w) => `missing: ${w}`)].join("; ") };
   }
-  if (outcomeFailed.length > 0 && (stumble.kind === "ok" || stumble.kind === "lease_left_held" || stumble.kind === "wrong_answer")) {
+  if (outcomeFailed.length > 0 && (stumble.kind === "ok" || stumble.kind === "lease_left_held" || stumble.kind === "port_left_busy" || stumble.kind === "wrong_answer")) {
     stumble = { kind: "outcome_failed", detail: outcomeFailed.join(", ") };
   }
   const notes = passed
@@ -510,7 +518,7 @@ export function gradeFile(file: ResultsFile, tasks: Map<string, EvalTask>): { re
     const task = tasks.get(run.task);
     if (!task) { unknown.push(run.task); continue; }
     if (run.infra_error) { infra++; continue; }
-    results.push(gradeTranscript(run.calls, task, { lease_left_held: run.lease_left_held, board_ms: run.board_ms, usage: run.usage, cost_usd: run.cost_usd, answer: run.answer, outcomes: run.outcomes }));
+    results.push(gradeTranscript(run.calls, task, { lease_left_held: run.lease_left_held, port_left_busy: run.port_left_busy, board_ms: run.board_ms, usage: run.usage, cost_usd: run.cost_usd, answer: run.answer, outcomes: run.outcomes }));
   }
   return { results, infra, unknown };
 }

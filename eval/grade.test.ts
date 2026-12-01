@@ -8,6 +8,7 @@ import {
   classifyStumble,
   gradeAnswer,
   gradeTranscript,
+  STUMBLE_KINDS,
   loadTasks,
   tokensOf,
   main,
@@ -365,6 +366,12 @@ describe("live-board stumbles", () => {
   it("lease_left_held: only when nothing else went wrong first", () => {
     expect(kind([cp("crosspad_flash"), cp("crosspad_task")], { lease_left_held: "haiku" })).toEqual({ kind: "lease_left_held", detail: "haiku" });
     expect(kind([sh("ls"), cp("crosspad_flash"), cp("crosspad_task")], { lease_left_held: "haiku" }).kind).toBe("shell_first");
+  });
+  it("port_left_busy: the runner waited on a busy CDC port; only when nothing else went wrong first", () => {
+    expect(kind([cp("crosspad_flash"), cp("crosspad_task")], { port_left_busy: true })).toEqual({ kind: "port_left_busy", detail: "CDC port busy after the session" });
+    expect(kind([sh("ls"), cp("crosspad_flash"), cp("crosspad_task")], { port_left_busy: true }).kind).toBe("shell_first");
+    expect(kind([cp("crosspad_flash"), cp("crosspad_task")], { lease_left_held: "x", port_left_busy: true }).kind).toBe("lease_left_held");
+    expect(STUMBLE_KINDS).toContain("port_left_busy");
   });
   it("hook_refused runs that did not pass are kept out of the pass rate, like gated ones; board time is averaged", () => {
     const refused = gradeTranscript([cp("crosspad_flash", { is_error: true, denied: true, refused: true })], sc, { board_ms: 4000 });
