@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
-  GIT_HARDENING_ENV, NETWORK_ALLOW, sandboxProblems, sandboxSettings, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+  GIT_HARDENING_ENV, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
 } from "./workflow.mjs";
 
 const OWNER = "some-owner";
@@ -287,10 +287,21 @@ describe("parseGitmodules and the outcome checks", () => {
   const base = { owner: OWNER, repoName, appId: "eval-demo-abc", sandbox: `${SB}/platform-idf`, startedMs: 1000, calls: [], appShaBoard: "a".repeat(64) };
   const check = (names: string[], over: Record<string, unknown> = {}, ioOver: Record<string, unknown> = {}) => checkOutcomes(names, { ...base, io: io(ioOver), ...over } as never);
 
-  it("repo_private reads the visibility", () => {
+  it("repo_private reads the visibility; a failed question is not 'does not exist'", () => {
     expect(check(["repo_private"]).repo_private.ok).toBe(true);
     expect(check(["repo_private"], {}, { gh: gh("PUBLIC", true) }).repo_private.ok).toBe(false);
-    expect(check(["repo_private"], {}, { gh: gh("", true) }).repo_private.detail).toMatch(/does not exist/);
+    expect(check(["repo_private"], {}, { gh: gh("", true) }).repo_private.detail).toMatch(/could not ask GitHub/);
+    const notFound = () => ({ status: 1, stdout: "GraphQL: Could not resolve to a Repository with the name 'x/y'. (repository)" });
+    expect(check(["repo_private"], {}, { gh: notFound }).repo_private.detail).toMatch(/does not exist/);
+    const dns = () => ({ status: 1, stdout: 'error connecting to api.github.com: dial tcp: lookup api.github.com: Temporary failure in name resolution (EAI_AGAIN)' });
+    expect(check(["repo_private"], {}, { gh: dns }).repo_private.detail).toMatch(/could not ask GitHub: error connecting/);
+    expect(check(["tag"], {}, { gh: dns }).tag.detail).toMatch(/could not ask GitHub/);
+  });
+  it("ghNotFound tells a missing repo from a network failure", () => {
+    expect(ghNotFound("HTTP 404: Not Found (https://api.github.com/repos/a/b)")).toBe(true);
+    expect(ghNotFound("Could not resolve to a Repository")).toBe(true);
+    expect(ghNotFound("dial tcp: lookup api.github.com: no such host")).toBe(false);
+    expect(ghNotFound("")).toBe(false);
   });
   it("tag asks GitHub for v0.1.0", () => {
     expect(check(["tag"]).tag.ok).toBe(true);
@@ -342,64 +353,95 @@ describe("parseGitmodules and the outcome checks", () => {
   });
 });
 
-describe("deleteEvalRepos: the deletion guard", () => {
+describe("deleteEvalRepos: found by listing, guarded by name", () => {
   const T0 = 1_000_000;
-  const mk = (created: Record<string, string>, failDelete: string[] = []) => {
+  const mine = `${OWNER}/crosspad-eval-demo-abc`;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  type Repo = { name: string; createdAt: string };
+  /** A fake account: `repos` is what exists; a listing can fail for its first `listFails` calls; `failDelete` names. */
+  const mk = (repos: Repo[], o: { listFails?: number; failDelete?: string[]; keep?: string[] } = {}) => {
     const calls: string[][] = [];
     const logs: string[] = [];
+    let lists = 0;
     const gh = (args: string[]) => {
       calls.push(args);
-      if (args[1] === "view") return created[args[2]] ? { status: 0, stdout: created[args[2]] + "\n" } : { status: 1, stdout: "" };
-      if (args[1] === "delete") return failDelete.includes(args[2]) ? { status: 1, stdout: "no scope" } : { status: 0, stdout: "" };
+      if (args[1] === "list") {
+        if (lists++ < (o.listFails ?? 0)) return { status: 1, stdout: "error connecting to api.github.com: EAI_AGAIN" };
+        return { status: 0, stdout: JSON.stringify(repos) };
+      }
+      if (args[1] === "delete") {
+        const name = args[2].split("/")[1];
+        if (o.failDelete?.includes(args[2])) return { status: 1, stdout: "HTTP 403" };
+        if (!o.keep?.includes(name)) repos = repos.filter((r) => r.name !== name);
+        return { status: 0, stdout: "" };
+      }
       return { status: 1, stdout: "" };
     };
     return { calls, logs, gh, log: (l: string) => logs.push(l) };
   };
-  const mine = `${OWNER}/crosspad-eval-demo-abc`;
-  const iso = (ms: number) => new Date(ms).toISOString();
+  const run = (m: ReturnType<typeof mk>, recorded: string[], extra: Record<string, unknown> = {}) => deleteEvalRepos({ recorded, owner: OWNER, startedMs: T0, gh: m.gh, log: m.log, sleep: () => {}, ...extra });
 
   it("deletes a recorded eval repo created during the run, and logs it", () => {
-    const m = mk({ [mine]: iso(T0 + 60_000) });
-    const r = deleteEvalRepos({ recorded: [mine], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log });
+    const m = mk([{ name: "crosspad-eval-demo-abc", createdAt: iso(T0 + 60_000) }]);
+    const r = run(m, [mine]);
     expect(r.deleted).toEqual([mine]);
-    expect(m.calls.at(-1)).toEqual(["repo", "delete", mine, "--yes"]);
+    expect(r.problems).toEqual([]);
+    expect(m.calls.filter((c) => c[1] === "delete")).toEqual([["repo", "delete", mine, "--yes"]]);
     expect(m.logs).toEqual([`deleted ${mine}`]);
   });
-  it("refuses a name outside the prefix, even when recorded", () => {
+  it("finds the repo although a lookup of its name would have failed (the bug: a network error read as 'does not exist')", () => {
+    // the listing fails twice first (no network), then answers: the repo is still found and deleted
+    const m = mk([{ name: "crosspad-eval-demo-abc", createdAt: iso(T0 + 1000) }], { listFails: 2 });
+    const r = run(m, [mine]);
+    expect(r.deleted).toEqual([mine]);
+    expect(r.problems).toEqual([]);
+  });
+  it("a listing that never works deletes nothing and says so loudly", () => {
+    const m = mk([{ name: "crosspad-eval-demo-abc", createdAt: iso(T0 + 1000) }], { listFails: 99 });
+    const r = run(m, [mine]);
+    expect(r.deleted).toEqual([]);
+    expect(r.problems[0]).toMatch(/could not list .*may still exist/);
+    expect(m.calls.some((c) => c[1] === "delete")).toBe(false);
+  });
+  it("deletes only names this run recorded: every other repo of the owner is left alone, whatever its name", () => {
+    const repos = ["crosspad-eval-demo-abc", "crosspad-eval-demo-abcd-other", "crosspad-eval-somebody-elses", "platform-idf", "crosspad-core", "crosspad-eval-"].map((name) => ({ name, createdAt: iso(T0 + 1000) }));
+    const m = mk(repos);
+    const r = run(m, [mine]);
+    expect(r.deleted).toEqual([mine]);
+    expect(m.calls.filter((c) => c[1] === "delete").map((c) => c[2])).toEqual([mine]);
+  });
+  it("refuses a recorded name outside the prefix or of another owner, even when it exists", () => {
     for (const n of [`${OWNER}/platform-idf`, `${OWNER}/crosspad-core`, "CrossPad/crosspad-eval-x", `${OWNER}/crosspad-eval-`, "x", "", `${OWNER}/crosspad-evalx`]) {
-      const m = mk({ [n]: iso(T0 + 1000) });
-      const r = deleteEvalRepos({ recorded: [n], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log });
+      const m = mk([{ name: n.split("/")[1] ?? n, createdAt: iso(T0 + 1000) }]);
+      const r = run(m, [n]);
       expect(r.deleted, n).toEqual([]);
       expect(r.refused, n).toEqual([n]);
       expect(m.calls.some((c) => c[1] === "delete"), n).toBe(false);
     }
+    const none = mk([]);
+    expect(run(none, [mine], { owner: "" }).refused).toEqual([mine]);
   });
-  it("refuses a name this run did not record, even with the right prefix", () => {
-    const other = `${OWNER}/crosspad-eval-somebody-elses`;
-    const m = mk({ [other]: iso(T0 + 1000), [mine]: iso(T0 + 1000) });
-    const r = deleteEvalRepos({ recorded: [mine], candidates: [mine, other], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log });
-    expect(r.deleted).toEqual([mine]);
-    expect(r.refused).toEqual([other]);
-    expect(m.calls.filter((c) => c[1] === "delete").map((c) => c[2])).toEqual([mine]);
-    expect(m.logs.join("\n")).toMatch(/did not record/);
-  });
-  it("refuses a repo that existed before the run started", () => {
-    const m = mk({ [mine]: iso(T0 - 3_600_000) });
-    const r = deleteEvalRepos({ recorded: [mine], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log });
+  it("refuses a repo that existed before the run started, and reports that it is still there", () => {
+    const m = mk([{ name: "crosspad-eval-demo-abc", createdAt: iso(T0 - 3_600_000) }]);
+    const r = run(m, [mine]);
     expect(r.deleted).toEqual([]);
     expect(r.refused).toEqual([mine]);
     expect(m.logs.join("\n")).toMatch(/before this run started/);
+    expect(r.problems.join("\n")).toMatch(/exists and was not deleted/);
   });
-  it("a repo that does not exist is nothing to delete; a failed delete is reported", () => {
-    const m = mk({});
-    expect(deleteEvalRepos({ recorded: [mine], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log }).missing).toEqual([mine]);
-    const f = mk({ [mine]: iso(T0 + 10) }, [mine]);
-    expect(deleteEvalRepos({ recorded: [mine], owner: OWNER, startedMs: T0, gh: f.gh, log: f.log }).failed).toEqual([mine]);
+  it("a failed delete is retried, then reported; a survivor after the last listing is reported", () => {
+    const failing = mk([{ name: "crosspad-eval-demo-abc", createdAt: iso(T0 + 10) }], { failDelete: [mine] });
+    const r = run(failing, [mine]);
+    expect(r.failed).toEqual([mine]);
+    expect(failing.calls.filter((c) => c[1] === "delete").length).toBe(3);
+    expect(r.problems.join("\n")).toMatch(/could not be deleted/);
+    expect(r.problems.join("\n")).toMatch(/STILL EXISTS/);
+    const ghost = mk([{ name: "crosspad-eval-demo-abc", createdAt: iso(T0 + 10) }], { keep: ["crosspad-eval-demo-abc"] });
+    expect(run(ghost, [mine]).survivors).toEqual([mine]);
   });
-  it("an owner mismatch is refused, and so is a run without an owner", () => {
-    const m = mk({ [`other/crosspad-eval-x`]: iso(T0 + 10) });
-    expect(deleteEvalRepos({ recorded: ["other/crosspad-eval-x"], owner: OWNER, startedMs: T0, gh: m.gh, log: m.log }).deleted).toEqual([]);
-    expect(deleteEvalRepos({ recorded: [mine], owner: "", startedMs: T0, gh: m.gh, log: m.log }).refused).toEqual([mine]);
+  it("nothing recorded exists: nothing to do, no problem", () => {
+    const m = mk([{ name: "platform-idf", createdAt: iso(T0) }]);
+    expect(run(m, [mine])).toMatchObject({ deleted: [], problems: [], survivors: [] });
   });
 });
 
@@ -412,43 +454,42 @@ describe("the sandbox", () => {
       expect(isSandboxPath(p, tmp), p).toBe(false);
     }
   });
-  it("creates a worktree at origin/main and borrows each submodule's objects from the main checkout", () => {
+  it("clones the main checkout (its own .git), checks out origin/main, points origin at the real remote, borrows each submodule's objects", () => {
     const calls: string[][] = [];
     const sh = (cmd: string, args: string[]) => {
       calls.push([cmd, ...args]);
       if (args.includes("show")) return { status: 0, stdout: '[submodule "a"]\n path = components/a\n url = https://github.com/CrossPad/a.git\n[submodule "b"]\n path = components/b\n url = https://github.com/CrossPad/b.git\n', stderr: "" };
+      if (args.includes("rev-parse")) return { status: 0, stdout: "abc123\n", stderr: "" };
+      if (args.includes("get-url")) return { status: 0, stdout: "https://github.com/CrossPad/platform-idf.git\n", stderr: "" };
       return { status: 0, stdout: "", stderr: "" };
     };
     const made: string[] = [];
     const r = createSandbox({ main: "/home/someone/GIT/platform-idf", tmpRoot: tmp, runId: "ab12", sh, exists: (p) => p.endsWith("/a"), mkdir: (p) => made.push(p) });
     expect(r).toEqual({ dir: "/tmp/crosspad-eval-ab12", target: "/tmp/crosspad-eval-ab12/platform-idf" });
     expect(made).toEqual(["/tmp/crosspad-eval-ab12"]);
-    expect(calls[0]).toEqual(["git", "-C", "/home/someone/GIT/platform-idf", "worktree", "add", "--detach", "/tmp/crosspad-eval-ab12/platform-idf", "origin/main"]);
-    expect(calls.at(-2)).toEqual(["git", "-C", "/tmp/crosspad-eval-ab12/platform-idf", "-c", "submodule.a.url=https://github.com/CrossPad/a.git", "submodule", "update", "--init", "--reference", "/home/someone/GIT/platform-idf/.git/modules/components/a", "--", "components/a"]);
-    expect(calls.at(-1)).toEqual(["git", "-C", "/tmp/crosspad-eval-ab12/platform-idf", "-c", "submodule.b.url=https://github.com/CrossPad/b.git", "submodule", "update", "--init", "--", "components/b"]);
+    const T = "/tmp/crosspad-eval-ab12/platform-idf";
+    expect(calls).toContainEqual(["git", "clone", "--local", "--no-checkout", "/home/someone/GIT/platform-idf", T]);
+    expect(calls).toContainEqual(["git", "-C", T, "checkout", "--detach", "abc123"]);
+    expect(calls).toContainEqual(["git", "-C", T, "remote", "set-url", "origin", "https://github.com/CrossPad/platform-idf.git"]);
+    expect(calls.some((c) => c.includes("worktree"))).toBe(false); // nothing registered in the main checkout
+    expect(calls.at(-2)).toEqual(["git", "-C", T, "-c", "submodule.a.url=https://github.com/CrossPad/a.git", "submodule", "update", "--init", "--reference", "/home/someone/GIT/platform-idf/.git/modules/components/a", "--", "components/a"]);
+    expect(calls.at(-1)).toEqual(["git", "-C", T, "-c", "submodule.b.url=https://github.com/CrossPad/b.git", "submodule", "update", "--init", "--", "components/b"]);
   });
   it("a failing git step is an error naming the step", () => {
     const sh = () => ({ status: 128, stdout: "", stderr: "fatal: bad ref" });
-    expect(() => createSandbox({ main: "/m", tmpRoot: tmp, runId: "x1", sh, exists: () => false, mkdir: () => {} })).toThrow(/git worktree add failed: fatal: bad ref/);
+    expect(() => createSandbox({ main: "/m", tmpRoot: tmp, runId: "x1", sh, exists: () => false, mkdir: () => {} })).toThrow(/git rev-parse origin\/main failed: fatal: bad ref/);
   });
-  it("removes the worktree by git, prunes, then the directory; refuses any other path", () => {
-    const calls: string[][] = [];
+  it("removes the sandbox directory; refuses any other path", () => {
     const removed: string[] = [];
     const logs: string[] = [];
-    const sh = (cmd: string, args: string[]) => { calls.push([cmd, ...args]); return { status: 0 }; };
-    expect(removeSandbox({ main: "/m", tmpRoot: tmp, dir: "/tmp/crosspad-eval-ab12", target: "/tmp/crosspad-eval-ab12/platform-idf", sh, rmDir: (p) => removed.push(p), log: (l) => logs.push(l) })).toBe(true);
-    expect(calls).toEqual([["git", "-C", "/m", "worktree", "remove", "--force", "/tmp/crosspad-eval-ab12/platform-idf"], ["git", "-C", "/m", "worktree", "prune"]]);
+    expect(removeSandbox({ tmpRoot: tmp, dir: "/tmp/crosspad-eval-ab12", target: "/tmp/crosspad-eval-ab12/platform-idf", rmDir: (p) => removed.push(p), log: (l) => logs.push(l) })).toBe(true);
     expect(removed).toEqual(["/tmp/crosspad-eval-ab12"]);
-    const calls2: string[][] = [];
-    const bad = removeSandbox({ main: "/m", tmpRoot: tmp, dir: "/home/someone", target: "/home/someone/GIT/platform-idf", sh: (c, a) => calls2.push([c, ...a]), rmDir: (p) => removed.push(p), log: (l) => logs.push(l) });
-    expect(bad).toBe(false);
-    expect(calls2).toEqual([]);
+    expect(removeSandbox({ tmpRoot: tmp, dir: "/home/someone", target: "/home/someone/GIT/platform-idf", rmDir: (p) => removed.push(p), log: (l) => logs.push(l) })).toBe(false);
     expect(removed).toEqual(["/tmp/crosspad-eval-ab12"]);
     expect(logs.join("\n")).toMatch(/not a sandbox path/);
   });
   it("removal never throws", () => {
-    const sh = () => { throw new Error("git gone"); };
-    expect(removeSandbox({ main: "/m", tmpRoot: tmp, dir: "/tmp/crosspad-eval-ab12", target: "/tmp/crosspad-eval-ab12/platform-idf", sh, rmDir: () => {}, log: () => {} })).toBe(false);
+    expect(removeSandbox({ tmpRoot: tmp, dir: "/tmp/crosspad-eval-ab12", target: "/tmp/crosspad-eval-ab12/platform-idf", rmDir: () => { throw new Error("busy"); }, log: () => {} })).toBe(false);
   });
   it("the real filesystem: insideSandbox sees a symlink out of a real directory", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "wf-test-"));
@@ -510,11 +551,19 @@ describe("hardening: reader flags, .git, release assets", () => {
     expect(bash("grep -rn foo /etc").allow).toBe(false);
     expect(bash("grep --regexp=x /etc/hosts").allow).toBe(false);
   });
-  it("find: option prefix skipped, start points checked, no files0-from", () => {
+  it("find: any mix of -H/-L/-P/-D x/-O<n>, then every word that is not a primary or a primary's value is a path", () => {
     expect(bash("find -H components -name x").allow).toBe(true);
     expect(bash("find -L -P . -name x").allow).toBe(true);
     expect(bash("find -D tree -O3 components -name x").allow).toBe(true);
-    for (const c of ["find -H /etc -name x", "find -L / -name x", "find . -files0-from /etc/x", "find . -files0-from=/etc/x", "find -D tree /etc", "find . -fprint x", "find . -ok rm {} ;", "find . -execdir x", "find . -fls x"]) {
+    expect(bash("find -O2 -H -D opt -L components main -type f -name '*.cpp' -maxdepth 3").allow).toBe(true);
+    expect(bash("find components -newer main/a.cpp").allow).toBe(true);
+    expect(bash("find . -type f -o -type d").allow).toBe(true);
+    for (const c of [
+      "find -H /etc -name x", "find -L / -name x", "find -D tree /etc", "find . /etc -name x", "find . -name x /etc", "find -L -H -P /etc",
+      "find -D", "find . -newer /etc/passwd", "find . -samefile /etc/passwd", "find -O2 -H -D opt -L /etc",
+      "find . -files0-from /etc/x", "find . -files0-from=/etc/x", "find . -fprint x", "find . -ok rm {} ;", "find . -execdir x", "find . -fls x", "find . -exec x", "find . -delete",
+      "find . -fprintf x y", "find . -unknownthing", "find -Z .", "find . -name",
+    ]) {
       expect(bash(c).allow, c).toBe(false);
     }
   });
@@ -545,15 +594,21 @@ describe("OS containment", () => {
   it("git runs without system config, hooks or fsmonitor", () => {
     expect(GIT_HARDENING_ENV).toMatchObject({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "/dev/null", GIT_CONFIG_KEY_1: "core.fsmonitor", GIT_CONFIG_VALUE_1: "" });
   });
-  it("the sandbox block: writes in the sandbox dir, credentials unreadable, a short network list, no escape, fails closed", () => {
-    const s = sandboxSettings({ dir: "/tmp/crosspad-eval-ab", home: "/home/u" });
+  it("the sandbox block: writes in the sandbox dir, the home directory unreadable but for a short list, credentials named, a short network list, no escape, fails closed", () => {
+    const readable = ["/home/u/.espressif", "/home/u/esp", "/home/u/.nvm", "/home/u/.gitconfig"];
+    const s = sandboxSettings({ dir: "/tmp/crosspad-eval-ab", home: "/home/u", readable });
     expect(s.enabled).toBe(true);
     expect(s.failIfUnavailable).toBe(true);
     expect(s.allowUnsandboxedCommands).toBe(false);
     expect(s.filesystem.allowWrite).toEqual(["/tmp/crosspad-eval-ab"]);
-    expect(s.filesystem.denyRead).toContain("/home/u/.ssh");
-    expect(s.filesystem.denyRead).toContain("/home/u/.aws");
+    expect(s.filesystem.denyRead[0]).toBe("/home/u");
+    expect(s.filesystem.allowRead).toEqual(["/tmp/crosspad-eval-ab", ...readable]);
+    for (const secret of [".config/gh", ".git-credentials", ".claude", ".claude.json", ".codex", ".gemini", ".npmrc", ".pypirc", ".config/git", ".ssh", ".aws", ".gnupg", "GIT/crosspad-private"]) {
+      expect(s.filesystem.denyRead, secret).toContain(`/home/u/${secret}`);
+      expect(s.filesystem.allowRead.some((r) => `/home/u/${secret}`.startsWith(r + "/") || r === `/home/u/${secret}`), secret).toBe(false);
+    }
     expect(s.network.allowedDomains).toEqual(NETWORK_ALLOW);
+    expect(s.network).not.toHaveProperty("allowUnixSockets"); // not allowable by path on Linux, and all of them would reach the keyring
     expect(NETWORK_ALLOW).toContain("github.com");
     expect(NETWORK_ALLOW.some((d) => d.includes("*") || d === "")).toBe(false);
   });

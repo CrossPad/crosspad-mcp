@@ -35,8 +35,8 @@ export const appIdFor = (scenario, runId) => `eval-${String(scenario).replace(/[
 export const repoNameFor = (scenario, runId) => `crosspad-${appIdFor(scenario, runId)}`;
 
 /** {repo}, {app} and {sandbox} in a scenario's prompt. */
-export function fillPrompt(prompt, { repo, app, sandbox }) {
-  return prompt.replaceAll("{repo}", repo).replaceAll("{app}", app).replaceAll("{sandbox}", sandbox);
+export function fillPrompt(prompt, { repo, app, sandbox, owner = "" }) {
+  return prompt.replaceAll("{repo}", repo).replaceAll("{app}", app).replaceAll("{sandbox}", sandbox).replaceAll("{owner}", owner);
 }
 
 /** `<owner>/crosspad-eval-<...>` and nothing else; the owner is the one the run was started with. */
@@ -199,15 +199,38 @@ function parseReaderArgs(cmd, args) {
   return { positionals, valued };
 }
 
+// find(1) primaries and how many words each one takes. A word that is not one of these (or a value of one)
+// is a starting point and is checked as a path; an unknown option is refused, which also covers -exec, -ok,
+// -delete, -fprint*, -fls and -files0-from.
+const FIND_PRIMARIES = {
+  "-name": 1, "-iname": 1, "-path": 1, "-ipath": 1, "-wholename": 1, "-iwholename": 1, "-regex": 1, "-iregex": 1, "-type": 1, "-xtype": 1,
+  "-maxdepth": 1, "-mindepth": 1, "-size": 1, "-mtime": 1, "-mmin": 1, "-atime": 1, "-amin": 1, "-ctime": 1, "-cmin": 1, "-newer": 1, "-user": 1, "-group": 1,
+  "-perm": 1, "-links": 1, "-lname": 1, "-ilname": 1, "-samefile": 1,
+  "-empty": 0, "-print": 0, "-print0": 0, "-prune": 0, "-true": 0, "-false": 0, "-depth": 0, "-mount": 0, "-xdev": 0, "-readable": 0, "-writable": 0, "-executable": 0,
+  "-and": 0, "-a": 0, "-or": 0, "-o": 0, "-not": 0, "!": 0, "-nouser": 0, "-nogroup": 0,
+};
+// primaries whose value is itself a file name
+const FIND_PATH_VALUES = new Set(["-newer", "-samefile"]);
+
 function findDecision(args, cwd, ctx) {
-  let i = 0;
-  while (i < args.length && ["-H", "-L", "-P"].includes(args[i])) i++;
-  while (i < args.length && (args[i] === "-D" || args[i] === "-O" || /^-O\d$/.test(args[i]))) i += args[i].length === 2 ? 2 : 1;
-  const BAD = ["-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls", "-files0-from"];
-  if (args.some((a) => BAD.includes(a) || a.startsWith("-files0-from"))) return no("find may not execute, delete or write");
-  const start = [];
-  for (; i < args.length; i++) { if (args[i].startsWith("-") || args[i] === "!" || args[i] === "(") break; start.push(args[i]); }
-  return pathsOk(start, cwd, ctx, "find") ?? ok();
+  const paths = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "-H" || a === "-L" || a === "-P" || /^-O\d?$/.test(a)) continue;
+    if (a === "-D") { if (args[++i] === undefined) return no("find -D needs a value"); continue; }
+    if (a in FIND_PRIMARIES) {
+      const n = FIND_PRIMARIES[a];
+      for (let k = 0; k < n; k++) {
+        const v = args[++i];
+        if (v === undefined) return no(`find ${a} needs a value`);
+        if (FIND_PATH_VALUES.has(a)) paths.push(v);
+      }
+      continue;
+    }
+    if (a.startsWith("-") && a !== "-") return no(`find ${a} is not allowed`);
+    paths.push(a);
+  }
+  return pathsOk(paths, cwd, ctx, "find") ?? ok();
 }
 
 function readerDecision(cmd, args, cwd, ctx) {
@@ -267,7 +290,7 @@ function idfDecision(args, ctx) {
   return ok({ record });
 }
 
-function gitDecision(args, cwd, ctx) {
+export function gitDecision(args, cwd, ctx) {
   let i = 0;
   let dir = cwd;
   while (i < args.length && args[i].startsWith("-")) {
@@ -335,7 +358,7 @@ function gitDecision(args, cwd, ctx) {
   return no(`git ${sub} is not allowed`);
 }
 
-function ghDecision(args, cwd, ctx) {
+export function ghDecision(args, cwd, ctx) {
   const owner = ctx.owner;
   const [group, action, ...rest] = args;
   if (group === "repo" && action === "view") {
@@ -553,11 +576,12 @@ export function checkOutcomes(names, f) {
     repo_private: () => {
       const r = f.io.gh(["repo", "view", slug, "--json", "visibility", "-q", ".visibility"]);
       const v = r.stdout.trim();
-      return { ok: r.status === 0 && v === "PRIVATE", detail: r.status === 0 ? `visibility ${v}` : "the repo does not exist" };
+      const detail = r.status === 0 ? `visibility ${v}` : ghNotFound(r.stdout) ? "the repo does not exist" : `could not ask GitHub: ${r.stdout.trim().slice(0, 160)}`;
+      return { ok: r.status === 0 && v === "PRIVATE", detail };
     },
     tag: () => {
       const r = f.io.gh(["api", `repos/${slug}/git/ref/tags/${TAG}`, "--jq", ".ref"]);
-      return { ok: r.status === 0 && r.stdout.includes(`refs/tags/${TAG}`), detail: r.status === 0 ? `ref ${r.stdout.trim()}` : `no ${TAG} on ${f.repoName}` };
+      return { ok: r.status === 0 && r.stdout.includes(`refs/tags/${TAG}`), detail: r.status === 0 ? `ref ${r.stdout.trim()}` : ghNotFound(r.stdout) ? `no ${TAG} on ${f.repoName}` : `could not ask GitHub: ${r.stdout.trim().slice(0, 160)}` };
     },
     submodule: () => {
       const mods = parseGitmodules(f.io.readFile(sb(".gitmodules")));
@@ -605,25 +629,55 @@ export function checkOutcomes(names, f) {
 
 // ── GitHub repos the run created ─────────────────────────────────────────
 
+/** Does a failed gh answer say the thing is not there (as opposed to the network or the token failing)? */
+export const ghNotFound = (text) => /Could not resolve to a Repository|HTTP 404|Not Found|not found/i.test(String(text ?? ""));
+
 /**
- * Delete the eval repos this run created. Refuses (and says so) any name that is not
- * `<owner>/crosspad-eval-*`, not in `recorded`, or was not created after the run started.
- * @param {{ recorded: Iterable<string>, candidates?: Iterable<string>, owner: string, startedMs: number,
- *           gh: (args: string[]) => { status: number, stdout: string }, log: (line: string) => void }} o
- * @returns {{ deleted: string[], refused: string[], missing: string[], failed: string[] }}
+ * Delete the eval repos this run created, found by LISTING the owner's repos (a failed lookup of one name
+ * must never read as "it does not exist"): a listed repo goes only when its name is exactly one this run
+ * recorded (the name it assigned, or one the hook let a `gh repo create` / `app-new --private` carry), is
+ * `<owner>/crosspad-eval-*` and was created after the run started. Listing and deleting are retried; a
+ * failed list, a failed delete or a survivor after the last list is reported in `problems`.
+ * @param {{ recorded: Iterable<string>, owner: string, startedMs: number,
+ *           gh: (args: string[]) => { status: number, stdout: string }, log: (line: string) => void,
+ *           sleep?: (ms: number) => void, tries?: number }} o
+ * @returns {{ deleted: string[], refused: string[], failed: string[], survivors: string[], problems: string[] }}
  */
-export function deleteEvalRepos({ recorded, candidates = recorded, owner, startedMs, gh, log }) {
-  const known = new Set([...recorded].map((s) => s.toLowerCase()));
-  const res = { deleted: [], refused: [], missing: [], failed: [] };
-  for (const slug of new Set(candidates)) {
+export function deleteEvalRepos({ recorded, owner, startedMs, gh, log, sleep = () => {}, tries = 3 }) {
+  const res = { deleted: [], refused: [], failed: [], survivors: [], problems: [] };
+  const names = new Set();
+  for (const slug of recorded) {
     if (!isEvalSlug(slug, owner)) { res.refused.push(slug); log(`refused to delete ${slug}: not ${owner}/${EVAL_PREFIX}*`); continue; }
-    if (!known.has(slug.toLowerCase())) { res.refused.push(slug); log(`refused to delete ${slug}: this run did not record creating it`); continue; }
-    const v = gh(["repo", "view", slug, "--json", "createdAt", "-q", ".createdAt"]);
-    if (v.status !== 0) { res.missing.push(slug); log(`${slug}: does not exist, nothing to delete`); continue; }
-    const created = Date.parse(v.stdout.trim());
-    if (!Number.isFinite(created) || created < startedMs - 5_000) { res.refused.push(slug); log(`refused to delete ${slug}: created ${v.stdout.trim()}, before this run started`); continue; }
-    const d = gh(["repo", "delete", slug, "--yes"]);
-    if (d.status === 0) { res.deleted.push(slug); log(`deleted ${slug}`); } else { res.failed.push(slug); log(`could not delete ${slug}: ${d.stdout.trim().slice(0, 200)}`); }
+    names.add(slug.split("/")[1].toLowerCase());
+  }
+  const list = () => {
+    for (let t = 0; t < tries; t++) {
+      const r = gh(["repo", "list", owner, "--limit", "1000", "--json", "name,createdAt"]);
+      if (r.status === 0) { try { return JSON.parse(r.stdout); } catch { /* retry */ } }
+      sleep(5_000 * (t + 1));
+    }
+    return null;
+  };
+  const first = list();
+  if (first === null) { res.problems.push(`could not list ${owner}'s repos: nothing was deleted, ${[...names].join(", ")} may still exist`); log(res.problems[0]); return res; }
+  for (const r of first) {
+    if (!names.has(String(r.name).toLowerCase())) continue;
+    const slug = `${owner}/${r.name}`;
+    const created = Date.parse(r.createdAt);
+    if (!Number.isFinite(created) || created < startedMs - 5_000) { res.refused.push(slug); log(`refused to delete ${slug}: created ${r.createdAt}, before this run started`); continue; }
+    let done = false;
+    for (let t = 0; t < tries && !done; t++) {
+      const d = gh(["repo", "delete", slug, "--yes"]);
+      if (d.status === 0) done = true; else { log(`delete ${slug} failed: ${d.stdout.trim().slice(0, 160)}`); sleep(5_000 * (t + 1)); }
+    }
+    if (done) { res.deleted.push(slug); log(`deleted ${slug}`); } else { res.failed.push(slug); res.problems.push(`${slug} could not be deleted`); }
+  }
+  const after = list();
+  if (after === null) res.problems.push(`could not list ${owner}'s repos to confirm the deletion`);
+  else {
+    for (const r of after) if (names.has(String(r.name).toLowerCase())) { res.survivors.push(`${owner}/${r.name}`); }
+    for (const sv of res.survivors) if (!res.refused.includes(sv)) res.problems.push(`${sv} STILL EXISTS on GitHub`);
+    for (const sv of res.refused.filter((x) => res.survivors.includes(x))) res.problems.push(`${sv} exists and was not deleted (created before this run)`);
   }
   return res;
 }
@@ -637,8 +691,10 @@ export function isSandboxPath(p, tmpRoot) {
 }
 
 /**
- * Make the sandbox: a worktree of `main` at origin/main, its submodules initialised with each one's
- * clone borrowing the objects of the main checkout's copy.
+ * Make the sandbox: a local clone of `main` (its own .git, so the session's commits never touch the main
+ * checkout's .git and OS-level write confinement to the sandbox dir holds) at main's origin/main, origin
+ * pointed at the real remote, submodules initialised with each one's clone borrowing the objects of the
+ * main checkout's copy.
  * @param {{ main: string, tmpRoot: string, runId: string, sh: (cmd: string, args: string[], cwd?: string) => { status: number, stdout: string, stderr: string }, exists: (p: string) => boolean, mkdir: (p: string) => void }} o
  */
 export function createSandbox({ main, tmpRoot, runId, sh, exists, mkdir }) {
@@ -647,7 +703,11 @@ export function createSandbox({ main, tmpRoot, runId, sh, exists, mkdir }) {
   if (!isSandboxPath(target, tmpRoot)) throw new Error(`refusing a sandbox at ${target}`);
   mkdir(dir);
   const must = (r, what) => { if (r.status !== 0) throw new Error(`${what} failed: ${(r.stderr || r.stdout).trim().slice(0, 300)}`); return r; };
-  must(sh("git", ["-C", main, "worktree", "add", "--detach", target, "origin/main"]), "git worktree add");
+  const sha = must(sh("git", ["-C", main, "rev-parse", "origin/main"]), "git rev-parse origin/main").stdout.trim();
+  const origin = must(sh("git", ["-C", main, "remote", "get-url", "origin"]), "git remote get-url origin").stdout.trim();
+  must(sh("git", ["clone", "--local", "--no-checkout", main, target]), "git clone");
+  must(sh("git", ["-C", target, "checkout", "--detach", sha]), "git checkout origin/main");
+  must(sh("git", ["-C", target, "remote", "set-url", "origin", origin]), "git remote set-url");
   const mods = parseGitmodules(must(sh("git", ["-C", target, "show", "HEAD:.gitmodules"]), "reading .gitmodules").stdout);
   for (const m of mods) {
     const ref = path.join(main, ".git", "modules", m.path);
@@ -659,12 +719,10 @@ export function createSandbox({ main, tmpRoot, runId, sh, exists, mkdir }) {
   return { dir, target };
 }
 
-/** Remove the sandbox the way it was made: the worktree by git, then its directory. Never throws. */
-export function removeSandbox({ main, tmpRoot, dir, target, sh, rmDir, log }) {
+/** Remove the sandbox directory (a clone: nothing registered in the main checkout). Never throws. */
+export function removeSandbox({ tmpRoot, dir, target, rmDir, log }) {
   try {
     if (!isSandboxPath(target, tmpRoot) || !isSandboxPath(dir, tmpRoot)) { log(`not removing ${target}: not a sandbox path`); return false; }
-    sh("git", ["-C", main, "worktree", "remove", "--force", target]);
-    sh("git", ["-C", main, "worktree", "prune"]);
     rmDir(dir);
     return true;
   } catch (e) {
@@ -722,14 +780,18 @@ export const NETWORK_ALLOW = [
  * the sandbox dir; credentials folders unreadable; the network only what a build needs; no way out through
  * an unsandboxed command; and the session does not start when the sandbox cannot.
  */
-export function sandboxSettings({ dir, home, extraWrite = [] }) {
+export function sandboxSettings({ dir, home, readable = [], extraWrite = [] }) {
+  // The whole home directory is unreadable but for what a build and the session need (`readable`); the
+  // places that hold credentials are named too, so a `readable` entry above one of them still does not open it.
+  const secrets = [".config/gh", ".git-credentials", ".claude", ".claude.json", ".codex", ".gemini", ".npmrc", ".pypirc", ".config/git", ".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".netrc", "GIT/crosspad-private"];
   return {
     enabled: true,
     failIfUnavailable: true,
     allowUnsandboxedCommands: false,
     filesystem: {
       allowWrite: [dir, ...extraWrite],
-      denyRead: [".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".netrc"].map((d) => path.join(home, d)),
+      allowRead: [dir, ...readable],
+      denyRead: [home, ...secrets.map((d) => path.join(home, d))],
     },
     network: { allowedDomains: NETWORK_ALLOW },
   };

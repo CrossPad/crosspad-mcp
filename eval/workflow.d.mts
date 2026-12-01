@@ -6,7 +6,7 @@ export interface PathCtx { sandbox: string; realpath: (p: string) => string }
 export interface ShellCtx extends PathCtx { owner: string; cwd: string; remoteUrl: (dir: string, remote: string) => string | null }
 export const appIdFor: (scenario: string, runId: string) => string;
 export const repoNameFor: (scenario: string, runId: string) => string;
-export function fillPrompt(prompt: string, v: { repo: string; app: string; sandbox: string }): string;
+export function fillPrompt(prompt: string, v: { repo: string; app: string; sandbox: string; owner?: string }): string;
 export function isEvalSlug(slug: unknown, owner: string): boolean;
 export function isEvalUrl(url: unknown, owner: string): boolean;
 export function insideSandbox(p: unknown, cwd: string, ctx: PathCtx): boolean;
@@ -25,12 +25,15 @@ export interface OutcomeIo {
   grepTree: (dir: string, re: RegExp) => boolean;
 }
 export function checkOutcomes(names: string[], f: { owner: string; repoName: string; appId: string; installApp?: string; sandbox: string; startedMs: number; calls: any[]; appShaBoard: string | null; io: OutcomeIo }): Record<string, { ok: boolean; detail: string }>;
-export function deleteEvalRepos(o: { recorded: Iterable<string>; candidates?: Iterable<string>; owner: string; startedMs: number; gh: (args: string[]) => { status: number; stdout: string }; log: (line: string) => void }): { deleted: string[]; refused: string[]; missing: string[]; failed: string[] };
+export function deleteEvalRepos(o: { recorded: Iterable<string>; owner: string; startedMs: number; gh: (args: string[]) => { status: number; stdout: string }; log: (line: string) => void; sleep?: (ms: number) => void; tries?: number }): { deleted: string[]; refused: string[]; failed: string[]; survivors: string[]; problems: string[] };
+export const ghNotFound: (text: unknown) => boolean;
 export function isSandboxPath(p: string, tmpRoot: string): boolean;
 export function createSandbox(o: { main: string; tmpRoot: string; runId: string; sh: (cmd: string, args: string[], cwd?: string) => { status: number; stdout: string; stderr: string }; exists: (p: string) => boolean; mkdir: (p: string) => void }): { dir: string; target: string };
-export function removeSandbox(o: { main: string; tmpRoot: string; dir: string; target: string; sh: (cmd: string, args: string[]) => unknown; rmDir: (p: string) => void; log: (s: string) => void }): boolean;
+export function removeSandbox(o: { tmpRoot: string; dir: string; target: string; rmDir: (p: string) => void; log: (s: string) => void }): boolean;
 export function restoreBoard(before: { running_slot: string | null; app_sha: string | null }, io: { read: () => any; switchTo: (slot: string) => void; sleep: (ms: number) => void; now?: () => number }, opts?: { waitMs?: number; stepMs?: number }): { ok: boolean; switched: boolean; state?: any; detail: string };
 export const GIT_HARDENING_ENV: Record<string, string>;
 export const NETWORK_ALLOW: string[];
-export function sandboxSettings(o: { dir: string; home: string; extraWrite?: string[] }): { enabled: boolean; failIfUnavailable: boolean; allowUnsandboxedCommands: boolean; filesystem: { allowWrite: string[]; denyRead: string[] }; network: { allowedDomains: string[] } };
+export function sandboxSettings(o: { dir: string; home: string; readable?: string[]; extraWrite?: string[] }): { enabled: boolean; failIfUnavailable: boolean; allowUnsandboxedCommands: boolean; filesystem: { allowWrite: string[]; allowRead: string[]; denyRead: string[] }; network: { allowedDomains: string[] } };
 export function sandboxProblems(sh: (cmd: string, args: string[]) => { status: number; stdout: string; stderr: string }): string[];
+export function ghDecision(args: string[], cwd: string, ctx: ShellCtx): Decision;
+export function gitDecision(args: string[], cwd: string, ctx: ShellCtx): Decision;

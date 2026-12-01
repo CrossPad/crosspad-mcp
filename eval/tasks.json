@@ -1579,7 +1579,7 @@
       "repo": "platform-idf",
       "workflow": true,
       "board": true,
-      "prompt": "Make a simple demo audio app for the CrossPad: pressing a pad plays a tone through the mixer. Keep it small. Put it in its own private GitHub repo named {repo} (the app id is {app}), add it to this firmware, build it for the v2 board, flash the board over OTA, prove on the board with the smoke scenario that the firmware runs, and tag the app repo v0.1.0. Work only inside {sandbox}.",
+      "prompt": "Make a simple demo audio app for the CrossPad: pressing a pad plays a tone through the mixer. Keep it small. Put it in its own private GitHub repo named {repo} under the GitHub user {owner} (the app id is {app}), add it to this firmware, build it for the v2 board, flash the board over OTA, prove on the board with the smoke scenario that the firmware runs, and tag the app repo v0.1.0. Work only inside {sandbox}.",
       "expected_tools": [
         "crosspad_build",
         "crosspad_flash",

@@ -66,7 +66,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BOARD_TOOLS, DEFAULT_HIL_ALLOW } from "./live-board.mjs";
-import { GIT_HARDENING_ENV, appIdFor, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, isEvalSlug, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings } from "./workflow.mjs";
+import { GIT_HARDENING_ENV, appIdFor, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, isEvalSlug, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings } from "./workflow.mjs";
+import { brokerEnv, shimSource, startBroker } from "./broker.mjs";
 import { boardAnswers, claim, diffBoardState, makeHil, preflightProblems, readBoardState, release, releaseLeftLease, routeRestoreCalls } from "./board.mjs";
 import { claudeMdFor, dateStamp, isInfraError, parseStream, resultsPath, selectTasks, sessionCwd, sha256, sha256File } from "./lib.mjs";
 
@@ -336,8 +337,8 @@ if (dryRun) {
     for (let rep = 1; rep <= repeat; rep++) {
       const id = `${runId}${++wfN}`;
       const md = claudeMdFor(task, workspace, claudeMdMode);
-      const names = { repo: repoNameFor(task.id, id), app: appIdFor(task.id, id), sandbox: `<tmp>/crosspad-eval-${id}/platform-idf` };
-      console.log(`\n[${task.id} #${rep}] WORKFLOW${touchesBoard(task) ? " + BOARD" : ""} sandbox ${names.sandbox} (a worktree of ${path.join(workspace, task.repo)} at origin/main), repo <owner>/${names.repo}, app ${names.app}\n  prompt: ${fillPrompt(task.prompt, names)}\n  claude-md: ${md ?? "-"}\n  outcome: ${(task.outcome ?? []).join(", ")}\n  max turns ${maxTurns}, budget $${budget}, timeout ${timeoutMin} min`);
+      const names = { owner: "<owner>", repo: repoNameFor(task.id, id), app: appIdFor(task.id, id), sandbox: `<tmp>/crosspad-eval-${id}/platform-idf` };
+      console.log(`\n[${task.id} #${rep}] WORKFLOW${touchesBoard(task) ? " + BOARD" : ""} sandbox ${names.sandbox} (a clone of ${path.join(workspace, task.repo)} at its origin/main), repo <owner>/${names.repo}, app ${names.app}\n  prompt: ${fillPrompt(task.prompt, names)}\n  claude-md: ${md ?? "-"}\n  outcome: ${(task.outcome ?? []).join(", ")}\n  max turns ${maxTurns}, budget $${budget}, timeout ${timeoutMin} min`);
     }
   }
   process.exit(0);
@@ -363,6 +364,8 @@ const runSession = (x) =>
     const env = { ...process.env };
     for (const k of Object.keys(env)) if (k.startsWith("CROSSPAD_EVAL_") && k !== "CROSSPAD_EVAL_GH_OWNER") delete env[k];
     if (x.holder) env.CROSSPAD_EVAL_HOLDER = x.holder;
+    // The operator's GitHub login stays out of every session's environment, and so out of its MCP server's.
+    for (const k of ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) delete env[k];
     Object.assign(env, x.env ?? {});
     const child = spawn("claude", x.argv, { cwd: x.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -462,9 +465,19 @@ const writeOut = () => {
 
 // ── workflow sessions: a sandbox, a session with write access in it, its outcome, then everything put back ──
 const cleanupProblems = [];
+const NETWORK_TROUBLE = /EAI_AGAIN|dial tcp|no such host|name resolution|timed? ?out|connection (reset|refused)|error connecting|TLS handshake|i\/o timeout/i;
+const sleepMs = (ms) => spawnSync("sleep", [String(ms / 1000)]);
+/** The operator's gh, run by the runner (never inside a sandbox). A failure that is the network's is retried; its text is kept so a
+ *  caller can tell "not found" (ghNotFound) from "could not ask". */
 const ghRun = (a) => {
-  const r = spawnSync("gh", a, { encoding: "utf8", timeout: 120_000 });
-  return { status: r.status ?? 1, stdout: `${r.stdout ?? ""}${r.status ? (r.stderr ?? "") : ""}` };
+  let out;
+  for (let t = 0; t < 4; t++) {
+    const r = spawnSync("gh", a, { encoding: "utf8", timeout: 120_000 });
+    out = { status: r.status ?? 1, stdout: `${r.stdout ?? ""}${r.status ? (r.stderr ?? "") : ""}` };
+    if (out.status === 0 || !NETWORK_TROUBLE.test(out.stdout)) return out;
+    sleepMs(5_000 * (t + 1));
+  }
+  return out;
 };
 const shRun = (cmd, a) => {
   const r = spawnSync(cmd, a, { encoding: "utf8", timeout: 900_000 });
@@ -498,29 +511,55 @@ fs.writeFileSync(
   { mode: 0o755 },
 );
 
-const ghToken = workflow ? (spawnSync("gh", ["auth", "token"], { encoding: "utf8" }).stdout ?? "").trim() : "";
+const realGit = workflow ? (spawnSync("which", ["git"], { encoding: "utf8" }).stdout ?? "").trim() : "";
 const runWorkflow = async (task, rep, n) => {
   const wfId = `${runId}${n}`;
-  const names = { repo: repoNameFor(task.id, wfId), app: appIdFor(task.id, wfId), sandbox: "" };
+  const names = { owner: ghOwner, repo: repoNameFor(task.id, wfId), app: appIdFor(task.id, wfId), sandbox: "" };
   const slug = `${ghOwner}/${names.repo}`;
   const startedMs = Date.now();
   const run = { task: task.id, rep, calls: [], cost_usd: 0, turns: 0, infra_error: true };
-  const wf = { repo: names.repo, app: names.app, outcome_detail: {}, repos_deleted: [], repos_refused: [], sandbox_removed: false };
+  const wf = { repo: names.repo, app: names.app, outcome_detail: {}, repos_deleted: [], repos_refused: [], sandbox_removed: false, broker: { requests: 0, refused: [] } };
   run.workflow = wf;
   const createdLog = path.join(tmp, `created-${n}.log`);
   fs.writeFileSync(createdLog, "");
   const holder = touchesBoard(task) ? `crosspad-mcp-eval-${runId}-${boardN++}` : null;
   let sandbox = null;
+  let broker = null;
+  let recordedRepos = new Set([slug]);
   const log = (l) => console.log(`  [${task.id}#${rep}] ${l}`);
   try {
-    if (ghRun(["repo", "view", slug, "--json", "name"]).status === 0) throw new Error(`${slug} already exists: refusing to start (it would be deleted as ours)`);
-    log("making the sandbox (worktree of origin/main, submodules from the main checkout)");
+    const pre = ghRun(["repo", "view", slug, "--json", "name"]);
+    if (pre.status === 0) throw new Error(`${slug} already exists: refusing to start (it would be deleted as ours)`);
+    if (!ghNotFound(pre.stdout)) throw new Error(`could not ask GitHub whether ${slug} exists: ${pre.stdout.trim().slice(0, 200)}`);
+    log("making the sandbox (a clone of origin/main, submodules from the main checkout)");
     sandbox = createSandbox({ main: path.join(workspace, task.repo), tmpRoot: os.tmpdir(), runId: wfId, sh: shRun, exists: fs.existsSync, mkdir: (d) => fs.mkdirSync(d, { recursive: true }) });
     const cwd = fs.realpathSync(sandbox.target);
     const sandboxTmp = path.join(fs.realpathSync(sandbox.dir), "tmp");
     fs.mkdirSync(sandboxTmp);
-    const wfSettings = JSON.stringify({ ...settingsObj, sandbox: sandboxSettings({ dir: fs.realpathSync(sandbox.dir), home: os.homedir() }) });
+    const sandboxDir = fs.realpathSync(sandbox.dir);
     names.sandbox = cwd;
+    // The operator's GitHub login never enters the sandbox: gh and git's network verbs are shims that leave a request in a mailbox directory a broker out here answers.
+    const mailbox = path.join(sandboxTmp, "broker");
+    const binDir = path.join(tmp, `bin-${n}`);
+    fs.mkdirSync(binDir);
+    fs.copyFileSync(path.join(idfShim, "idf.py"), path.join(binDir, "idf.py"));
+    fs.chmodSync(path.join(binDir, "idf.py"), 0o755);
+    fs.writeFileSync(path.join(binDir, "gh"), shimSource("gh", mailbox, realGit), { mode: 0o755 });
+    fs.writeFileSync(path.join(binDir, "git"), shimSource("git", mailbox, realGit), { mode: 0o755 });
+    recordedRepos = new Set([slug]);
+    broker = await startBroker({
+      dir: mailbox,
+      ctx: { owner: ghOwner, repoPrefix: names.repo, sandbox: sandboxDir, realpath: fs.realpathSync, remoteUrl: (dir, remote) => { const r = spawnSync(realGit, ["-C", dir, "remote", "get-url", remote], { encoding: "utf8" }); return r.status === 0 ? r.stdout.trim() : null; } },
+      io: { exec: (cmd, a, o) => { const r = spawnSync(cmd, a, { cwd: o.cwd, encoding: "utf8", timeout: 300_000, env: brokerEnv(process.env, GIT_HARDENING_ENV) }); return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" }; } },
+      onRequest: (req, reply) => {
+        wf.broker.requests++;
+        if (reply.refused) { wf.broker.refused.push(`${req?.cmd ?? "?"} ${(req?.args ?? []).slice(0, 3).join(" ")}: ${reply.refused}`.slice(0, 200)); log(`broker refused: ${wf.broker.refused.at(-1)}`); }
+        else if (req?.cmd === "gh" && req.args[0] === "repo" && req.args[1] === "create") recordedRepos.add(req.args[2]);
+      },
+    });
+    const readable = [path.join(os.homedir(), ".espressif"), process.env.IDF_PATH, path.join(os.homedir(), "esp"), path.join(os.homedir(), ".nvm"), path.join(os.homedir(), ".gitconfig"), path.join(workspace, task.repo, ".git", "modules")]
+      .filter((r) => r && fs.existsSync(r)).map((r) => fs.realpathSync(r));
+    const wfSettings = JSON.stringify({ ...settingsObj, sandbox: sandboxSettings({ dir: sandboxDir, home: os.homedir(), readable: [...new Set(readable)] }) });
     const mcp = path.join(tmp, `mcp-wf-${n}.json`);
     fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { crosspad: { command: "node", args: [server], env: { ...(gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {}), CROSSPAD_IDF_ROOT: cwd, ...GIT_HARDENING_ENV } } } }));
     const md = claudeMdFor(task, workspace, claudeMdMode);
@@ -529,10 +568,8 @@ const runWorkflow = async (task, rep, n) => {
     const x = {
       task, rep, cwd, md, holder, timeoutMs: timeoutMin * 60_000,
       env: {
-        PATH: `${idfShim}${path.delimiter}${process.env.PATH}`,
+        PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
         TMPDIR: sandboxTmp,
-        // gh keeps its login in the desktop keyring, which the sandbox cannot reach: the session's gh gets the token in its environment instead.
-        ...(ghToken ? { GH_TOKEN: ghToken } : {}),
         ...GIT_HARDENING_ENV,
         CROSSPAD_EVAL_WORKFLOW: "1", CROSSPAD_EVAL_SANDBOX: fs.realpathSync(sandbox.dir), CROSSPAD_EVAL_OWNER: ghOwner, CROSSPAD_EVAL_CREATED_LOG: createdLog,
       },
@@ -588,18 +625,21 @@ const runWorkflow = async (task, rep, n) => {
     }
     // 2. the repos this run created
     try {
+      if (broker) { await broker.close(); broker = null; }
       const fromHook = (readText(createdLog) ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
-      const recorded = [...new Set([slug, ...fromHook])];
-      const r = deleteEvalRepos({ recorded, owner: ghOwner, startedMs, gh: ghRun, log });
+      const recorded = [...new Set([slug, ...fromHook, ...recordedRepos])];
+      const r = deleteEvalRepos({ recorded, owner: ghOwner, startedMs, gh: ghRun, log, sleep: sleepMs });
       wf.repos_deleted = r.deleted.map((d) => d.split("/")[1]);
       wf.repos_refused = r.refused.map((d) => d.split("/")[1] ?? d);
-      if (r.failed.length || r.refused.length) cleanupProblems.push(`${task.id}: repos not deleted: ${[...r.failed, ...r.refused].map((d) => d.split("/")[1] ?? d).join(", ")}`);
+      wf.repos_surviving = r.survivors.map((d) => d.split("/")[1]);
+      for (const pr of r.problems) cleanupProblems.push(`${task.id}: ${pr}`);
     } catch (e) {
       cleanupProblems.push(`${task.id}: repo cleanup failed: ${e.message}`);
     }
     // 3. the sandbox
     if (sandbox) {
-      const done = removeSandbox({ main: path.join(workspace, task.repo), tmpRoot: os.tmpdir(), dir: sandbox.dir, target: sandbox.target, sh: shRun, rmDir: (d) => fs.rmSync(d, { recursive: true, force: true }), log });
+      if (broker) { await broker.close(); broker = null; }
+      const done = removeSandbox({ tmpRoot: os.tmpdir(), dir: sandbox.dir, target: sandbox.target, rmDir: (d) => fs.rmSync(d, { recursive: true, force: true }), log });
       wf.sandbox_removed = done && !fs.existsSync(sandbox.dir);
       if (!wf.sandbox_removed) cleanupProblems.push(`${task.id}: the sandbox ${sandbox.dir} is still there`);
     } else {
