@@ -4,6 +4,7 @@ import { PassThrough } from "stream";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { pathToFileURL } from "url";
 import {
   ClangdClient,
   ClangdError,
@@ -431,7 +432,8 @@ describe("small helpers", () => {
   });
 
   it("converts file uris back to paths and leaves others alone", () => {
-    expect(uriToPath("file:///repo/main.cpp")).toBe("/repo/main.cpp");
+    expect(uriToPath(pathToFileURL(path.resolve("/repo/main.cpp")).href)).toBe(path.resolve("/repo/main.cpp"));
+    expect(uriToPath("file:///C:/x/main.cpp")).toBe(process.platform === "win32" ? "C:\\x\\main.cpp" : "/C:/x/main.cpp");
     expect(uriToPath("not-a-uri")).toBe("not-a-uri");
   });
 });

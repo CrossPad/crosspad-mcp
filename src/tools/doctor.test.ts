@@ -20,7 +20,8 @@ function probe(over: Partial<DoctorProbe> = {}): DoctorProbe {
     idfRoot: () => "/git/platform-idf",
     idfExportExists: () => true,
     pcRoot: () => "/git/crosspad-pc",
-    exists: (p) => ["/git/platform-idf", "/git/crosspad-pc", "/git/platform-idf/build_v2", "/git/platform-idf/build_v2/CrossPad.bin", "/git/crosspad-pc/bin/CrossPad"].includes(p),
+    // the doctor joins paths with the platform separator; the fixture lists them with "/"
+    exists: (p) => ["/git/platform-idf", "/git/crosspad-pc", "/git/platform-idf/build_v2", "/git/platform-idf/build_v2/CrossPad.bin", "/git/crosspad-pc/bin/CrossPad"].includes(p.replace(/\\/g, "/")),
     mtimeMs: (p) => (p.endsWith("CrossPad") || p.endsWith("CrossPad.bin") ? NOW - 60_000 : null),
     newestSourceMtimeMs: () => NOW - 120_000,
     simBinary: () => "/git/crosspad-pc/bin/CrossPad",

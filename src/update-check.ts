@@ -78,6 +78,13 @@ function real(p: string): string {
   try { return fs.realpathSync(p); } catch { return p; }
 }
 
+/** Two directory paths name the same place: Windows paths differ only by case (`C:\\Users` vs `c:\\users`) and by separator. */
+export function samePath(a: string, b: string, platform: string = process.platform): boolean {
+  if (platform !== "win32") return a === b;
+  const norm = (p: string) => path.win32.normalize(p).replace(/[\\/]+$/, "").toLowerCase();
+  return norm(a) === norm(b);
+}
+
 /** True when `nodeModules` is where `npm install -g` puts packages for the node at `execPath` (no npm call). */
 function isGlobalNodeModules(nodeModules: string, execPath: string): boolean {
   const binDir = path.dirname(real(execPath));
@@ -85,7 +92,7 @@ function isGlobalNodeModules(nodeModules: string, execPath: string): boolean {
     ? [path.join(binDir, "node_modules")]
     : [path.join(path.dirname(binDir), "lib", "node_modules")];
   const here = real(nodeModules);
-  return candidates.some((c) => real(c) === here);
+  return candidates.some((c) => samePath(real(c), here));
 }
 
 function pathFreeText(kind: InstallKind): string {

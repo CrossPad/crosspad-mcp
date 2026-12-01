@@ -3,7 +3,7 @@ import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  _setUpdateForTest, checkForUpdate, fetchLatestFromRegistry, ciSet, inNpxCache, installKind, isNewer, isSafePath, quote, markNoticeSent,
+  _setUpdateForTest, checkForUpdate, fetchLatestFromRegistry, ciSet, inNpxCache, installKind, isNewer, isSafePath, quote, samePath, markNoticeSent,
   pendingUpdateNotice, startUpdateCheck, updateInstructions, commandPath,
 } from "./update-check.js";
 import { releaseNotesUrl } from "./docs-links.js";
@@ -144,19 +144,22 @@ describe("installKind / updateInstructions", () => {
   it("npm in a prefix names that prefix, quoted", () => {
     const entry = layout("my prefix/node_modules/crosspad-mcp-server");
     const how = updateInstructions("npm", entry, "/usr/bin/node");
-    expect(how).toBe(`npm install --prefix '${path.join(tmp, "my prefix")}' crosspad-mcp-server@latest, then restart the MCP connection`);
+    expect(how).toBe(`npm install --prefix ${quote(path.join(tmp, "my prefix"))} crosspad-mcp-server@latest, then restart the MCP connection`);
   });
 
   it("npm in the global prefix of the running node says -g", () => {
-    const entry = layout("node22/lib/node_modules/crosspad-mcp-server");
-    fs.mkdirSync(path.join(tmp, "node22", "bin"), { recursive: true });
-    const how = updateInstructions("npm", entry, path.join(tmp, "node22", "bin", "node"));
+    // npm's global modules: <prefix>/lib/node_modules beside bin/ on POSIX, <prefix>/node_modules beside node.exe on Windows
+    const win = process.platform === "win32";
+    const entry = layout(win ? "node22/node_modules/crosspad-mcp-server" : "node22/lib/node_modules/crosspad-mcp-server");
+    const binDir = win ? path.join(tmp, "node22") : path.join(tmp, "node22", "bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    const how = updateInstructions("npm", entry, path.join(binDir, win ? "node.exe" : "node"));
     expect(how).toBe("npm install -g crosspad-mcp-server@latest, then restart the MCP connection");
   });
 
   it("checkout and plugin texts", () => {
     const co = layout("my co", true);
-    expect(updateInstructions("checkout", co)).toBe(`in '${path.join(tmp, "my co")}' run git pull && npm ci && npm run build, then restart the MCP connection`);
+    expect(updateInstructions("checkout", co)).toBe(`in ${quote(path.join(tmp, "my co"))} run git pull && npm ci && npm run build, then restart the MCP connection`);
     expect(updateInstructions("plugin", co)).toMatch(/^update the crosspad plugin from the marketplace.*restart the MCP connection$/);
   });
 });
@@ -381,6 +384,13 @@ describe("quoting and length of the instruction", () => {
 
   it("a backslash alone does not decide the flavour", () => {
     withPlatform("linux", () => expect(quote("/tmp/x\\y")).toBe("'/tmp/x\\y'"));
+  });
+
+  it("compares Windows paths without case or trailing separator, POSIX paths exactly", () => {
+    expect(samePath("C:\\Program Files\\nodejs\\node_modules", "c:\\program files\\NodeJS\\node_modules\\", "win32")).toBe(true);
+    expect(samePath("C:\\a\\node_modules", "C:\\b\\node_modules", "win32")).toBe(false);
+    expect(samePath("/opt/Node/lib", "/opt/node/lib", "linux")).toBe(false);
+    expect(samePath("/opt/node/lib", "/opt/node/lib", "linux")).toBe(true);
   });
 
   it("matches the _npx segment on both separators only", () => {

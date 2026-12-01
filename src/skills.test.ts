@@ -66,7 +66,8 @@ describe("crosspad skill", () => {
     expect(text).not.toMatch(/"\$\{[A-Z_]+\[@\]\+/);
   });
 
-  it("ships executable doctor.sh and setup.sh", () => {
+  // Windows has no execute bit: a script there is run as `bash <script>`
+  it.skipIf(process.platform === "win32")("ships executable doctor.sh and setup.sh", () => {
     for (const f of ["doctor.sh", "setup.sh"]) {
       const p = resolve(root, dir, "scripts", f);
       expect(existsSync(p)).toBe(true);
@@ -94,7 +95,7 @@ describe("before-after skill", () => {
     }
   });
 
-  it("ships executable scripts for both halves", () => {
+  it.skipIf(process.platform === "win32")("ships executable scripts for both halves (no execute bit on Windows)", () => {
     for (const f of [
       "sim_ctl.sh", "sim_tour.py", "sim_kit_shot.py",
       "compare_shots.py", "esp_scroll_fps.py", "esp_fps_report.py",
@@ -116,7 +117,7 @@ describe("crosspad-game-port skill", () => {
     expect(md).toMatch(/scripts\/sim_drive\.py/);
   });
 
-  it("ships the simulator driver, executable", () => {
+  it.skipIf(process.platform === "win32")("ships the simulator driver, executable (no execute bit on Windows)", () => {
     const p = resolve(root, dir, "scripts", "sim_drive.py");
     expect(existsSync(p)).toBe(true);
     expect(statSync(p).mode & 0o100).toBeTruthy();
@@ -211,11 +212,8 @@ describe("skills as documents", () => {
   });
 });
 
-const relativeToRoot = (abs: string) => {
-  // read() resolves against root; a path outside it is reachable with ../
-  const up = root.split("/").filter(Boolean).length;
-  return "../".repeat(up) + abs.replace(/^\//, "");
-};
+// read() resolves against root, and an absolute path resolves to itself
+const relativeToRoot = (abs: string) => abs;
 
 // ---------------------------------------------------------------------------
 // setup.sh / doctor.sh against a throw-away HOME. Nothing here may touch the
@@ -249,7 +247,10 @@ describe("setup.sh --client", () => {
     mkdirSync(dirname(entry), { recursive: true });
     writeFileSync(entry, "// fake server entry\n");
     const env = {
-      PATH: `${withClaudeStub ? stubDir + ":" : ""}${dirname(process.execPath)}:/usr/bin:/bin`,
+      // on Windows bash is Git Bash, found through the runner's own PATH
+      PATH: process.platform === "win32"
+        ? [withClaudeStub ? stubDir : "", dirname(process.execPath), process.env.PATH ?? ""].filter(Boolean).join(";")
+        : `${withClaudeStub ? stubDir + ":" : ""}${dirname(process.execPath)}:/usr/bin:/bin`,
       HOME: home, CODEX_HOME: "", T3CODE_HOME: "", XDG_CONFIG_HOME: "", CROSSPAD_GIT_DIR: join(home, "GIT"),
       CROSSPAD_MCP_ENTRY: entry,
     } as Record<string, string>;
@@ -372,7 +373,7 @@ describe("setup.sh --client", () => {
     expect(existsSync(join(home, "claude-calls.log"))).toBe(false);
   });
 
-  it("a JSON config keeps its file mode", () => {
+  it.skipIf(process.platform === "win32")("a JSON config keeps its file mode (POSIX mode bits)", () => {
     const { home, run } = sandbox();
     const cfg = join(home, clients.t3.file);
     mkdirSync(dirname(cfg), { recursive: true });
@@ -455,7 +456,7 @@ describe("setup.sh --client", () => {
       expect(run(setup, "--client", "codex", "--yes").status).toBe(0);
       expect(readFileSync(cfg, "utf8").startsWith(toml)).toBe(true);
     });
-    it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("a JSON config whose directory cannot be created exits 2 with the script's message, not 1", () => {
+    it.skipIf(process.platform === "win32" || (typeof process.getuid === "function" && process.getuid() === 0))("a JSON config whose directory cannot be created exits 2 with the script's message, not 1", () => {
       const { home, run } = sandbox();
       const parent = join(home, ".gemini");
       mkdirSync(parent);
@@ -469,7 +470,8 @@ describe("setup.sh --client", () => {
     });
   });
 
-  it("a symlinked JSON config stays a symlink and its target is the file that changes", () => {
+  // creating a symlink needs Developer Mode or an elevated shell on Windows
+  it.skipIf(process.platform === "win32")("a symlinked JSON config stays a symlink and its target is the file that changes", () => {
     const { home, run } = sandbox();
     const cfg = join(home, clients.antigravity.file);
     const target = join(home, "dotfiles", "mcp_config.json");
@@ -486,7 +488,7 @@ describe("setup.sh --client", () => {
     expect(readdirSync(dirname(target))).toEqual(["mcp_config.json"]);
   });
 
-  it("a dangling symlink is not replaced: snippet printed, exit 2", () => {
+  it.skipIf(process.platform === "win32")("a dangling symlink is not replaced: snippet printed, exit 2", () => {
     const { home, run } = sandbox();
     const cfg = join(home, clients.t3.file);
     mkdirSync(dirname(cfg), { recursive: true });
