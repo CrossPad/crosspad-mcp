@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 // The bare environment first: nothing may read the machine's CrossPad checkouts before it is set.
 import { enterBareEnvironment } from "../dist/docs-env.js";
-enterBareEnvironment();
+process.on("exit", enterBareEnvironment());
 const { extractBlock, listServerTools, renderToolTables, replaceBlock } = await import("../dist/tool-table.js");
 
 const file = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "docs", "USAGE.md");
