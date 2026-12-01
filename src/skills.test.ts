@@ -284,8 +284,13 @@ describe("setup.sh --client", () => {
         }
         for (const n of skillNames) {
           const md = join(home, ".agents/skills", n, "SKILL.md");
-          expect(existsSync(md), md).toBe(true);
-          expect(realpathSync(md).startsWith(realpathSync(resolve(root, "skills"))), md).toBe(true);
+          expect(existsSync(md), md + "\n" + first.stdout + first.stderr).toBe(true);
+          if (process.platform === "win32") {
+            // setup.sh copies on Windows (a symlink needs Developer Mode) and marks the copy as its own
+            expect(existsSync(join(home, ".agents/skills", n, ".crosspad-mcp-copy")), md).toBe(true);
+          } else {
+            expect(realpathSync(md).startsWith(realpathSync(resolve(root, "skills"))), md).toBe(true);
+          }
         }
         const second = run(setup, "--client", client, "--yes");
         expect(second.status, second.stdout).toBe(1);
