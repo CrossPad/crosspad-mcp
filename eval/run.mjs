@@ -602,7 +602,7 @@ const runWorkflow = async (task, rep, n) => {
     const wfSettings = JSON.stringify({ ...settingsObj, sandbox: sandboxSettings({ dir: sandboxDir, home: os.homedir(), readable: [...new Set(readable)] }) });
     const mcp = path.join(tmp, `mcp-wf-${n}.json`);
     // The server runs git, idf.py and a CMake build on what the session wrote, so it gets a jail of its own (bwrap), not only the session's shell.
-    const kindOf = (f) => { try { const st = fs.statSync(f); return st.isDirectory() ? "dir" : st.isFile() ? "file" : null; } catch { return null; } };
+    const kindOf = (f) => { try { const st = fs.statSync(f); return st.isDirectory() ? "dir" : st.isFile() || st.isSocket() ? "file" : null; } catch { return null; } };
     const runtimeDir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
     const serverEnv = { ...(gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {}), CROSSPAD_IDF_ROOT: cwd, TMPDIR: sandboxTmp, ...gitHardeningEnv(cwd), ...botEnv };
     delete serverEnv.GH_TOKEN;
