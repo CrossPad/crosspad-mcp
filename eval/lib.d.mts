@@ -18,7 +18,7 @@ export function selectTasks<T extends { id: string; area?: string }>(tasks: T[],
 export function sessionCwd(task: { repo?: string }, workspace: string, emptyDir: string): string;
 export const sha256: (buf: string | Uint8Array) => string;
 export const sha256File: (f: string) => string;
-export function claudeMdFor(task: { repo?: string }, workspace: string, mode: string | undefined): string | null;
+export function claudeMdFor(task: { repo?: string }, workspace: string, mode: string | undefined, overrides?: Record<string, string>): string | null;
 export const dateStamp: (d?: Date) => string;
 export function resultsPath(dir: string, label: string | undefined, date?: string): string;
 
