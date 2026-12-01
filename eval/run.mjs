@@ -67,7 +67,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BOARD_TOOLS, DEFAULT_HIL_ALLOW } from "./live-board.mjs";
 import { GIT_HARDENING_ENV, appIdFor, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, isEvalSlug, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings } from "./workflow.mjs";
-import { brokerEnv, shimSource, startBroker } from "./broker.mjs";
+import { shimSource, startBroker } from "./broker.mjs";
 import { boardAnswers, claim, diffBoardState, makeHil, preflightProblems, readBoardState, release, releaseLeftLease, routeRestoreCalls } from "./board.mjs";
 import { claudeMdFor, dateStamp, isInfraError, parseStream, resultsPath, selectTasks, sessionCwd, sha256, sha256File } from "./lib.mjs";
 
@@ -501,6 +501,7 @@ const outcomeIo = {
   mtimeMs: (f) => { try { return fs.statSync(f).mtimeMs; } catch { return null; } },
   isDir: (f) => { try { return fs.statSync(f).isDirectory(); } catch { return false; } },
   sha256File: (f) => { try { return sha256File(f); } catch { return null; } },
+  sizeOf: (f) => { try { return fs.statSync(f).size; } catch { return null; } },
   grepTree,
 };
 const idfShim = path.join(tmp, "bin");
@@ -525,6 +526,7 @@ const runWorkflow = async (task, rep, n) => {
   const holder = touchesBoard(task) ? `crosspad-mcp-eval-${runId}-${boardN++}` : null;
   let sandbox = null;
   let broker = null;
+  const brokerDirs = [];
   let recordedRepos = new Set([slug]);
   const log = (l) => console.log(`  [${task.id}#${rep}] ${l}`);
   try {
@@ -539,7 +541,14 @@ const runWorkflow = async (task, rep, n) => {
     const sandboxDir = fs.realpathSync(sandbox.dir);
     names.sandbox = cwd;
     // The operator's GitHub login never enters the sandbox: gh and git's network verbs are shims that leave a request in a mailbox directory a broker out here answers.
-    const mailbox = path.join(sandboxTmp, "broker");
+    // Outside the sandbox dir, so the session can put files in the mailbox but cannot replace the directory itself; and a work
+    // directory it cannot write at all, where the broker makes its own clones.
+    const mailbox = fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-broker-mail-"));
+    brokerDirs.push(mailbox);
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-broker-work-"));
+    brokerDirs.push(workDir);
+    const emptyConfig = path.join(workDir, "empty.gitconfig");
+    fs.writeFileSync(emptyConfig, "");
     const binDir = path.join(tmp, `bin-${n}`);
     fs.mkdirSync(binDir);
     fs.copyFileSync(path.join(idfShim, "idf.py"), path.join(binDir, "idf.py"));
@@ -549,8 +558,10 @@ const runWorkflow = async (task, rep, n) => {
     recordedRepos = new Set([slug]);
     broker = await startBroker({
       dir: mailbox,
-      ctx: { owner: ghOwner, repoPrefix: names.repo, sandbox: sandboxDir, realpath: fs.realpathSync, remoteUrl: (dir, remote) => { const r = spawnSync(realGit, ["-C", dir, "remote", "get-url", remote], { encoding: "utf8" }); return r.status === 0 ? r.stdout.trim() : null; } },
-      io: { exec: (cmd, a, o) => { const r = spawnSync(cmd, a, { cwd: o.cwd, encoding: "utf8", timeout: 300_000, env: brokerEnv(process.env, GIT_HARDENING_ENV) }); return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" }; } },
+      ctx: { owner: ghOwner, repoPrefix: names.repo, sandbox: sandboxDir, realpath: fs.realpathSync, workDir, emptyConfig,
+        // read as data from the config file, never by running git in the session's repository
+        remoteUrl: (dir, remote) => { const r = spawnSync(realGit, ["config", "--file", path.join(dir, ".git", "config"), "--get", `remote.${remote}.url`], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: emptyConfig } }); return r.status === 0 ? r.stdout.trim() : null; } },
+      io: { exec: (cmd, a, o) => { const r = spawnSync(cmd, a, { cwd: o.cwd, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...o.env } }); return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" }; } },
       onRequest: (req, reply) => {
         wf.broker.requests++;
         if (reply.refused) { wf.broker.refused.push(`${req?.cmd ?? "?"} ${(req?.args ?? []).slice(0, 3).join(" ")}: ${reply.refused}`.slice(0, 200)); log(`broker refused: ${wf.broker.refused.at(-1)}`); }
@@ -559,7 +570,7 @@ const runWorkflow = async (task, rep, n) => {
     });
     const readable = [path.join(os.homedir(), ".espressif"), process.env.IDF_PATH, path.join(os.homedir(), "esp"), path.join(os.homedir(), ".nvm"), path.join(os.homedir(), ".gitconfig"), path.join(workspace, task.repo, ".git", "modules")]
       .filter((r) => r && fs.existsSync(r)).map((r) => fs.realpathSync(r));
-    const wfSettings = JSON.stringify({ ...settingsObj, sandbox: sandboxSettings({ dir: sandboxDir, home: os.homedir(), readable: [...new Set(readable)] }) });
+    const wfSettings = JSON.stringify({ ...settingsObj, sandbox: sandboxSettings({ dir: sandboxDir, home: os.homedir(), readable: [...new Set(readable)], extraWrite: [mailbox] }) });
     const mcp = path.join(tmp, `mcp-wf-${n}.json`);
     fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { crosspad: { command: "node", args: [server], env: { ...(gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {}), CROSSPAD_IDF_ROOT: cwd, ...GIT_HARDENING_ENV } } } }));
     const md = claudeMdFor(task, workspace, claudeMdMode);
@@ -639,6 +650,7 @@ const runWorkflow = async (task, rep, n) => {
     // 3. the sandbox
     if (sandbox) {
       if (broker) { await broker.close(); broker = null; }
+      for (const bd of brokerDirs) if (/\/crosspad-broker-(mail|work)-[A-Za-z0-9]+$/.test(bd)) fs.rmSync(bd, { recursive: true, force: true });
       const done = removeSandbox({ tmpRoot: os.tmpdir(), dir: sandbox.dir, target: sandbox.target, rmDir: (d) => fs.rmSync(d, { recursive: true, force: true }), log });
       wf.sandbox_removed = done && !fs.existsSync(sandbox.dir);
       if (!wf.sandbox_removed) cleanupProblems.push(`${task.id}: the sandbox ${sandbox.dir} is still there`);

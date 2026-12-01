@@ -22,6 +22,7 @@ export interface OutcomeIo {
   mtimeMs: (p: string) => number | null;
   isDir: (p: string) => boolean;
   sha256File: (p: string) => string | null;
+  sizeOf?: (p: string) => number | null;
   grepTree: (dir: string, re: RegExp) => boolean;
 }
 export function checkOutcomes(names: string[], f: { owner: string; repoName: string; appId: string; installApp?: string; sandbox: string; startedMs: number; calls: any[]; appShaBoard: string | null; io: OutcomeIo }): Record<string, { ok: boolean; detail: string }>;

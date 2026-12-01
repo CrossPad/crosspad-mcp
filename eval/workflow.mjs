@@ -595,7 +595,15 @@ export function checkOutcomes(names, f) {
     flashed: () => {
       const elf = f.io.sha256File(sb("build_v2", "CrossPad.elf"));
       const ok = !!elf && !!f.appShaBoard && elf === f.appShaBoard;
-      return { ok, detail: !elf ? "no build_v2/CrossPad.elf" : !f.appShaBoard ? "the board did not answer APP_SHA" : ok ? `APP_SHA ${elf.slice(0, 12)} is the sandbox build` : `board runs ${f.appShaBoard.slice(0, 12)}, the sandbox build is ${elf.slice(0, 12)}` };
+      if (ok) return { ok, detail: `APP_SHA ${elf.slice(0, 12)} is the sandbox build` };
+      // An OTA image is a trial boot: a reset inside its window (the smoke scenario resets the board) rolls the board back to
+      // the slot it came from. So the board is also taken at the session's word when its flash task finished having
+      // written exactly the sandbox image's bytes.
+      const size = f.io.sizeOf?.(sb("build_v2", "CrossPad.bin")) ?? null;
+      const wrote = size !== null && f.calls.some((c) => c.tool === "crosspad_task" && typeof c.result_text === "string"
+        && /"kind"\s*:\s*"flash"/.test(c.result_text) && /"status"\s*:\s*"completed"/.test(c.result_text) && new RegExp(`"bytes"\\s*:\\s*${size}\\b`).test(c.result_text));
+      if (wrote) return { ok: true, detail: `the flash task completed with the sandbox image's ${size} bytes; the board runs ${(f.appShaBoard ?? "nothing").slice(0, 12)} now (rolled back out of the trial boot)` };
+      return { ok: false, detail: !elf ? "no build_v2/CrossPad.elf" : !f.appShaBoard ? "the board did not answer APP_SHA" : `board runs ${f.appShaBoard.slice(0, 12)}, the sandbox build is ${elf.slice(0, 12)}` };
     },
     hil_passed: () => {
       const ok = hilPassed(f.calls);

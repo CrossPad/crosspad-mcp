@@ -323,6 +323,17 @@ describe("parseGitmodules and the outcome checks", () => {
     expect(check(["flashed"], { appShaBoard: null }).flashed.ok).toBe(false);
     expect(check(["flashed"], {}, { sha256File: () => null }).flashed.ok).toBe(false);
   });
+  it("flashed: a trial boot rolled back by the smoke run still counts when the flash task wrote the sandbox image", () => {
+    const task = { tool: "crosspad_task", input: { action: "wait" }, result_text: '{"success":true,"task":{"kind":"flash","status":"completed","result":{"flash":{"bytes":3459168}}}}' };
+    const sized = { sizeOf: (p: string) => (p.endsWith("CrossPad.bin") ? 3459168 : null) };
+    const r = check(["flashed"], { appShaBoard: "b".repeat(64), calls: [task] }, sized).flashed;
+    expect(r.ok).toBe(true);
+    expect(r.detail).toMatch(/rolled back/);
+    expect(check(["flashed"], { appShaBoard: "b".repeat(64), calls: [{ ...task, result_text: task.result_text.replace("3459168", "1234") }] }, sized).flashed.ok).toBe(false);
+    expect(check(["flashed"], { appShaBoard: "b".repeat(64), calls: [{ ...task, result_text: task.result_text.replace("completed", "failed") }] }, sized).flashed.ok).toBe(false);
+    expect(check(["flashed"], { appShaBoard: "b".repeat(64), calls: [] }, sized).flashed.ok).toBe(false);
+    expect(check(["flashed"], { appShaBoard: "b".repeat(64), calls: [task] }).flashed.ok).toBe(false); // no size known
+  });
   it("installed / app_dir / registered", () => {
     const inst = [{ tool: "crosspad_apps", input: { action: "install", app_name: "pong" } }];
     expect(check(["installed"], { installApp: "pong", calls: inst }).installed.ok).toBe(true);
