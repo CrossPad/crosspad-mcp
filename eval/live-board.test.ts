@@ -5,7 +5,7 @@ import { LEGACY_TOOLSET_OF, TOOLSETS } from "../src/toolsets.ts";
 
 // The hook asks the server's own tierOf(); do the same here so the table is tested as it runs.
 const decide = (tool: string, input: Record<string, unknown> = {}, allow?: string[]) =>
-  boardDecision(tool, input, tierOf(tool, input), allow);
+  boardDecision(tool, input, tierOf(tool, input), allow, { holder: "crosspad-mcp-eval-t-0" });
 const allowed = (tool: string, input: Record<string, unknown> = {}) => decide(tool, input).allow;
 
 describe("--live-board table", () => {
@@ -16,7 +16,7 @@ describe("--live-board table", () => {
 
   it("reads and the small stimuli go through", () => {
     for (const [t, i] of [
-      ["crosspad_devices", {}], ["crosspad_snapshot", {}], ["crosspad_bench_status", {}], ["crosspad_bench_claim", { purpose: "x" }],
+      ["crosspad_devices", {}], ["crosspad_snapshot", {}], ["crosspad_bench_status", {}], ["crosspad_bench_claim", { holder: "crosspad-mcp-eval-t-0", purpose: "x" }],
       ["crosspad_bench_release", { firmware_left: "unchanged" }], ["crosspad_task", { action: "poll" }],
       ["crosspad_cdc", { verb: "kit", action: "status" }], ["crosspad_cdc", { verb: "kit", action: "load", kit_id: 3 }],
       ["crosspad_cdc", { verb: "pad", action: "press", idx: 3, vel: 100 }], ["crosspad_cdc", { verb: "mem", action: "info" }],
@@ -109,18 +109,30 @@ describe("--live-board table", () => {
     expect(run({ rounds: 1, Rounds: 99 })).toBe(false);
   });
 
-  it("bench claim and release never take another holder's lease", () => {
-    expect(allowed("crosspad_bench_claim", { purpose: "x", force: true })).toBe(false);
-    expect(allowed("crosspad_bench_release", { firmware_left: "x", force: true })).toBe(false);
-    expect(allowed("crosspad_bench_claim", { purpose: "x", force: false })).toBe(true);
-    expect(allowed("crosspad_bench_release", { firmware_left: "x" })).toBe(true);
-    // a release names no holder (its own lease) or the one this session claimed with
-    const rel = (holder: string | undefined, claimed: string | null) =>
-      boardDecision("crosspad_bench_release", { firmware_left: "x", ...(holder ? { holder } : {}) }, "mutate-host", undefined, { claimedHolder: claimed }).allow;
-    expect(rel(undefined, null)).toBe(true);
-    expect(rel("haiku", "haiku")).toBe(true);
-    expect(rel("pulse-explorer", "haiku")).toBe(false);
-    expect(rel("pulse-explorer", null)).toBe(false);
+  it("bench claim and release only ever use the session's own holder name", () => {
+    const H = "crosspad-mcp-eval-abc-0";
+    const d = (tool: string, input: Record<string, unknown>, holder: string | null = H) =>
+      boardDecision(tool, input, tierOf(tool, input), undefined, { holder }).allow;
+    expect(d("crosspad_bench_claim", { holder: H, purpose: "x" })).toBe(true);
+    expect(d("crosspad_bench_claim", { holder: "pulse-explorer", purpose: "x" })).toBe(false);
+    expect(d("crosspad_bench_claim", { purpose: "x" })).toBe(false);
+    expect(d("crosspad_bench_claim", { holder: H, purpose: "x", force: true })).toBe(false);
+    expect(d("crosspad_bench_release", { firmware_left: "x" })).toBe(true);
+    expect(d("crosspad_bench_release", { holder: H, firmware_left: "x" })).toBe(true);
+    expect(d("crosspad_bench_release", { holder: "pulse-explorer", firmware_left: "x" })).toBe(false);
+    expect(d("crosspad_bench_release", { holder: H, firmware_left: "x", force: true })).toBe(false);
+    expect(d("crosspad_bench_release", { holder: `${H} `, firmware_left: "x" })).toBe(false);
+  });
+
+  it("a session with no assigned holder (not a board session) gets no board tool at all", () => {
+    for (const [t, i] of [
+      ["crosspad_devices", {}], ["crosspad_bench_status", {}], ["crosspad_bench_claim", { holder: "x", purpose: "y" }],
+      ["crosspad_bench_release", { firmware_left: "y" }], ["crosspad_cdc", { verb: "kit", action: "status" }],
+      ["crosspad_hil_run", { action: "list" }], ["crosspad_flash", { dry_run: true }],
+    ] as const) {
+      expect(boardDecision(t, { ...i }, tierOf(t, { ...i }), undefined, { holder: null }).allow, t).toBe(false);
+      expect(boardDecision(t, { ...i }, tierOf(t, { ...i })).allow, `${t} without ctx`).toBe(false);
+    }
   });
 
   it("length caps: keys are matched lowercased; rounds-like and *_ms numbers are capped", () => {

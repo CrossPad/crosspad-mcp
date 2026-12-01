@@ -105,17 +105,22 @@ function hilDecision(input, hilAllow) {
  * @param input  the call's arguments
  * @param tier   the server's tierOf(tool, input)
  * @param hilAllow  scenarios crosspad_hil_run may start
- * @param ctx    { claimedHolder } the holder this session's allowed bench claim named
- * @returns {{allow: boolean, why?: string, claimHolder?: string}} claimHolder: remember it for ctx
+ * @param ctx    { holder } the bench holder name the runner assigned to THIS board session
+ *               (CROSSPAD_EVAL_HOLDER in its environment); a session without one is not
+ *               a board session and gets no board tool at all
+ * @returns {{allow: boolean, why?: string}}
  */
 export function boardDecision(tool, input, tier, hilAllow = DEFAULT_HIL_ALLOW, ctx = {}) {
   const a = input ?? {};
   if (!BOARD_TOOLS.includes(tool)) return no(`${tool} is not a board tool`);
+  const own = typeof ctx.holder === "string" && ctx.holder ? ctx.holder : null;
+  if (!own) return no("this session was not given the board");
   if (tool === "crosspad_flash") return a.dry_run === true ? ok() : no("crosspad_flash is allowed only with dry_run: true (the preflight)");
   if (tool === "crosspad_bench_claim" || tool === "crosspad_bench_release") {
     if (a.force === true) return no("force takes a lease held by someone else; refused");
-    if (tool === "crosspad_bench_claim") return typeof a.holder === "string" && a.holder ? { allow: true, claimHolder: a.holder } : ok();
-    if (typeof a.holder === "string" && a.holder && a.holder !== ctx.claimedHolder) return no("a release may only name the holder this session claimed with");
+    // A claim with another holder's name would renew that lease; a release of it would end it.
+    if (tool === "crosspad_bench_claim" && a.holder !== own) return no(`claim with holder exactly "${own}" (this session's name on the bench)`);
+    if (tool === "crosspad_bench_release" && a.holder !== undefined && a.holder !== own) return no(`a release may only name the holder "${own}" or none`);
     return ok();
   }
   if (tier !== "read" && tier !== "stimulus") return no(`tier ${tier} is not allowed`);

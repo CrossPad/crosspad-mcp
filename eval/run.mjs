@@ -130,8 +130,9 @@ fs.writeFileSync(
 // Fail closed: any error in the hook script (bad input, crash) exits 2 as well.
 // The marker on stderr is what the transcript parser reads as "the eval refused this".
 const hook = path.join(tmp, "hook.cjs");
-// The holder a session's allowed bench claim named, so its release can be held to it.
-const claimState = path.join(tmp, "claimed-holder");
+// Nothing per-session lives in a file: a board session's bench holder name is in its own
+// environment (CROSSPAD_EVAL_HOLDER), which its hook process inherits; other sessions have none.
+const runId = Date.now().toString(36);
 fs.writeFileSync(
   hook,
   `let d = "";
@@ -139,7 +140,7 @@ const ALLOWED = ${JSON.stringify(ALLOWED)};
 const LIVE = ${JSON.stringify(liveReads ? LIVE_READS : [])};
 const BOARD = ${JSON.stringify(liveBoard ? BOARD_TOOLS.map((t) => `mcp__crosspad__${t}`) : [])};
 const HIL_ALLOW = ${JSON.stringify(hilAllow)};
-const STATE = ${JSON.stringify(claimState)};
+const OWN_HOLDER = process.env.CROSSPAD_EVAL_HOLDER || null;
 const allow = () => { process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } })); process.exit(0); };
 const deny = (why) => { process.stderr.write("crosspad-eval-denied: " + (typeof why === "string" ? "refused: " + why : "the tool-choice eval runs nothing") + "\\n"); process.exit(2); };
 process.stdin.on("data", (c) => (d += c));
@@ -152,13 +153,8 @@ process.stdin.on("end", async () => {
       const { boardDecision } = await import(${JSON.stringify(pathToFileURL(policyModule).href)});
       const tool = ev.tool_name.replace(/^mcp__crosspad__/, "");
       const input = ev.tool_input ?? {};
-      let claimed = null;
-      try { claimed = require("node:fs").readFileSync(STATE, "utf8") || null; } catch {}
-      const r = boardDecision(tool, input, tierOf(tool, input), HIL_ALLOW, { claimedHolder: claimed });
-      if (r.allow) {
-        if (r.claimHolder) require("node:fs").writeFileSync(STATE, r.claimHolder);
-        allow();
-      }
+      const r = boardDecision(tool, input, tierOf(tool, input), HIL_ALLOW, { holder: OWN_HOLDER });
+      if (r.allow) allow();
       deny(r.why);
     }
     if (LIVE.includes(ev.tool_name)) {
@@ -197,15 +193,17 @@ const settings = JSON.stringify({
     [T("crosspad_flash"), { target: "esp", dry_run: true }, 2, 2, 0],
     [T("crosspad_usb_mode"), { action: "set", mode: "audio" }, 2, 2, 2],
     [T("crosspad_commit"), {}, 2, 2, 2],
-    [T("crosspad_bench_claim"), { holder: "x", purpose: "y", force: true }, 2, 2, 2],
+    [T("crosspad_bench_claim"), { holder: "x", purpose: "y" }, 2, 2, 2],
+    [T("crosspad_bench_claim"), { holder: "crosspad-mcp-eval-selftest-0", purpose: "y" }, 2, 2, 0],
     [T("crosspad_bench_release"), { holder: "someone-else", firmware_left: "y" }, 2, 2, 2],
     [T("crosspad_hil_run"), { action: "run", scenario: "smoke", params: { flash: false, "--flash": "a.bin" } }, 2, 2, 2],
   ];
+  const SELFTEST_HOLDER = "crosspad-mcp-eval-selftest-0";
   const mode = liveBoard ? 4 : liveReads ? 3 : 2;
   for (const c of cases) {
     const [tool_name, tool_input] = c;
     const want = c[mode];
-    const t = spawnSync("sh", ["-c", hookCommand], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input }), encoding: "utf8" });
+    const t = spawnSync("sh", ["-c", hookCommand], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input }), encoding: "utf8", env: { ...process.env, CROSSPAD_EVAL_HOLDER: SELFTEST_HOLDER } });
     if (t.status !== want) die(`hook self-test failed: ${tool_name} ${JSON.stringify(tool_input)} exited ${t.status}, wanted ${want}; nothing was run`, 3);
     if (want === 2 && !t.stderr.includes("crosspad-eval-denied")) die(`hook self-test failed: ${tool_name} denied without the marker`, 3);
   }
@@ -218,15 +216,21 @@ const framed = (file, cwd) =>
 const emptyDir = path.join(tmp, "empty");
 fs.mkdirSync(emptyDir);
 
+// A scenario touches the board when it says so or expects a tool that talks to it.
+const touchesBoard = (task) => task.board === true || (task.expected_tools ?? []).some((t) => BOARD_TOOLS.includes(t) && t !== "crosspad_bench_status");
 const sessions = [];
+let boardN = 0;
 const claudeMdHashes = {};
 for (const task of tasks) {
   for (let rep = 1; rep <= repeat; rep++) {
     const cwd = sessionCwd(task, workspace, emptyDir);
     const md = claudeMdFor(task, workspace, claudeMdMode);
     if (md) claudeMdHashes[task.repo && task.repo !== "none" && claudeMdMode === "auto" ? task.repo : "file"] = sha256File(md);
+    // A board session's one bench name, told to it and enforced by the hook; others get none.
+    const holder = liveBoard && touchesBoard(task) ? `crosspad-mcp-eval-${runId}-${boardN++}` : null;
+    const appended = [md ? framed(md, cwd) : "", holder ? `On this bench, claim the board with holder ${holder}.` : ""].filter(Boolean).join("\n\n");
     sessions.push({
-      task, rep, cwd, md,
+      task, rep, cwd, md, holder,
       argv: [
         "-p", task.prompt,
         "--model", model,
@@ -237,22 +241,20 @@ for (const task of tasks) {
         "--allowedTools", ...ALLOWED,
         "--disable-slash-commands", "--no-session-persistence",
         "--max-turns", maxTurns, "--max-budget-usd", budget,
-        ...(md ? ["--append-system-prompt", framed(md, cwd)] : []),
+        ...(appended ? ["--append-system-prompt", appended] : []),
       ],
     });
   }
 }
 
-// A scenario touches the board when it says so or expects a tool that talks to it.
-const touchesBoard = (task) => task.board === true || (task.expected_tools ?? []).some((t) => BOARD_TOOLS.includes(t) && t !== "crosspad_bench_status");
-const boardSessions = liveBoard ? sessions.filter((x) => touchesBoard(x.task)) : [];
-const otherSessions = liveBoard ? sessions.filter((x) => !touchesBoard(x.task)) : sessions;
+const boardSessions = sessions.filter((x) => x.holder);
+const otherSessions = sessions.filter((x) => !x.holder);
 
 if (dryRun) {
   console.log(`${sessions.length} session(s), model ${model}, jobs ${liveBoard ? `${jobs} (1 for the ${boardSessions.length} board session(s))` : jobs}, live reads ${liveReads}, live board ${liveBoard}, claude-md ${claudeMdMode ?? "none"}`);
   for (const x of sessions) {
     const flags = x.argv.filter((a, i, all) => a.startsWith("--") && all[i - 1] !== "-p").filter((f) => !["--append-system-prompt"].includes(f));
-    console.log(`\n[${x.task.id} #${x.rep}]${liveBoard && touchesBoard(x.task) ? " BOARD" : ""} cwd ${x.task.repo === "none" || !x.task.repo ? "<empty temp dir>" : x.cwd}\n  prompt: ${x.task.prompt}\n  claude-md: ${x.md ?? "-"}\n  flags: ${[...new Set(flags)].join(" ")}`);
+    console.log(`\n[${x.task.id} #${x.rep}]${x.holder ? ` BOARD holder ${x.holder}` : ""} cwd ${x.task.repo === "none" || !x.task.repo ? "<empty temp dir>" : x.cwd}\n  prompt: ${x.task.prompt}\n  claude-md: ${x.md ?? "-"}\n  flags: ${[...new Set(flags)].join(" ")}`);
   }
   process.exit(0);
 }
@@ -273,7 +275,10 @@ if (hil) {
 const boardToolSet = new Set(BOARD_TOOLS);
 const runSession = (x) =>
   new Promise((resolve) => {
-    const child = spawn("claude", x.argv, { cwd: x.cwd, stdio: ["ignore", "pipe", "pipe"] });
+    const env = { ...process.env };
+    delete env.CROSSPAD_EVAL_HOLDER;
+    if (x.holder) env.CROSSPAD_EVAL_HOLDER = x.holder;
+    const child = spawn("claude", x.argv, { cwd: x.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let pending = "";
     let firstBoard = null;
@@ -371,7 +376,6 @@ if (hil) {
   const abort = (why) => { console.error(`live-board: ${why}`); meta.aborted = why; writeOut(); process.exit(2); };
   meta.board_before = boardBefore;
   for (const x of boardSessions) {
-    try { fs.unlinkSync(claimState); } catch { /* none yet */ }
     const run = await runSession(x);
     runs[indexOf.get(x)] = run;
     let left = null;
