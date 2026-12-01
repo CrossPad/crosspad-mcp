@@ -23,6 +23,14 @@ export const EVAL_PREFIX = "crosspad-eval-";
 export const OUTCOMES = ["repo_private", "tag", "submodule", "build_ok", "flashed", "hil_passed", "installed", "app_dir", "registered"];
 export const TAG = "v0.1.0";
 
+/** Outcomes that need a GitHub repository created and pushed by the session. */
+export const GITHUB_OUTCOMES = ["repo_private", "tag", "submodule"];
+/** The GitHub-credential broker (eval/broker.mjs) is DISABLED: how a sandboxed session may publish to GitHub without the
+ *  operator's login ever touching a path the session controls is undecided (the project owner decides). */
+export const GITHUB_BROKER_ENABLED = false;
+export const needsGithub = (task) => (task.outcome ?? []).some((o) => GITHUB_OUTCOMES.includes(o));
+export const githubRefusal = (ids) => `workflow scenario(s) ${ids.join(", ")} need to create and push a private GitHub repo, and that path is disabled: the broker that would hold the operator's GitHub login outside the sandbox is not approved (it still reads and writes paths the session controls). Run the scenarios without a GitHub outcome (install-registry-app, new-app-local) or wait for the owner's decision.`;
+
 const no = (why) => ({ allow: false, why });
 const ok = (extra = {}) => ({ allow: true, ...extra });
 const str = (v) => (typeof v === "string" ? v : "");

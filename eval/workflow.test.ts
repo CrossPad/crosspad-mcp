@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
-  GIT_HARDENING_ENV, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+  GITHUB_BROKER_ENABLED, githubRefusal, needsGithub, GIT_HARDENING_ENV, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
 } from "./workflow.mjs";
 
 const OWNER = "some-owner";
@@ -629,5 +629,16 @@ describe("OS containment", () => {
     expect(sandboxProblems(sh(["bwrap"]))[0]).toMatch(/socat is not installed/);
     expect(sandboxProblems(sh([])).length).toBe(2);
     expect(sandboxProblems(sh(["bwrap", "socat"], false))[0]).toMatch(/cannot create a sandbox/);
+  });
+});
+
+describe("the GitHub path is disabled", () => {
+  it("the broker is off, and exactly the scenarios that publish to GitHub are the ones refused", () => {
+    expect(GITHUB_BROKER_ENABLED).toBe(false);
+    const tasks = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "tasks.json"), "utf8")).tasks.filter((t: { workflow?: boolean }) => t.workflow);
+    expect(tasks.filter(needsGithub).map((t: { id: string }) => t.id)).toEqual(["demo-audio-app-private"]);
+    expect(needsGithub({ outcome: ["installed", "build_ok"] })).toBe(false);
+    expect(needsGithub({ outcome: ["tag"] })).toBe(true);
+    expect(githubRefusal(["x"])).toMatch(/disabled/);
   });
 });

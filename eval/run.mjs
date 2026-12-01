@@ -66,7 +66,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BOARD_TOOLS, DEFAULT_HIL_ALLOW } from "./live-board.mjs";
-import { GIT_HARDENING_ENV, appIdFor, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, isEvalSlug, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings } from "./workflow.mjs";
+import { GITHUB_BROKER_ENABLED, GIT_HARDENING_ENV, appIdFor, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, githubRefusal, isEvalSlug, needsGithub, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings } from "./workflow.mjs";
 import { shimSource, startBroker } from "./broker.mjs";
 import { boardAnswers, claim, diffBoardState, makeHil, preflightProblems, readBoardState, release, releaseLeftLease, routeRestoreCalls } from "./board.mjs";
 import { claudeMdFor, dateStamp, isInfraError, parseStream, resultsPath, selectTasks, sessionCwd, sha256, sha256File } from "./lib.mjs";
@@ -342,6 +342,11 @@ if (dryRun) {
     }
   }
   process.exit(0);
+}
+
+if (workflow && !GITHUB_BROKER_ENABLED) {
+  const blocked = workflowTasks.filter(needsGithub).map((t) => t.id);
+  if (blocked.length) die(githubRefusal(blocked));
 }
 
 // Pre-flight, before any session: the bench free, one board in the CDC profile; its state read and kept.

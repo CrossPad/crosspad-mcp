@@ -38,3 +38,7 @@ export function sandboxSettings(o: { dir: string; home: string; readable?: strin
 export function sandboxProblems(sh: (cmd: string, args: string[]) => { status: number; stdout: string; stderr: string }): string[];
 export function ghDecision(args: string[], cwd: string, ctx: ShellCtx): Decision;
 export function gitDecision(args: string[], cwd: string, ctx: ShellCtx): Decision;
+export const GITHUB_OUTCOMES: string[];
+export const GITHUB_BROKER_ENABLED: boolean;
+export const needsGithub: (task: { outcome?: string[] }) => boolean;
+export const githubRefusal: (ids: string[]) => string;
