@@ -887,6 +887,9 @@ export function staleEvalRepos(repos, nowMs, hours = 24) {
 
 // ── the server's own jail ────────────────────────────────────────────────
 
+/** Where a secret's file appears inside the server's jail (in its private /tmp). */
+export const JAIL_SECRET_DIR = "/tmp/.crosspad-eval";
+
 /**
  * bwrap arguments (up to and including `--` and the command) that run the crosspad MCP server in a jail of its own: its tools run
  * git, idf.py and a CMake build on files the session wrote, so it must not be able to do more than the session's shell.
@@ -894,9 +897,9 @@ export function staleEvalRepos(repos, nowMs, hours = 24) {
  * session, an explicit environment, root read-only, devices through (the board's ports), /tmp private, the home directory
  * and the runtime directory (the session D-Bus) empty but for what is bound back, the container sockets hidden.
  * Writable: the sandbox dir, the hub's runtime dir, the bench's state dir. Bind sources are always the host's paths.
- * @param {{ home: string, sandboxDir: string, sandboxTmp: string, runtimeDir: string, readOnlyDirs?: string[], maskFiles?: string[], env?: Record<string, string>, kind: (p: string) => "dir" | "file" | null, command: string[] }} o
+ * @param {{ home: string, sandboxDir: string, sandboxTmp: string, runtimeDir: string, readOnlyDirs?: string[], maskFiles?: string[], env?: Record<string, string>, secretFiles?: Record<string, string>, kind: (p: string) => "dir" | "file" | null, command: string[] }} o
  */
-export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs = [], maskFiles = [], env = {}, kind, command }) {
+export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs = [], maskFiles = [], env = {}, secretFiles = {}, kind, command }) {
   const a = ["--unshare-all", "--share-net", "--new-session", "--die-with-parent", "--clearenv",
     "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", runtimeDir];
   for (const d of ["/run/docker", "/run/podman", "/run/containerd"]) if (kind(d) === "dir") a.push("--tmpfs", d);
@@ -909,6 +912,11 @@ export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readO
   for (const d of readOnlyDirs) if (kind(d) !== null) a.push("--ro-bind", d, d);
   for (const f of maskFiles) if (kind(f) === "file") a.push("--ro-bind", "/dev/null", f);
   for (const [k, v] of Object.entries(env)) a.push("--setenv", k, v);
-  a.push("--chdir", sandboxDir, "--", ...command);
+  // A secret never goes through argv (every local process reads it with ps): its file is bound in and a wrapper puts it in the
+  // environment of the command only.
+  const names = Object.keys(secretFiles);
+  for (const k of names) a.push("--ro-bind", secretFiles[k], `${JAIL_SECRET_DIR}/${k}`);
+  const wrap = names.length ? ["sh", "-c", `${names.map((k) => `${k}="$(cat ${JAIL_SECRET_DIR}/${k})"; export ${k}`).join("; ")}; exec "$@"`, "sh"] : [];
+  a.push("--chdir", sandboxDir, "--", ...wrap, ...command);
   return a;
 }

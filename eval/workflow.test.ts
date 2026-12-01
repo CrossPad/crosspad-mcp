@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
-  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, gitHardeningEnv, serverJailArgs, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, gitHardeningEnv, serverJailArgs, JAIL_SECRET_DIR, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
 } from "./workflow.mjs";
 
 const OWNER = "some-owner";
@@ -721,6 +721,18 @@ describe("the server's jail", () => {
     expect(has(a, "--ro-bind", "/tmp/runner/bot-1", "/tmp/runner/bot-1")).toBe(true);
     expect(a).not.toContain(`${home}/.espressif`);
     expect(has(a, "--ro-bind", "/dev/null", `${home}/.config/tok/gh-token`)).toBe(true);
+  });
+  it("a secret is delivered by a file and a wrapper, never in argv", () => {
+    const a = jail({ env: { PATH: "/bin" }, secretFiles: { GH_TOKEN: "/tmp/runner/bot-1/gh-token" } });
+    expect(a.join(" ")).not.toContain("ghp_SECRET");
+    expect(has(a, "--ro-bind", "/tmp/runner/bot-1/gh-token", `${JAIL_SECRET_DIR}/GH_TOKEN`)).toBe(true);
+    expect(a.some((x) => x === "GH_TOKEN" && a[a.indexOf(x) - 1] === "--setenv")).toBe(false);
+    const dd = a.indexOf("--", a.indexOf("--chdir"));
+    expect(a.slice(dd + 1, dd + 3)).toEqual(["sh", "-c"]);
+    expect(a[dd + 3]).toContain(`cat ${JAIL_SECRET_DIR}/GH_TOKEN`);
+    expect(a.slice(-2)).toEqual(["node", "dist/index.js"]);
+    // the value itself given as an env var is the caller's mistake, and shows: nothing in the builder derives it
+    expect(jail({ env: { PATH: "/bin" } }).join(" ")).not.toContain("GH_TOKEN");
   });
   it("the command follows --, after the working directory", () => {
     const a = jail();

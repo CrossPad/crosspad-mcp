@@ -47,4 +47,5 @@ export const botGitConfig: (bot: { name: string; email: string }) => string;
 export const botSessionEnv: (o: { token: string; ghConfigDir: string; gitConfigFile: string }) => Record<string, string>;
 export function staleEvalRepos(repos: { name: string; createdAt: string }[], nowMs: number, hours?: number): string[];
 export const SECRET_PATHS: string[];
-export function serverJailArgs(o: { home: string; sandboxDir: string; sandboxTmp: string; runtimeDir: string; readOnlyDirs?: string[]; maskFiles?: string[]; env?: Record<string, string>; kind: (p: string) => "dir" | "file" | null; command: string[] }): string[];
+export function serverJailArgs(o: { home: string; sandboxDir: string; sandboxTmp: string; runtimeDir: string; readOnlyDirs?: string[]; maskFiles?: string[]; env?: Record<string, string>; secretFiles?: Record<string, string>; kind: (p: string) => "dir" | "file" | null; command: string[] }): string[];
+export const JAIL_SECRET_DIR: string;

@@ -605,9 +605,13 @@ const runWorkflow = async (task, rep, n) => {
     const kindOf = (f) => { try { const st = fs.statSync(f); return st.isDirectory() ? "dir" : st.isFile() ? "file" : null; } catch { return null; } };
     const runtimeDir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
     const serverEnv = { ...(gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {}), CROSSPAD_IDF_ROOT: cwd, TMPDIR: sandboxTmp, ...gitHardeningEnv(cwd), ...botEnv };
+    delete serverEnv.GH_TOKEN;
+    // The token reaches the jail as a file the wrapper reads, never through argv.
+    const jailToken = path.join(botDir, "gh-token");
+    fs.writeFileSync(jailToken, botToken, { mode: 0o400 });
     // A cleared environment: only what the build and the hub's client need, and the bot's. Home is empty but for `readable`, the hil venv and the server's own tree.
     const jailEnv = { ...Object.fromEntries(["PATH", "HOME", "LANG", "LC_ALL", "USER", "LOGNAME", "IDF_PATH", "IDF_TOOLS_PATH", "XDG_RUNTIME_DIR"].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]])), PATH: `${binDir}${path.delimiter}${process.env.PATH}`, ...serverEnv };
-    const jail = (command) => serverJailArgs({ home: os.homedir(), sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs: [botDir, binDir, ...readable, path.join(os.homedir(), "GIT", "crosspad-hil"), path.resolve(path.dirname(server), "..")], maskFiles: [tokenFile], env: jailEnv, kind: kindOf, command });
+    const jail = (command) => serverJailArgs({ home: os.homedir(), sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs: [botDir, binDir, ...readable, path.join(os.homedir(), "GIT", "crosspad-hil"), path.resolve(path.dirname(server), "..")], maskFiles: [tokenFile], env: jailEnv, secretFiles: { GH_TOKEN: jailToken }, kind: kindOf, command });
     {
       // From inside the jail: a write outside the sandbox fails, the operator's gh config and the token file are not there, the board's ports are, the hub answers.
       const probe = (script) => spawnSync("bwrap", jail(["sh", "-c", script]), { encoding: "utf8", timeout: 60_000 });
