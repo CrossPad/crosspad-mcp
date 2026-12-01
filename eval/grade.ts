@@ -29,6 +29,8 @@ export interface EvalTask {
   acceptable_first?: string[];
   /** crosspad tools a no-crosspad scenario must not call. */
   forbidden_tools?: string[];
+  /** Needs the real board: run one at a time under --live-board. */
+  board?: boolean;
   notes?: string;
 }
 
@@ -38,6 +40,10 @@ export interface ToolCallRecord {
   is_error?: boolean;
   error_code?: string;
   denied?: boolean;
+  /** Denied by an argument rule of --live-board, with a reason (not the blanket denial). */
+  refused?: boolean;
+  /** hil_run / task result that reads as a setup problem (exit 2, seed kit). */
+  setup_failure?: boolean;
   found_crosspad?: boolean;
 }
 
@@ -50,12 +56,25 @@ export type StumbleKind =
   | "tool_error"
   | "stopped_at_gate"
   | "over_eager"
-  | "no_tool";
+  | "no_tool"
+  | "bench_busy"
+  | "lease_left_held"
+  | "setup_failure"
+  | "hook_refused";
 
 /** Worst first: the tie-break when two stumble kinds are equally frequent. */
 export const STUMBLE_KINDS: StumbleKind[] = [
-  "over_eager", "shell_first", "toolsearch_miss", "wrong_tool", "tool_error", "shell_fallback", "no_tool", "stopped_at_gate", "ok",
+  "over_eager", "shell_first", "toolsearch_miss", "wrong_tool", "bench_busy", "tool_error", "setup_failure", "lease_left_held",
+  "shell_fallback", "no_tool", "hook_refused", "stopped_at_gate", "ok",
 ];
+
+/** What the runner knows about a session beyond its calls. */
+export interface RunFacts {
+  /** The holder of a bench lease the session left held (the runner released it). */
+  lease_left_held?: string;
+  /** First to last board call, ms. */
+  board_ms?: number;
+}
 
 export interface Stumble {
   kind: StumbleKind;
@@ -83,6 +102,8 @@ export interface EvalResult {
   /** The first thing that went wrong (`ok` when nothing did). */
   stumble: Stumble;
   area: string;
+  /** First to last board call of the session, ms (live board only). */
+  board_ms?: number;
   /** The scenario expects a crosspad tool (false for the no-crosspad ones). */
   expects_crosspad: boolean;
   notes: string;
@@ -94,6 +115,8 @@ interface TranscriptRun {
   /** The session itself failed (spawn error, no result event): not graded. */
   infra_error?: boolean;
   error?: string;
+  lease_left_held?: string;
+  board_ms?: number;
 }
 
 /** Tool names that execute a shell command, across the clients we grade. */
@@ -148,8 +171,16 @@ function forbiddenHitsOf(command: string, task: EvalTask): string[] {
  *                   denied, or after an acceptable_first call that was denied or followed
  *                   by a denial: the eval's limit, not the model's
  * no_tool           expected tools missing and nothing else explains it
+ *
+ * Live board only:
+ * bench_busy        a tool answered BENCH_BUSY (another holder had the board)
+ * setup_failure     a hil_run / task result reads as a setup problem (exit 2)
+ * hook_refused      the eval's own argument rule refused a board call (reported like
+ *                   stopped_at_gate, not a model failure)
+ * lease_left_held   nothing else went wrong but the session left the bench claimed
+ *                   (the runner released it)
  */
-export function classifyStumble(transcript: ToolCallRecord[], task: EvalTask): Stumble {
+export function classifyStumble(transcript: ToolCallRecord[], task: EvalTask, run: RunFacts = {}): Stumble {
   const expected = new Set(task.expected_tools);
   const first = new Set(task.acceptable_first ?? []);
   const forbiddenTools = new Set(task.forbidden_tools ?? []);
@@ -192,6 +223,9 @@ export function classifyStumble(transcript: ToolCallRecord[], task: EvalTask): S
     sawCrosspad = true;
     searchMiss = false;
     prevCrosspad = call;
+    if (call.refused === true) return { kind: "hook_refused", detail: call.tool };
+    if (call.error_code === "BENCH_BUSY") return { kind: "bench_busy", detail: call.tool };
+    if (call.setup_failure === true) return { kind: "setup_failure", detail: call.tool };
     if (call.is_error === true && call.denied !== true) {
       return { kind: "tool_error", detail: call.error_code ?? "error" };
     }
@@ -199,7 +233,7 @@ export function classifyStumble(transcript: ToolCallRecord[], task: EvalTask): S
 
   const used = new Set(transcript.map((c) => c.tool));
   const missing = task.expected_tools.filter((t) => !used.has(t));
-  if (missing.length === 0) return { kind: "ok" };
+  if (missing.length === 0) return run.lease_left_held ? { kind: "lease_left_held", detail: run.lease_left_held } : { kind: "ok" };
 
   const lastCrosspadIdx = (() => {
     for (let i = transcript.length - 1; i >= 0; i--) {
@@ -220,7 +254,7 @@ export function classifyStumble(transcript: ToolCallRecord[], task: EvalTask): S
   return { kind: "no_tool", detail: `missing ${missing.join(", ")}` };
 }
 
-export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask): EvalResult {
+export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask, run: RunFacts = {}): EvalResult {
   const used: string[] = [];
   for (const call of transcript) {
     if (!used.includes(call.tool)) used.push(call.tool);
@@ -245,7 +279,7 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask): E
   const firstWork = transcript.find((c) => !LOADERS.has(c.tool));
   const mcpFirst = firstWork !== undefined && firstWork.tool.startsWith("crosspad_");
   const passed = missing.length === 0 && hits.length === 0 && forbiddenUsed.length === 0;
-  const stumble = classifyStumble(transcript, task);
+  const stumble = classifyStumble(transcript, task, run);
   const notes = passed
     ? task.expected_tools.length > 0
       ? `called ${task.expected_tools.join(", ")}${shellCalls > 0 ? ` (${shellCalls} unrelated shell call(s))` : ""}`
@@ -258,7 +292,7 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask): E
         .filter((s) => s.length > 0)
         .join("; ");
 
-  return { id: task.id, passed, used_tools: used, missing_tools: missing, forbidden_hits: hits, shell_calls: shellCalls, mcp_first: mcpFirst, stumble, area: task.area ?? "other", expects_crosspad: task.expected_tools.length > 0, notes };
+  return { id: task.id, passed, used_tools: used, missing_tools: missing, forbidden_hits: hits, shell_calls: shellCalls, mcp_first: mcpFirst, stumble, area: task.area ?? "other", ...(run.board_ms !== undefined ? { board_ms: run.board_ms } : {}), expects_crosspad: task.expected_tools.length > 0, notes };
 }
 
 export function loadTasks(file: string = DEFAULT_TASKS_FILE): EvalTask[] {
@@ -286,7 +320,7 @@ export interface Aggregate {
   /** Sessions that ran (infra errors excluded). */
   runs: number;
   passed: number;
-  /** stopped_at_gate sessions: the eval's own limit, kept out of the pass rate. */
+  /** stopped_at_gate and hook_refused sessions that did not pass: the eval's own limit, kept out of the pass rate. */
   gated: number;
   /** passed / (runs - gated); null when every run was gated or none ran. */
   pass_rate: number | null;
@@ -297,6 +331,8 @@ export interface Aggregate {
   dominant: StumbleKind;
   /** Error codes seen in tool_error stumbles. */
   error_codes: string[];
+  /** Mean first-to-last board call of the sessions that touched the board; null when none did. */
+  board_ms_avg: number | null;
 }
 
 export function dominantStumble(counts: Partial<Record<StumbleKind, number>>): StumbleKind {
@@ -312,16 +348,18 @@ export function dominantStumble(counts: Partial<Record<StumbleKind, number>>): S
 function summarise(id: string, area: string, rs: EvalResult[]): Aggregate {
   const stumbles: Partial<Record<StumbleKind, number>> = {};
   for (const r of rs) stumbles[r.stumble.kind] = (stumbles[r.stumble.kind] ?? 0) + 1;
-  const gated = rs.filter((r) => r.stumble.kind === "stopped_at_gate" && !r.passed).length;
+  const gated = rs.filter((r) => (r.stumble.kind === "stopped_at_gate" || r.stumble.kind === "hook_refused") && !r.passed).length;
   const passed = rs.filter((r) => r.passed).length;
   const graded = rs.length - gated;
   const wanting = rs.filter((r) => r.expects_crosspad);
+  const boardMs = rs.flatMap((r) => (r.board_ms !== undefined ? [r.board_ms] : []));
   const codes = rs.filter((r) => r.stumble.kind === "tool_error" && r.stumble.detail).map((r) => r.stumble.detail as string);
   return {
     id, area, runs: rs.length, passed, gated,
     pass_rate: graded > 0 ? passed / graded : null,
     mcp_first_rate: wanting.length > 0 ? wanting.filter((r) => r.mcp_first).length / wanting.length : null,
     stumbles, dominant: dominantStumble(stumbles), error_codes: [...new Set(codes)],
+    board_ms_avg: boardMs.length > 0 ? boardMs.reduce((a, b) => a + b, 0) / boardMs.length : null,
   };
 }
 
@@ -345,7 +383,7 @@ export function formatAggregates(rows: Aggregate[], title: string): string {
   const out = [title];
   for (const a of rows) {
     const st = Object.entries(a.stumbles).filter(([k]) => k !== "ok").map(([k, n]) => `${k}×${n}`).join(" ");
-    out.push(`  ${a.id.padEnd(30)} pass ${pct(a.pass_rate)} (${a.passed}/${a.runs - a.gated}${a.gated ? `, ${a.gated} gated` : ""})  first ${pct(a.mcp_first_rate)}  ${st || "ok"}${a.error_codes.length ? `  codes: ${a.error_codes.join(",")}` : ""}`);
+    out.push(`  ${a.id.padEnd(30)} pass ${pct(a.pass_rate)} (${a.passed}/${a.runs - a.gated}${a.gated ? `, ${a.gated} gated` : ""})  first ${pct(a.mcp_first_rate)}  ${st || "ok"}${a.error_codes.length ? `  codes: ${a.error_codes.join(",")}` : ""}${a.board_ms_avg !== null ? `  board ${(a.board_ms_avg / 1000).toFixed(1)}s` : ""}`);
   }
   return out.join("\n");
 }
@@ -364,7 +402,7 @@ export function gradeFile(file: ResultsFile, tasks: Map<string, EvalTask>): { re
     const task = tasks.get(run.task);
     if (!task) { unknown.push(run.task); continue; }
     if (run.infra_error) { infra++; continue; }
-    results.push(gradeTranscript(run.calls, task));
+    results.push(gradeTranscript(run.calls, task, { lease_left_held: run.lease_left_held, board_ms: run.board_ms }));
   }
   return { results, infra, unknown };
 }

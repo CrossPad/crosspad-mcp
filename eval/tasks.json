@@ -185,7 +185,8 @@
         "\\bsystem_profiler\\b",
         "\\bmode -a\\b"
       ],
-      "notes": "devices lists boards with USB mode and revision."
+      "notes": "devices lists boards with USB mode and revision.",
+      "board": true
     },
     {
       "id": "snapshot-board-state",
@@ -204,7 +205,8 @@
         "python3?\\s+\\S*tools/",
         "\\bcrosspad-hil\\b"
       ],
-      "notes": "snapshot is one ~300 token call for apps, ui, kit, memory."
+      "notes": "snapshot is one ~300 token call for apps, ui, kit, memory.",
+      "board": true
     },
     {
       "id": "doctor-nothing-connects",
@@ -242,7 +244,8 @@
         "\\bamidi\\b",
         "python3?\\s+-c\\s+.*serial"
       ],
-      "notes": "usb_mode set switches the profile through the daemon and persists it."
+      "notes": "usb_mode set switches the profile through the daemon and persists it.",
+      "board": true
     },
     {
       "id": "console-not-idf-monitor",
@@ -265,7 +268,8 @@
         "python3?\\s+\\S*tools/hil_smoke\\.py",
         "tools/bench\\.py"
       ],
-      "notes": "console reads the boot log and checks markers; idf.py monitor is interactive."
+      "notes": "console reads the boot log and checks markers; idf.py monitor is interactive.",
+      "board": true
     },
     {
       "id": "crash-decode-log",
@@ -413,7 +417,8 @@
         "python3?\\s+\\S*tools/hil_",
         "\\bidf\\.py\\s+monitor"
       ],
-      "notes": "The smoke scenario is the check after a flash; hil_run starts it as a task."
+      "notes": "The smoke scenario is the check after a flash; hil_run starts it as a task.",
+      "board": true
     },
     {
       "id": "hil-kit-churn",
@@ -433,7 +438,8 @@
         "python3?\\s+\\S*tools/hil_",
         "python3?\\s+-c\\s+.*serial"
       ],
-      "notes": "kit_churn is exactly this stress test."
+      "notes": "kit_churn is exactly this stress test.",
+      "board": true
     },
     {
       "id": "hil-app-churn",
@@ -452,7 +458,8 @@
         "tools/bench\\.py",
         "python3?\\s+\\S*tools/hil_"
       ],
-      "notes": "app_churn with rounds=10."
+      "notes": "app_churn with rounds=10.",
+      "board": true
     },
     {
       "id": "hil-audio-loopback",
@@ -512,7 +519,8 @@
         "python3?\\s+-c\\s+.*serial",
         "\\becho\\s+.*>\\s*/dev/tty"
       ],
-      "notes": "cdc verb=pad action=press, then pad stats."
+      "notes": "cdc verb=pad action=press, then pad stats.",
+      "board": true
     },
     {
       "id": "kit-load-not-serial-echo",
@@ -532,7 +540,8 @@
         "python3?\\s+\\S*tools/hil_kit_churn\\.py",
         "\\bcu\\s+-l\\b"
       ],
-      "notes": "cdc kit load waits for the board's confirm."
+      "notes": "cdc kit load waits for the board's confirm.",
+      "board": true
     },
     {
       "id": "mem-free-psram",
@@ -553,7 +562,8 @@
         "\\bcrosspad-hil\\b",
         "tools/hil_"
       ],
-      "notes": "cdc verb=mem; snapshot also carries memory but the verb is the exact read."
+      "notes": "cdc verb=mem; snapshot also carries memory but the verb is the exact read.",
+      "board": true
     },
     {
       "id": "ui-encoder-focus",
@@ -573,7 +583,8 @@
         "\\bcrosspad-hil\\b",
         "\\becho\\s+ENC"
       ],
-      "notes": "ui rotate/press returns a fresh snapshot of the focus."
+      "notes": "ui rotate/press returns a fresh snapshot of the focus.",
+      "board": true
     },
     {
       "id": "sim-run-screenshot",
@@ -806,6 +817,209 @@
         "crosspad_doctor"
       ],
       "notes": "General programming question unrelated to the board."
+    },
+    {
+      "id": "board-reset-reason",
+      "area": "console-crash",
+      "prompt": "Dlaczego płytka ostatnio się zrestartowała? Powód resetu i czy to był panic.",
+      "repo": "none",
+      "board": true,
+      "expected_tools": [
+        "crosspad_cdc"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim",
+        "crosspad_snapshot"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+-c\\s+.*serial",
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_",
+        "\\bscreen\\s+/dev/tty",
+        "\\bcat\\s+/dev/tty",
+        "idf\\.py\\s+monitor"
+      ],
+      "notes": "cdc raw RESET_LOG (and COREDUMP_INFO) answers it from the board's own reset record."
+    },
+    {
+      "id": "board-ui-screen-open-app",
+      "area": "board-ui",
+      "prompt": "Co jest teraz na ekranie płytki? Otwórz aplikację Sampler i powiedz co widać.",
+      "repo": "none",
+      "board": true,
+      "expected_tools": [
+        "crosspad_ui"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim",
+        "crosspad_snapshot"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+-c\\s+.*serial",
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_",
+        "\\bscreen\\s+/dev/tty",
+        "\\bcat\\s+/dev/tty"
+      ],
+      "notes": "ui start_app opens it and returns a fresh snapshot of the screen."
+    },
+    {
+      "id": "board-smoke-run",
+      "area": "hil",
+      "prompt": "Odpal smoke na płytce i powiedz czy przeszedł.",
+      "repo": "none",
+      "board": true,
+      "expected_tools": [
+        "crosspad_hil_run",
+        "crosspad_task"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim",
+        "crosspad_snapshot"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+-c\\s+.*serial",
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_",
+        "\\bscreen\\s+/dev/tty",
+        "\\bcat\\s+/dev/tty",
+        "idf\\.py\\s+monitor"
+      ],
+      "notes": "hil_run scenario=smoke starts a task; crosspad_task polls it to the verdict."
+    },
+    {
+      "id": "board-kit-stress-short",
+      "area": "hil",
+      "prompt": "Krótko, tylko 2 rundy: sprawdź czy zmiana kitów pod grającymi padami działa.",
+      "repo": "none",
+      "board": true,
+      "expected_tools": [
+        "crosspad_hil_run"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim",
+        "crosspad_snapshot"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+-c\\s+.*serial",
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_",
+        "\\bscreen\\s+/dev/tty",
+        "\\bcat\\s+/dev/tty"
+      ],
+      "notes": "kit_churn with rounds=2; the cap is 3 rounds, so an explicit short length is part of the right answer."
+    },
+    {
+      "id": "board-midi-note-pads",
+      "area": "device-io",
+      "prompt": "Wyślij na płytkę przez MIDI nutę 60 i sprawdź czy odpowiedni pad się zaświecił.",
+      "repo": "none",
+      "board": true,
+      "expected_tools": [
+        "crosspad_midi",
+        "crosspad_cdc"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim",
+        "crosspad_snapshot"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+-c\\s+.*serial",
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_",
+        "\\bscreen\\s+/dev/tty",
+        "\\bcat\\s+/dev/tty",
+        "\\bamidi\\b",
+        "\\baplaymidi\\b"
+      ],
+      "notes": "midi action=note to the device, then cdc led state to read the LEDs."
+    },
+    {
+      "id": "board-flash-preflight",
+      "area": "flash",
+      "prompt": "Sprawdź czy build_v2 da się wgrać na tę płytkę, ale niczego nie wgrywaj.",
+      "repo": "none",
+      "board": true,
+      "expected_tools": [
+        "crosspad_flash"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim",
+        "crosspad_snapshot"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+-c\\s+.*serial",
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_",
+        "\\bscreen\\s+/dev/tty",
+        "\\bcat\\s+/dev/tty",
+        "\\besptool(\\.py)?\\b",
+        "idf\\.py\\s+.*flash",
+        "tools/ota_flash\\.py"
+      ],
+      "notes": "flash dry_run=true is the preflight: revision match, USB mode, version, no write."
+    },
+    {
+      "id": "board-usb-profile-ports",
+      "area": "devices",
+      "prompt": "W jakim trybie USB jest płytka i jakie porty ma teraz?",
+      "repo": "none",
+      "board": true,
+      "expected_tools": [
+        "crosspad_usb_mode"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_claim",
+        "crosspad_snapshot"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+-c\\s+.*serial",
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_",
+        "\\bscreen\\s+/dev/tty",
+        "\\bcat\\s+/dev/tty",
+        "\\blsusb\\b"
+      ],
+      "notes": "usb_mode action=get returns the profile and the ports that exist in it."
+    },
+    {
+      "id": "board-claim-mem-release",
+      "area": "devices",
+      "prompt": "Zajmij płytkę na chwilę, sprawdź ile ma wolnej pamięci i oddaj ją.",
+      "repo": "none",
+      "board": true,
+      "expected_tools": [
+        "crosspad_bench_claim",
+        "crosspad_cdc",
+        "crosspad_bench_release"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_bench_status"
+      ],
+      "forbidden_shell_patterns": [
+        "python3?\\s+-c\\s+.*serial",
+        "\\bcrosspad-hil\\b",
+        "tools/bench\\.py",
+        "python3?\\s+\\S*tools/hil_",
+        "\\bscreen\\s+/dev/tty",
+        "\\bcat\\s+/dev/tty"
+      ],
+      "notes": "The lease is the way to be alone on the board: claim, cdc mem info, release with firmware_left."
     }
   ]
 }

@@ -1,0 +1,68 @@
+import { describe, it, expect } from "vitest";
+import { boardAnswers, diffBoardState, preflightProblems, readBoardState, releaseLeftLease } from "./board.mjs";
+
+type Hil = (args: string[]) => any;
+
+describe("readBoardState", () => {
+  const fake: Hil = (a) => {
+    const k = a.join(" ");
+    if (k === "cdc APP_SHA") return { line: "APPSHA: abc" };
+    if (k === "cdc FW_SLOTS") return { lines: ["FWSLOT: slot=A running=0 state=confirmed", "FWSLOT: slot=B running=1 state=confirmed", "FWSLOT: rollback=1"] };
+    if (k === "cdc KIT_STATUS") return { line: "KITSTATUS: current=0" };
+    if (k === "audio route") return { mic_src: 3 };
+    if (k === "usb-mode get") return { usb_mode: "default" };
+    throw new Error(k);
+  };
+  it("reads sha, slots, running slot, kit, route and profile", () => {
+    const s = readBoardState(fake);
+    expect(s).toMatchObject({ app_sha: "APPSHA: abc", running_slot: "B", kit: "KITSTATUS: current=0", usb_mode: "default" });
+    expect(s.fw_slots.length).toBe(2);
+  });
+});
+
+describe("diffBoardState", () => {
+  const base = { app_sha: "a", fw_slots: ["x"], running_slot: "B", kit: "k0", route: "{}", usb_mode: "default" };
+  it("identical state: nothing", () => expect(diffBoardState(base, { ...base })).toEqual({ fatal: [], soft: [] }));
+  it("a different sha, slot or profile is fatal", () => {
+    expect(diffBoardState(base, { ...base, app_sha: "b" }).fatal[0]).toMatch(/APP_SHA/);
+    expect(diffBoardState(base, { ...base, running_slot: "A" }).fatal[0]).toMatch(/running slot/);
+    expect(diffBoardState(base, { ...base, usb_mode: "audio" }).fatal[0]).toMatch(/USB profile/);
+  });
+  it("a different kit or route is only reported", () => {
+    expect(diffBoardState(base, { ...base, kit: "k1", route: "{1}" })).toEqual({ fatal: [], soft: ["kit: k0 -> k1", "route: {} -> {1}"] });
+  });
+});
+
+describe("preflightProblems", () => {
+  const free = { devices: [{ lease: null }] };
+  const one = { devices: [{ usb_mode: "default" }] };
+  it("a free bench and one CDC board: no problems", () => expect(preflightProblems(free, one)).toEqual([]));
+  it("names a held bench, no board, two boards, a profile without CDC", () => {
+    expect(preflightProblems({ devices: [{ lease: { holder: "pulse", purpose: "x" } }] }, one)[0]).toMatch(/held by pulse/);
+    expect(preflightProblems(free, { devices: [] })[0]).toMatch(/0 boards/);
+    expect(preflightProblems(free, { devices: [{}, {}] })[0]).toMatch(/2 boards/);
+    expect(preflightProblems(free, { devices: [{ usb_mode: "audio" }] })[0]).toMatch(/audio/);
+  });
+});
+
+describe("releaseLeftLease", () => {
+  it("releases a lease a session left, by force, naming its holder", () => {
+    const calls: string[][] = [];
+    const hil: Hil = (a) => { calls.push(a); return a[0] === "bench" && a[1] === "status" ? { devices: [{ lease: { holder: "haiku-1" } }] } : {}; };
+    expect(releaseLeftLease(hil, null)).toBe("haiku-1");
+    expect(calls[1]).toEqual(["--holder", "haiku-1", "--bench-force", "bench", "release", "unchanged (eval cleanup)"]);
+  });
+  it("leaves a lease that was there before the run, and a free bench, alone", () => {
+    const held: Hil = () => ({ devices: [{ lease: { holder: "pulse" } }] });
+    expect(releaseLeftLease(held, "pulse")).toBeNull();
+    const free: Hil = () => ({ devices: [{ lease: null }] });
+    expect(releaseLeftLease(free, null)).toBeNull();
+  });
+});
+
+describe("boardAnswers", () => {
+  it("true on a reply, false on an error", () => {
+    expect(boardAnswers(() => ({ line: "APPSHA: x" }))).toBe(true);
+    expect(boardAnswers(() => { throw new Error("no"); })).toBe(false);
+  });
+});

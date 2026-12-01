@@ -9,7 +9,7 @@ const agg = (over: Partial<Aggregate> & { runs: number; passed: number }): Aggre
   id: "s", area: "x", gated: 0,
   pass_rate: over.passed / (over.runs - (over.gated ?? 0)),
   mcp_first_rate: over.passed / over.runs,
-  stumbles: {}, dominant: "ok", error_codes: [], ...over,
+  stumbles: {}, dominant: "ok", error_codes: [], board_ms_avg: null, ...over,
 });
 
 describe("noiseThreshold", () => {

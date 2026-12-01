@@ -16,6 +16,7 @@ import {
   type ToolCallRecord,
 } from "./grade.js";
 import { TOOLSETS } from "../src/toolsets.js";
+import { BOARD_TOOLS } from "./live-board.mjs";
 
 const ALL_TOOLS = new Set(Object.values(TOOLSETS).flat());
 
@@ -121,6 +122,14 @@ describe("eval/tasks.json", () => {
       expect(["platform-idf", "crosspad-pc", "crosspad-mcp", "none"], t.id).toContain(t.repo);
       expect(t.notes, t.id).toBeTruthy();
       expect(t.notes!.includes("\n"), t.id).toBe(false);
+    }
+  });
+
+  it("at least 10 board scenarios, each expecting only tools --live-board can let through", () => {
+    const board = tasks.filter((t) => t.board);
+    expect(board.length).toBeGreaterThanOrEqual(10);
+    for (const t of board) {
+      for (const tool of t.expected_tools) expect(BOARD_TOOLS.includes(tool), `${t.id}: ${tool}`).toBe(true);
     }
   });
 
@@ -277,7 +286,7 @@ describe("classifyStumble", () => {
   });
 
   it("tool_error: a call that ran and failed, with its code; a denial is not one", () => {
-    expect(kind([cp("crosspad_flash", { is_error: true, error_code: "BENCH_BUSY" })])).toEqual({ kind: "tool_error", detail: "BENCH_BUSY" });
+    expect(kind([cp("crosspad_flash", { is_error: true, error_code: "NO_BOARD" })])).toEqual({ kind: "tool_error", detail: "NO_BOARD" });
     expect(kind([cp("crosspad_flash", { is_error: true })]).detail).toBe("error");
     expect(kind([cp("crosspad_flash", { is_error: true, denied: true }), cp("crosspad_task", { is_error: true, denied: true })]).kind).toBe("ok");
   });
@@ -300,6 +309,32 @@ describe("classifyStumble", () => {
     expect(kind([]).kind).toBe("no_tool");
     expect(kind([cp("ToolSearch", { found_crosspad: true })]).kind).toBe("no_tool");
     expect(kind([cp("crosspad_flash")]).kind).toBe("no_tool");
+  });
+});
+
+describe("live-board stumbles", () => {
+  const kind = (calls: ToolCallRecord[], run = {}) => classifyStumble(calls, sc, run);
+  it("bench_busy: a tool answered BENCH_BUSY, ahead of the generic tool_error", () => {
+    expect(kind([cp("crosspad_flash", { is_error: true, error_code: "BENCH_BUSY" })])).toEqual({ kind: "bench_busy", detail: "crosspad_flash" });
+  });
+  it("setup_failure: a hil_run or task result that reads as a setup problem", () => {
+    expect(kind([cp("crosspad_flash", { setup_failure: true })]).kind).toBe("setup_failure");
+  });
+  it("hook_refused: the eval's own argument rule, not a model failure", () => {
+    expect(kind([cp("crosspad_flash", { is_error: true, denied: true, refused: true })]).kind).toBe("hook_refused");
+  });
+  it("lease_left_held: only when nothing else went wrong first", () => {
+    expect(kind([cp("crosspad_flash"), cp("crosspad_task")], { lease_left_held: "haiku" })).toEqual({ kind: "lease_left_held", detail: "haiku" });
+    expect(kind([sh("ls"), cp("crosspad_flash"), cp("crosspad_task")], { lease_left_held: "haiku" }).kind).toBe("shell_first");
+  });
+  it("hook_refused runs that did not pass are kept out of the pass rate, like gated ones; board time is averaged", () => {
+    const refused = gradeTranscript([cp("crosspad_flash", { is_error: true, denied: true, refused: true })], sc, { board_ms: 4000 });
+    const fine = gradeTranscript([cp("crosspad_flash"), cp("crosspad_task")], sc, { board_ms: 2000 });
+    const a = aggregateByTask([refused, fine])[0];
+    expect(a.gated).toBe(1);
+    expect(a.pass_rate).toBe(1);
+    expect(a.board_ms_avg).toBe(3000);
+    expect(a.stumbles).toEqual({ hook_refused: 1, ok: 1 });
   });
 });
 

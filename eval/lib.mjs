@@ -12,6 +12,8 @@ export const STRIP = (name) => name.replace(/^mcp__crosspad__/, "");
  *  first marker on exit 2, `--permission-mode dontAsk` produces the others. */
 export const DENIED_RE = /crosspad-eval-denied|permission to use .* has been denied|has been denied|permission.*denied|blocked by .*hook/i;
 
+const SETUP_RE = /"exit_code"\s*:\s*2\b|\bexit(?: code)?[ =:]+2\b|seed kit|setup problem|SETUP_ERROR/i;
+
 function textOf(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -38,9 +40,14 @@ export function describeResult(block, tool) {
   }
   if (isError) {
     out.is_error = true;
-    if (DENIED_RE.test(text)) out.denied = true;
-    else if (code) out.error_code = code;
+    if (DENIED_RE.test(text)) {
+      out.denied = true;
+      if (/crosspad-eval-denied: refused:/.test(text)) out.refused = true;
+    } else if (code) out.error_code = code;
   }
+  // A HIL scenario that failed as a setup problem (exit 2, a seed-kit report), in the
+  // call's own result or in the task it started.
+  if ((tool === "crosspad_hil_run" || tool === "crosspad_task") && SETUP_RE.test(text)) out.setup_failure = true;
   if (tool === "ToolSearch" && !isError) {
     out.found_crosspad = /crosspad_[a-z_]+/.test(JSON.stringify(block.content ?? ""));
   }

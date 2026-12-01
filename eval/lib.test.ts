@@ -61,6 +61,18 @@ describe("describeResult", () => {
     expect(describeResult({ content: "Permission to use X has been denied because Claude Code is running in don't ask mode.", is_error: true }, "X")).toEqual({ is_error: true, denied: true });
   });
 
+  it("an argument refusal of --live-board is marked refused, the blanket denial is not", () => {
+    const refused = "PreToolUse:mcp__crosspad__crosspad_cdc hook error: [x]: crosspad-eval-denied: refused: CDC FW_ changes firmware";
+    expect(describeResult({ content: refused, is_error: true }, "crosspad_cdc")).toEqual({ is_error: true, denied: true, refused: true });
+    expect(describeResult({ content: "crosspad-eval-denied: the tool-choice eval runs nothing", is_error: true }, "crosspad_cdc")).toEqual({ is_error: true, denied: true });
+  });
+
+  it("a hil_run or task result that reads as a setup problem is flagged", () => {
+    expect(describeResult({ content: JSON.stringify({ success: true, state: "failed", exit_code: 2 }) }, "crosspad_task")).toEqual({ setup_failure: true });
+    expect(describeResult({ content: "scenario failed: no kit loaded (seed kit)" }, "crosspad_hil_run")).toEqual({ setup_failure: true });
+    expect(describeResult({ content: JSON.stringify({ exit_code: 1 }) }, "crosspad_task")).toEqual({});
+  });
+
   it("a ToolSearch that found nothing says so", () => {
     expect(describeResult({ content: [{ type: "tool_reference", tool_name: "WebFetch" }] }, "ToolSearch")).toEqual({ found_crosspad: false });
   });
