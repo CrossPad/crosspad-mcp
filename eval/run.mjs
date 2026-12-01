@@ -381,6 +381,14 @@ if (workflow) {
   console.log(`bot account: ${bot.login} (token file ${tokenFile})`);
 }
 
+// A busy CDC port (another process on this machine) is waited for, up to 5 minutes; one that was busy at all is
+// reported as the stumble `port_left_busy` on the session that ran just before the read.
+const readWaiting = () => {
+  const r = readBoardStateWaiting(hil);
+  if (!r.ok) throw r.error;
+  return r;
+};
+
 // Pre-flight, before any session: the bench free, one board in the CDC profile; its state read and kept.
 const needsBoard = boardSessions.length > 0 || workflowTasks.some(touchesBoard);
 const hil = liveBoard && needsBoard ? makeHil(hilCli) : null;
@@ -394,14 +402,6 @@ if (hil) {
   release(hil, "unchanged (eval pre-flight read)");
   console.log(`board before: ${JSON.stringify(boardBefore)}`);
 }
-
-// A busy CDC port (another process on this machine) is waited for, up to 5 minutes; one that was busy at all is
-// reported as the stumble `port_left_busy` on the session that ran just before the read.
-const readWaiting = () => {
-  const r = readBoardStateWaiting(hil);
-  if (!r.ok) throw r.error;
-  return r;
-};
 
 const boardToolSet = new Set(BOARD_TOOLS);
 const runSession = (x) =>
