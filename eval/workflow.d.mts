@@ -34,7 +34,7 @@ export function removeSandbox(o: { tmpRoot: string; dir: string; target: string;
 export function restoreBoard(before: { running_slot: string | null; app_sha: string | null }, io: { read: () => any; switchTo: (slot: string) => void; sleep: (ms: number) => void; now?: () => number }, opts?: { waitMs?: number; stepMs?: number }): { ok: boolean; switched: boolean; state?: any; detail: string };
 export function gitHardeningEnv(safeDirectory: string): Record<string, string>;
 export const NETWORK_ALLOW: string[];
-export function sandboxSettings(o: { dir: string; home: string; readable?: string[]; extraWrite?: string[] }): { enabled: boolean; failIfUnavailable: boolean; allowUnsandboxedCommands: boolean; filesystem: { allowWrite: string[]; allowRead: string[]; denyRead: string[]; allowGitConfig: boolean }; network: { allowedDomains: string[] } };
+export function sandboxSettings(o: { dir: string; home: string; readable?: string[]; extraWrite?: string[] }): { enabled: boolean; failIfUnavailable: boolean; allowUnsandboxedCommands: boolean; filesystem: { allowWrite: string[]; allowRead: string[]; denyRead: string[]}; network: { allowedDomains: string[] } };
 export function sandboxProblems(sh: (cmd: string, args: string[]) => { status: number; stdout: string; stderr: string }): string[];
 export function ghDecision(args: string[], cwd: string, ctx: ShellCtx): Decision;
 export function gitDecision(args: string[], cwd: string, ctx: ShellCtx): Decision;
@@ -49,3 +49,4 @@ export function staleEvalRepos(repos: { name: string; createdAt: string }[], now
 export const SECRET_PATHS: string[];
 export function serverJailArgs(o: { home: string; sandboxDir: string; sandboxTmp: string; runtimeDir: string; readOnlyDirs?: string[]; maskFiles?: string[]; env?: Record<string, string>; secretFiles?: Record<string, string>; realpath?: (p: string) => string; kind: (p: string) => "dir" | "file" | null; command: string[] }): string[];
 export const JAIL_SECRET_DIR: string;
+export function originUrl(readFile: (p: string) => string | null, dir: string): string | null;

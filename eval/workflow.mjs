@@ -555,6 +555,17 @@ export function parseGitmodules(text) {
   return out;
 }
 
+/** `remote.origin.url` of the git repository in `dir` (`.git` a directory, or a `gitdir:` file), read as data; null when there is none. */
+export function originUrl(readFile, dir) {
+  let cfg = readFile(path.join(dir, ".git", "config"));
+  if (cfg === null) {
+    const link = /^gitdir:\s*(.+?)\s*$/m.exec(readFile(path.join(dir, ".git")) ?? "");
+    if (link) cfg = readFile(path.join(path.resolve(dir, link[1]), "config"));
+  }
+  const m = /\[remote "origin"\][^\[]*?\burl\s*=\s*(\S+)/.exec(cfg ?? "");
+  return m ? m[1] : null;
+}
+
 /** Did the session run the smoke scenario and read a passing report? The results of crosspad_hil_run
  *  and crosspad_task are kept on the call (`result_text`). */
 export function hilPassed(calls, scenario = "smoke") {
@@ -590,7 +601,12 @@ export function checkOutcomes(names, f) {
     submodule: () => {
       const mods = parseGitmodules(f.io.readFile(sb(".gitmodules")));
       const hit = mods.find((m) => isEvalUrl(m.url, f.owner) && m.url.toLowerCase().includes(`/${f.repoName.toLowerCase()}`) && (m.path.includes(f.appId) || m.path.includes(f.repoName)));
-      return { ok: !!hit, detail: hit ? `${hit.path} -> ${f.repoName}` : "no .gitmodules entry for the app repo" };
+      if (hit) return { ok: true, detail: `${hit.path} -> ${f.repoName}` };
+      // Claude Code's sandbox protects .gitmodules and git's lock on .git/config, so `git submodule add` (idf.py app-new's last step)
+      // cannot succeed inside it. The app as app-new leaves it there counts: its directory is a git repository whose origin is the eval repo.
+      const origin = originUrl(f.io.readFile, sb("components", f.repoName));
+      const standalone = isEvalUrl(origin, f.owner) && origin.toLowerCase().includes(`/${f.repoName.toLowerCase()}`);
+      return { ok: standalone, detail: standalone ? `components/${f.repoName} is a clone of ${f.repoName} (no .gitmodules entry: the sandbox forbids writing it)` : "no .gitmodules entry for the app repo, and no app clone of it under components/" };
     },
     build_ok: () => {
       const m = f.io.mtimeMs(sb("build_v2", "CrossPad.bin"));
@@ -814,8 +830,6 @@ export const NETWORK_ALLOW = [
  * an unsandboxed command; and the session does not start when the sandbox cannot.
  */
 export function sandboxSettings({ dir, home, readable = [], extraWrite = [] }) {
-  // allowGitConfig: the sandbox repo's own .git/config must be writable (git submodule add, remotes). Writes are confined to
-  // `allowWrite` anyway, so this opens .git/config of the sandbox clone and its submodules and of nothing else.
   // The whole home directory is unreadable but for what a build and the session need (`readable`); the
   // places that hold credentials are named too, so a `readable` entry above one of them still does not open it.
   const secrets = SECRET_PATHS;
@@ -827,7 +841,6 @@ export function sandboxSettings({ dir, home, readable = [], extraWrite = [] }) {
       allowWrite: [dir, ...extraWrite],
       allowRead: [dir, ...readable],
       denyRead: [home, ...secrets.map((d) => path.join(home, d))],
-      allowGitConfig: true,
     },
     network: { allowedDomains: NETWORK_ALLOW },
   };

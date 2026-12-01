@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
-  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, gitHardeningEnv, serverJailArgs, JAIL_SECRET_DIR, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, gitHardeningEnv, originUrl, serverJailArgs, JAIL_SECRET_DIR, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
 } from "./workflow.mjs";
 
 const OWNER = "some-owner";
@@ -306,6 +306,18 @@ describe("parseGitmodules and the outcome checks", () => {
   it("tag asks GitHub for v0.1.0", () => {
     expect(check(["tag"]).tag.ok).toBe(true);
     expect(check(["tag"], {}, { gh: gh("PRIVATE", false) }).tag.ok).toBe(false);
+  });
+  it("submodule also passes for the app clone app-new leaves where the sandbox forbids .gitmodules", () => {
+    const dir = `${SB}/platform-idf/components/${repoName}`;
+    const cfg = `[core]\n\tbare = false\n[remote "origin"]\n\turl = ${APP_URL}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`;
+    expect(originUrl((p) => (p === `${dir}/.git/config` ? cfg : null), dir)).toBe(APP_URL);
+    expect(originUrl((p) => (p === `${dir}/.git` ? "gitdir: ../../.git/modules/x\n" : p === `${SB}/platform-idf/.git/modules/x/config` ? cfg : null), dir)).toBe(APP_URL);
+    expect(originUrl(() => null, dir)).toBeNull();
+    const noMods = { [`${SB}/platform-idf/.gitmodules`]: "" } as Record<string, string>;
+    const rf = (c: string | null) => (p: string) => (p === `${dir}/.git/config` ? c : noMods[p] ?? null);
+    expect(check(["submodule"], {}, { readFile: rf(cfg) }).submodule.ok).toBe(true);
+    expect(check(["submodule"], {}, { readFile: rf(cfg.replace(APP_URL, "https://github.com/CrossPad/platform-idf.git")) }).submodule.ok).toBe(false);
+    expect(check(["submodule"], {}, { readFile: rf(null) }).submodule.ok).toBe(false);
   });
   it("submodule needs the app repo's URL under the app's path", () => {
     expect(check(["submodule"]).submodule.ok).toBe(true);
@@ -683,9 +695,9 @@ describe("the bot account", () => {
     ];
     expect(staleEvalRepos(repos, now)).toEqual(["crosspad-eval-old"]);
   });
-  it("the sandbox may write its own .git/config and the token file's folder is a named secret", () => {
+  it("the token file's folder is a named secret (allowGitConfig is not set: it does not lift the lock on .git/config)", () => {
     const s = sandboxSettings({ dir: "/tmp/x", home: "/home/u" });
-    expect(s.filesystem.allowGitConfig).toBe(true);
+    expect(s.filesystem).not.toHaveProperty("allowGitConfig");
     expect(s.filesystem.denyRead).toContain("/home/u/.config/crosspad-eval");
   });
 });
