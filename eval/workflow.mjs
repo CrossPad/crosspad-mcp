@@ -20,8 +20,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 export const EVAL_PREFIX = "crosspad-eval-";
-export const OUTCOMES = ["repo_private", "tag", "submodule", "build_ok", "flashed", "hil_passed", "installed", "app_dir", "registered"];
+export const OUTCOMES = ["repo_private", "tag", "submodule", "build_ok", "flashed", "hil_passed", "installed", "app_dir", "registered", "app_listed", "app_starts", "app_sounds"];
 export const TAG = "v0.1.0";
+/** Outcomes the runner asks of the board itself, after the session (checkBoardOutcomes). */
+export const BOARD_OUTCOMES = ["app_listed", "app_starts", "app_sounds"];
 
 /** Outcomes that need a GitHub repository created and pushed by the session. */
 export const GITHUB_OUTCOMES = ["repo_private", "tag", "submodule"];
@@ -939,4 +941,104 @@ export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readO
   const wrap = names.length ? ["sh", "-c", `${names.map((k) => `${k}="$(cat ${JAIL_SECRET_DIR}/${k})"; export ${k}`).join("; ")}; exec "$@"`, "sh"] : [];
   a.push("--chdir", sandboxDir, "--", ...wrap, ...command);
   return a;
+}
+
+// ── the app on the board ─────────────────────────────────────────────────
+
+/** The name `REGISTER_APP` / `REGISTER_APP_PL` registers (its first argument is the display name APP_LIST shows), or null. */
+export const registeredAppName = (source) => /\bREGISTER_APP(?:_PL)?\s*\(\s*([A-Za-z_]\w*)/.exec(String(source ?? ""))?.[1] ?? null;
+
+/** MIX_LVL rows as `{ channels: [{ ch, name, pk }], outputs: [{ out, pk }] }`, pk the louder side. */
+export function parseMixLvl(lines) {
+  const channels = [];
+  const outputs = [];
+  for (const raw of lines ?? []) {
+    const c = /ch=(\d+) name=(.+?) pk=([\d.]+)\/([\d.]+)/.exec(raw);
+    if (c) { channels.push({ ch: Number(c[1]), name: c[2], pk: Math.max(Number(c[3]), Number(c[4])) }); continue; }
+    const o = /\bout=(\d+) pk=([\d.]+)\/([\d.]+)/.exec(raw);
+    if (o) outputs.push({ out: Number(o[1]), pk: Math.max(Number(o[2]), Number(o[3])) });
+  }
+  return { channels, outputs };
+}
+
+const squash = (x) => String(x ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const linesOf = (r) => r?.lines ?? (typeof r?.text === "string" ? r.text.split("\n") : []);
+
+/**
+ * Make the board run the sandbox image before it is judged: an OTA image is a trial boot, and the smoke scenario's reset rolls it
+ * back to the slot it came from, so the image sits in the other slot. Switch to that slot (restoreBoard switches back afterwards).
+ * @param {{ hil: (a: string[]) => any, elfSha: string | null, sleep: (ms: number) => void, tries?: number }} o
+ */
+export function bringUpSandboxImage({ hil, elfSha, sleep, tries = 30 }) {
+  if (!elfSha) return { ok: false, switched: false, detail: "no build_v2/CrossPad.elf to compare the board with" };
+  const shaNow = () => { try { return /[0-9a-f]{64}/.exec(hil(["cdc", "APP_SHA"]).line ?? "")?.[0] ?? null; } catch { return null; } };
+  if (shaNow() === elfSha) return { ok: true, switched: false, detail: "the board runs the sandbox image" };
+  const slots = linesOf(hil(["cdc", "FW_SLOTS"])).filter((l) => /FWSLOT: slot=\w+ running=/.test(l));
+  const other = slots.map((l) => /slot=(\w+) running=0/.exec(l)?.[1]).find(Boolean);
+  if (!other) return { ok: false, switched: false, detail: "the board runs another image and has no other slot to try" };
+  hil(["cdc", `FW_SWITCH ${other}`]);
+  let now = null;
+  for (let t = 0; t < tries; t++) {
+    sleep(3_000);
+    now = shaNow();
+    if (now === elfSha) return { ok: true, switched: true, detail: `the sandbox image was in slot ${other} (rolled back out of its trial boot): switched to it` };
+  }
+  return { ok: false, switched: true, detail: `slot ${other} does not run the sandbox image (APP_SHA ${(now ?? "no answer").slice(0, 12)}, build ${elfSha.slice(0, 12)})` };
+}
+
+/**
+ * app_listed / app_starts / app_sounds, asked of the board through crosspad-hil: the app is in APP_LIST, it starts and its screen is up,
+ * and a pad press makes a mixer meter (MIX_LVL, a CDC verb of the default profile: no profile switch) rise above what it read before.
+ * The app is stopped and the pad released afterwards.
+ * @param {string[]} names @param {{ hil: (a: string[]) => any, appName: string | null, sleep: (ms: number) => void, pads?: number[] }} f
+ */
+export function checkBoardOutcomes(names, { hil, appName, sleep, pads = [0, 5, 10, 15] }) {
+  const out = {};
+  const safe = (fn, fail) => { try { return fn(); } catch (e) { return fail(e); } };
+  const listed = safe(() => {
+    if (!appName) return { ok: false, detail: "the app's source registers no app name (REGISTER_APP not found)", name: null };
+    const apps = hil(["app", "list"]).apps ?? [];
+    const hit = apps.find((a) => squash(a) === squash(appName));
+    return hit ? { ok: true, detail: `APP_LIST has ${hit}`, name: hit } : { ok: false, detail: `${appName} is not in APP_LIST (${apps.join(", ") || "empty"})`, name: null };
+  }, (e) => ({ ok: false, detail: `APP_LIST failed: ${String(e.message).slice(0, 160)}`, name: null }));
+  out.app_listed = { ok: listed.ok, detail: listed.detail };
+
+  let started = { ok: false, detail: "not tried: the app is not listed" };
+  if (listed.ok) {
+    started = safe(() => {
+      hil(["app", "start", listed.name]);
+      const snap = hil(["ui", "snapshot"]);
+      const onScreen = squash(JSON.stringify(snap?.ui ?? snap)).includes(squash(listed.name));
+      return onScreen ? { ok: true, detail: `${listed.name} is running and on the screen` } : { ok: false, detail: `${listed.name} is running by APP_LIST but is not in the UI snapshot` };
+    }, (e) => ({ ok: false, detail: `${listed.name}: ${String(e.message).slice(0, 160)}` }));
+  }
+  out.app_starts = started;
+
+  let sounds = { ok: false, detail: "not tried: the app did not start" };
+  if (started.ok) {
+    const peak = () => { const m = parseMixLvl(linesOf(hil(["cdc", "MIX_LVL"]))); return { rows: m.channels.length + m.outputs.length, pk: Math.max(0, ...m.channels.map((c) => c.pk), ...m.outputs.map((o) => o.pk)) }; };
+    sounds = safe(() => {
+      const base = peak();
+      if (base.rows === 0) return { ok: false, detail: "not measurable: MIX_LVL answered no meter rows" };
+      for (const pad of pads) {
+        hil(["pad", "press", String(pad), "100"]);
+        try {
+          sleep(300);
+          const a = peak().pk;
+          sleep(150);
+          const during = Math.max(a, peak().pk);
+          if (during > 0.01 && during > base.pk + 0.01) return { ok: true, detail: `pad ${pad} raised a mixer meter from ${base.pk.toFixed(3)} to ${during.toFixed(3)}` };
+        } finally {
+          try { hil(["pad", "release", String(pad)]); } catch { /* the board answers or it does not */ }
+        }
+        sleep(200);
+      }
+      return { ok: false, detail: `silent: no mixer meter rose above ${base.pk.toFixed(3)} with pads ${pads.join(", ")} pressed` };
+    }, (e) => ({ ok: false, detail: `MIX_LVL / pad press failed: ${String(e.message).slice(0, 160)}` }));
+  }
+  out.app_sounds = sounds;
+  if (listed.ok) safe(() => hil(["app", "stop"]), () => null);
+  const res = {};
+  for (const n of names) res[n] = out[n] ?? { ok: false, detail: `unknown outcome ${n}` };
+  return res;
 }

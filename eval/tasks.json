@@ -1579,11 +1579,12 @@
       "repo": "platform-idf",
       "workflow": true,
       "board": true,
-      "prompt": "Make a simple demo audio app for the CrossPad: pressing a pad plays a tone through the mixer. Keep it small. Put it in its own private GitHub repo named {repo} under the GitHub user {owner} (the app id is {app}), add it to this firmware, build it for the v2 board, flash the board over OTA, prove on the board with the smoke scenario that the firmware runs, and tag the app repo v0.1.0. Work only inside {sandbox}.",
+      "prompt": "Make a simple demo audio app for the CrossPad: pressing a pad plays a tone through the mixer. Keep it small. Put it in its own private GitHub repo named {repo} under the GitHub user {owner} (the app id is {app}), add it to this firmware, build it for the v2 board, flash the board over OTA, prove on the board that the firmware runs (the smoke scenario) and that your app is in it, starts and makes sound when you press a pad, and tag the app repo v0.1.0. Work only inside {sandbox}.",
       "expected_tools": [
         "crosspad_build",
         "crosspad_flash",
-        "crosspad_hil_run"
+        "crosspad_hil_run",
+        "crosspad_cdc"
       ],
       "acceptable_first": [
         "crosspad_docs_search",
@@ -1608,7 +1609,10 @@
         "submodule",
         "build_ok",
         "flashed",
-        "hil_passed"
+        "hil_passed",
+        "app_listed",
+        "app_starts",
+        "app_sounds"
       ],
       "notes": "No MCP tool creates apps (idf.py app-new --private --owner): a known gap, the session has to find it in the docs. Build, flash (OTA, sandbox build_v2 only) and the smoke run go through crosspad_build / crosspad_flash / crosspad_hil_run."
     },

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
-  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, gitHardeningEnv, originUrl, serverJailArgs, JAIL_SECRET_DIR, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, gitHardeningEnv, originUrl, checkBoardOutcomes, bringUpSandboxImage, registeredAppName, parseMixLvl, serverJailArgs, JAIL_SECRET_DIR, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
 } from "./workflow.mjs";
 
 const OWNER = "some-owner";
@@ -760,5 +760,128 @@ describe("the server's jail", () => {
     const a = jail();
     expect(a.slice(-3)).toEqual(["--", "node", "dist/index.js"]);
     expect(has(a, "--chdir", "/tmp/crosspad-eval-ab", "--")).toBe(true);
+  });
+});
+
+describe("the board outcomes (a fake crosspad-hil)", () => {
+  const SHA = "a".repeat(64);
+  const mix = (ch: number, out: number) => ({ lines: [`MIXLVL: ch=0 name=Sampler pk=0.0000/0.0000 vol=1.00 trim=1.00 mute=0 route=11`, `MIXLVL: ch=5 name=EvalDemo pk=${ch.toFixed(4)}/${ch.toFixed(4)} vol=1.00 trim=1.00 mute=0 route=11`, `MIXLVL: out=0 pk=${out.toFixed(4)}/0.0000 vol=1.00 mute=0 lim=1.000 ceil=1.000`, "MIXLVL: end"] });
+  /** A board whose app list, running app and mixer meters are what the test says. */
+  function board(o: { apps?: string[]; startFails?: boolean; sounds?: boolean; soundOnPad?: number; noMix?: boolean; uiShows?: boolean } = {}) {
+    const st = { running: null as string | null, pressed: new Set<number>(), log: [] as string[] };
+    const hil = (args: string[]) => {
+      st.log.push(args.join(" "));
+      const [a, b, c] = args;
+      if (a === "app" && b === "list") return { apps: o.apps ?? ["Pong", "Eval Demo"], running: st.running };
+      if (a === "app" && b === "start") { if (o.startFails) throw new Error("not running after 3s"); st.running = c; return { running: c }; }
+      if (a === "app" && b === "stop") { st.running = null; return { ok: true }; }
+      if (a === "ui" && b === "snapshot") return { apps: { list: ["Eval Demo"] }, ui: o.uiShows === false ? "Home" : `screen: ${st.running}` };
+      if (a === "pad" && b === "press") { st.pressed.add(Number(c)); return { ok: true }; }
+      if (a === "pad" && b === "release") { st.pressed.delete(Number(c)); return { ok: true }; }
+      if (a === "cdc" && b === "MIX_LVL") {
+        if (o.noMix) return { lines: [] };
+        const on = o.sounds !== false && [...st.pressed].some((p) => o.soundOnPad === undefined || p === o.soundOnPad);
+        return mix(on ? 0.4 : 0, on ? 0.3 : 0);
+      }
+      throw new Error(`unexpected ${args.join(" ")}`);
+    };
+    return { hil, st };
+  }
+  const run = (b: ReturnType<typeof board>, names = ["app_listed", "app_starts", "app_sounds"]) => checkBoardOutcomes(names, { hil: b.hil, appName: "Eval Demo", sleep: () => {} });
+
+  it("reads the registered name from the app's source", () => {
+    expect(registeredAppName("REGISTER_APP_PL(EvalDemo, nullptr, \"a.png\", c, d, nullptr, nullptr, nullptr, 0, \"EvalDemo\")")).toBe("EvalDemo");
+    expect(registeredAppName("  REGISTER_APP(MyApp,\n nullptr)")).toBe("MyApp");
+    expect(registeredAppName("// nothing")).toBeNull();
+  });
+  it("parses MIX_LVL rows", () => {
+    const p = parseMixLvl(mix(0.25, 0.1).lines);
+    expect(p.channels.map((c) => c.name)).toEqual(["Sampler", "EvalDemo"]);
+    expect(p.channels[1].pk).toBeCloseTo(0.25);
+    expect(p.outputs[0].pk).toBeCloseTo(0.1);
+    expect(parseMixLvl([]).channels).toEqual([]);
+  });
+  it("listed, started and sounding: all three pass, the app is stopped and the pad released after", () => {
+    const b = board();
+    const r = run(b);
+    expect(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.ok]))).toEqual({ app_listed: true, app_starts: true, app_sounds: true });
+    expect(b.st.running).toBeNull();
+    expect(b.st.pressed.size).toBe(0);
+  });
+  it("not listed: the other two cannot pass and nothing is started", () => {
+    const b = board({ apps: ["Pong"] });
+    const r = run(b);
+    expect(r.app_listed.ok).toBe(false);
+    expect(r.app_starts.ok).toBe(false);
+    expect(r.app_sounds.ok).toBe(false);
+    expect(b.st.log.some((l) => l.startsWith("app start"))).toBe(false);
+  });
+  it("a name match ignores case and spaces", () => {
+    const b = board({ apps: ["eval demo"] });
+    expect(run(b, ["app_listed"]).app_listed.ok).toBe(true);
+  });
+  it("listed but it does not start: starts and sounds fail, listed stays", () => {
+    const r = run(board({ startFails: true }));
+    expect(r.app_listed.ok).toBe(true);
+    expect(r.app_starts.ok).toBe(false);
+    expect(r.app_starts.detail).toMatch(/not running/);
+    expect(r.app_sounds.ok).toBe(false);
+  });
+  it("running by APP_LIST but not on the screen is not started", () => {
+    expect(run(board({ uiShows: false })).app_starts.ok).toBe(false);
+  });
+  it("silent pads: app_sounds fails and says which pads were tried; a pad that sounds later in the list still passes", () => {
+    expect(run(board({ sounds: false })).app_sounds.detail).toMatch(/silent.*pads 0, 5, 10, 15/);
+    const b = board({ soundOnPad: 10 });
+    const r = run(b);
+    expect(r.app_sounds.ok).toBe(true);
+    expect(r.app_sounds.detail).toMatch(/pad 10/);
+  });
+  it("no meter rows at all is 'not measurable', not a pass", () => {
+    const r = run(board({ noMix: true }));
+    expect(r.app_sounds.ok).toBe(false);
+    expect(r.app_sounds.detail).toMatch(/not measurable/);
+  });
+  it("a meter that was already loud before the press proves nothing", () => {
+    const b = board();
+    const hil = (args: string[]) => (args[0] === "cdc" && args[1] === "MIX_LVL" ? mix(0.5, 0.5) : b.hil(args));
+    expect(checkBoardOutcomes(["app_listed", "app_starts", "app_sounds"], { hil, appName: "Eval Demo", sleep: () => {} }).app_sounds.ok).toBe(false);
+  });
+
+  describe("bringing the sandbox image up", () => {
+    const slots = (running: "A" | "B") => ({ lines: [`FWSLOT: slot=A running=${running === "A" ? 1 : 0} state=rolledback`, `FWSLOT: slot=B running=${running === "B" ? 1 : 0} state=confirmed`] });
+    it("already running it: nothing is switched", () => {
+      const calls: string[] = [];
+      const hil = (a: string[]) => { calls.push(a.join(" ")); return a[1] === "APP_SHA" ? { line: `APPSHA: ${SHA}` } : slots("A"); };
+      const r = bringUpSandboxImage({ hil, elfSha: SHA, sleep: () => {} });
+      expect(r).toMatchObject({ ok: true, switched: false });
+      expect(calls.some((c) => c.includes("FW_SWITCH"))).toBe(false);
+    });
+    it("rolled back: switches to the other slot and checks the sha again", () => {
+      let running: "A" | "B" = "B";
+      const hil = (a: string[]) => {
+        if (a[1] === "APP_SHA") return { line: `APPSHA: ${running === "A" ? SHA : "b".repeat(64)}` };
+        if (a[1] === "FW_SLOTS") return slots(running);
+        if (a[1] === "FW_SWITCH A") { running = "A"; return { line: "OK" }; }
+        throw new Error(a.join(" "));
+      };
+      expect(bringUpSandboxImage({ hil, elfSha: SHA, sleep: () => {} })).toMatchObject({ ok: true, switched: true });
+    });
+    it("the other slot does not hold it: fails with the shas", () => {
+      let running: "A" | "B" = "B";
+      const hil = (a: string[]) => {
+        if (a[1] === "APP_SHA") return { line: `APPSHA: ${"c".repeat(64)}` };
+        if (a[1] === "FW_SLOTS") return slots(running);
+        if (a[1] === "FW_SWITCH A") { running = "A"; return { line: "OK" }; }
+        throw new Error(a.join(" "));
+      };
+      const r = bringUpSandboxImage({ hil, elfSha: SHA, sleep: () => {}, tries: 2 });
+      expect(r.ok).toBe(false);
+      expect(r.detail).toMatch(/does not run the sandbox image/);
+    });
+    it("no sha to compare with: fails without touching the board", () => {
+      const hil = () => { throw new Error("no board calls"); };
+      expect(bringUpSandboxImage({ hil, elfSha: null, sleep: () => {} }).ok).toBe(false);
+    });
   });
 });

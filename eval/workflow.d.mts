@@ -50,3 +50,8 @@ export const SECRET_PATHS: string[];
 export function serverJailArgs(o: { home: string; sandboxDir: string; sandboxTmp: string; runtimeDir: string; readOnlyDirs?: string[]; maskFiles?: string[]; env?: Record<string, string>; secretFiles?: Record<string, string>; realpath?: (p: string) => string; kind: (p: string) => "dir" | "file" | null; command: string[] }): string[];
 export const JAIL_SECRET_DIR: string;
 export function originUrl(readFile: (p: string) => string | null, dir: string): string | null;
+export const registeredAppName: (source: string | null) => string | null;
+export function parseMixLvl(lines: string[]): { channels: { ch: number; name: string; pk: number }[]; outputs: { out: number; pk: number }[] };
+export function bringUpSandboxImage(o: { hil: (a: string[]) => any; elfSha: string | null; sleep: (ms: number) => void; tries?: number }): { ok: boolean; switched: boolean; detail: string };
+export function checkBoardOutcomes(names: string[], f: { hil: (a: string[]) => any; appName: string | null; sleep: (ms: number) => void; pads?: number[] }): Record<string, { ok: boolean; detail: string }>;
+export const BOARD_OUTCOMES: string[];

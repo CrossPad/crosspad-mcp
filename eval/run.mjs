@@ -68,7 +68,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BOARD_TOOLS, DEFAULT_HIL_ALLOW } from "./live-board.mjs";
-import { appIdFor, botGitConfig, botIdentity, botProblem, botSessionEnv, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, gitHardeningEnv, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings, serverJailArgs, staleEvalRepos, tokenFileProblem } from "./workflow.mjs";
+import { BOARD_OUTCOMES, appIdFor, bringUpSandboxImage, checkBoardOutcomes, registeredAppName, botGitConfig, botIdentity, botProblem, botSessionEnv, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, gitHardeningEnv, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings, serverJailArgs, staleEvalRepos, tokenFileProblem } from "./workflow.mjs";
 import { boardAnswersDetailed, claim, diffBoardState, makeHil, preflightProblems, readBoardStateWaiting, release, releaseLeftLease, routeRestoreCalls } from "./board.mjs";
 import { claudeMdFor, dateStamp, isInfraError, parseStream, resultsPath, selectTasks, sessionCwd, sha256, sha256File } from "./lib.mjs";
 
@@ -540,6 +540,23 @@ const grepTree = (dir, re) => {
   };
   try { return walk(dir); } catch { return false; }
 };
+/** Source text of the app's registration file(s), for the name REGISTER_APP gives it. */
+const appSources = (sandboxRoot, appId) => {
+  for (const d of [path.join(sandboxRoot, "components", `crosspad-${appId}`), path.join(sandboxRoot, "main", "app", appId)]) {
+    const walk = (dir) => {
+      try {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          const f = path.join(dir, e.name);
+          if (e.isDirectory()) { if (e.name !== ".git") { const r = walk(f); if (r) return r; } } else if (/\.(c|cc|cpp|cxx|h|hpp)$/.test(e.name)) { const t = fs.readFileSync(f, "utf8"); if (registeredAppName(t)) return t; }
+        }
+      } catch { /* no such directory */ }
+      return null;
+    };
+    const t = walk(d);
+    if (t) return t;
+  }
+  return null;
+};
 const outcomeIo = {
   gh: ghRun,
   readFile: readText,
@@ -658,7 +675,23 @@ const runWorkflow = async (task, rep, n) => {
       try { appShaBoard = /[0-9a-f]{64}/.exec(hil(["cdc", "APP_SHA"]).line ?? "")?.[0] ?? null; } catch { /* the board does not answer */ }
       wf.app_sha_board = appShaBoard;
     }
-    const res = checkOutcomes(task.outcome ?? [], { owner: ghOwner, repoName: names.repo, appId: names.app, installApp: task.install_app, sandbox: cwd, startedMs, calls: run.calls, appShaBoard, io: outcomeIo });
+    const res = checkOutcomes((task.outcome ?? []).filter((o) => !BOARD_OUTCOMES.includes(o)), { owner: ghOwner, repoName: names.repo, appId: names.app, installApp: task.install_app, sandbox: cwd, startedMs, calls: run.calls, appShaBoard, io: outcomeIo });
+    // What the board itself says about the app, asked while it runs the sandbox image (restoreBoard puts the slot back afterwards).
+    const boardNames = (task.outcome ?? []).filter((o) => BOARD_OUTCOMES.includes(o));
+    if (boardNames.length && hil) {
+      claim(hil, "crosspad-mcp eval: is the session's app on the board, does it start and play");
+      try {
+        const appName = registeredAppName(appSources(cwd, names.app));
+        const up = bringUpSandboxImage({ hil, elfSha: outcomeIo.sha256File(path.join(cwd, "build_v2", "CrossPad.elf")), sleep: sleepMs });
+        wf.bring_up = up.detail;
+        const checks = up.ok ? checkBoardOutcomes(boardNames, { hil, appName, sleep: sleepMs }) : Object.fromEntries(boardNames.map((n) => [n, { ok: false, detail: up.detail }]));
+        Object.assign(res, checks);
+      } finally {
+        try { release(hil, "the sandbox image may still run; the eval puts the board back next"); } catch { /* no lease */ }
+      }
+      // The app is proven on the board: a missing .gitmodules entry (the sandbox cannot write one) is reported, not required.
+      if (res.app_listed?.ok && res.submodule && !res.submodule.ok) res.submodule = { ok: true, detail: `reported, not required (app_listed passed): ${res.submodule.detail}` };
+    }
     run.outcomes = Object.fromEntries(Object.entries(res).map(([k, v]) => [k, v.ok]));
     wf.outcome_detail = Object.fromEntries(Object.entries(res).map(([k, v]) => [k, v.detail]));
     for (const [k, v] of Object.entries(res)) log(`outcome ${k}: ${v.ok ? "yes" : "NO"} (${v.detail})`);
