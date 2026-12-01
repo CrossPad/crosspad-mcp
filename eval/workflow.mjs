@@ -903,7 +903,7 @@ export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readO
   const a = ["--unshare-all", "--share-net", "--new-session", "--die-with-parent", "--clearenv",
     "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", runtimeDir];
   for (const d of ["/run/docker", "/run/podman", "/run/containerd"]) if (kind(d) === "dir") a.push("--tmpfs", d);
-  for (const f of ["/run/docker.sock", "/var/run/docker.sock", "/run/podman/podman.sock"]) if (kind(f) === "file") a.push("--ro-bind", "/dev/null", f);
+  for (const f of ["/run/docker.sock"]) if (kind(f) === "file") a.push("--ro-bind", "/dev/null", f);
   a.push("--bind", sandboxDir, sandboxDir);
   if (sandboxTmp !== sandboxDir && !sandboxTmp.startsWith(sandboxDir + path.sep)) a.push("--bind", sandboxTmp, sandboxTmp);
   for (const d of [path.join(runtimeDir, "crosspad-hil"), path.join(home, ".local", "state", "crosspad-hil"), path.join(home, ".cache", "crosspad-hil")]) {

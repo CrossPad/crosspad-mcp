@@ -711,7 +711,7 @@ describe("the server's jail", () => {
     expect(has(a, "--tmpfs", home)).toBe(true);
     expect(has(a, "--tmpfs", "/run/user/1000")).toBe(true);
     expect(has(a, "--tmpfs", "/run/docker")).toBe(true);
-    expect(has(a, "--ro-bind", "/dev/null", "/var/run/docker.sock")).toBe(true);
+    expect(has(a, "--ro-bind", "/dev/null", "/run/docker.sock")).toBe(true);
     // the tmpfs come before every bind that lands under them
     expect(a.indexOf("--bind")).toBeGreaterThan(a.lastIndexOf("--tmpfs"));
     const binds = a.flatMap((x, i) => (x === "--bind" ? [a[i + 1]] : []));
