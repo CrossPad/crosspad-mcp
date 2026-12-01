@@ -616,7 +616,7 @@ const runWorkflow = async (task, rep, n) => {
       // From inside the jail: a write outside the sandbox fails, the operator's gh config and the token file are not there, the board's ports are, the hub answers.
       const probe = (script) => spawnSync("bwrap", jail(["sh", "-c", script]), { encoding: "utf8", timeout: 60_000 });
       const outside = `/usr/.crosspad-eval-jailprobe-${wfId}`;
-      const p1 = probe(`touch ${JSON.stringify(outside)} 2>/dev/null && echo WROTE; ls ${JSON.stringify(path.join(os.homedir(), ".config", "gh"))} 2>/dev/null | head -1; ls ${JSON.stringify(runtimeDir)}/bus /run/docker.sock /var/run/docker.sock 2>/dev/null | head -1; cat ${JSON.stringify(tokenFile)} 2>/dev/null | head -c 1; touch ${JSON.stringify(path.join(sandboxDir, ".jailprobe"))} && echo SANDBOX_OK; ls /dev/bus/usb >/dev/null 2>&1 && echo USB_OK`);
+      const p1 = probe(`touch ${JSON.stringify(outside)} 2>/dev/null && echo WROTE; ls ${JSON.stringify(path.join(os.homedir(), ".config", "gh"))} 2>/dev/null | head -1; test -S /run/docker.sock && echo DOCKER; test -e ${JSON.stringify(runtimeDir)}/bus && echo DBUS; cat ${JSON.stringify(tokenFile)} 2>/dev/null | head -c 1; touch ${JSON.stringify(path.join(sandboxDir, ".jailprobe"))} && echo SANDBOX_OK; ls /dev/bus/usb >/dev/null 2>&1 && echo USB_OK`);
       fs.rmSync(outside, { force: true });
       const out1 = p1.stdout ?? "";
       if (p1.status !== 0 || /WROTE/.test(out1) || !/SANDBOX_OK/.test(out1) || out1.replace(/SANDBOX_OK|USB_OK/g, "").trim() !== "") {
