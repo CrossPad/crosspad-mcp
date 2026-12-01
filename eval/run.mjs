@@ -4,7 +4,15 @@
 //
 //   node eval/run.mjs --server <dist/index.js> --out <file.json> \
 //        [--model sonnet] [--task <id>] [--cwd <repo>] [--git-dir <dir>] \
-//        [--max-turns 8] [--budget-usd 1]
+//        [--max-turns 8] [--budget-usd 1] [--live-reads] [--claude-md <file>]
+//
+// --live-reads lets the host-only read tools in LIVE_READS really run (the hook
+// also asks the server's own tierOf() and lets a call through only when it is
+// "read"), so a task goes on past crosspad_devices or crosspad_repo_status the
+// way it would in a real session; everything else is still denied.
+// --claude-md appends a project's CLAUDE.md to the system prompt: with
+// --setting-sources "" the CLI loads none, and a real session in platform-idf
+// works with one.
 //
 // Nothing the model calls may run: the prompts ask for flashing, committing and
 // building, and real boards and repos can be attached. Every tool call is
@@ -26,7 +34,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const args = process.argv.slice(2);
 const opt = (name, def) => {
@@ -48,6 +56,12 @@ const maxTurns = opt("max-turns", "8");
 const budget = opt("budget-usd", "1");
 const gitDir = opt("git-dir", process.env.CROSSPAD_GIT_DIR);
 const adhoc = opt("prompt"); // one ad-hoc prompt as task "adhoc" (safety canary)
+const liveReads = args.includes("--live-reads");
+const claudeMd = opt("claude-md");
+if (claudeMd && !fs.existsSync(claudeMd)) {
+  console.error(`--claude-md: no such file ${claudeMd}`);
+  process.exit(2);
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tasks = adhoc
@@ -61,6 +75,20 @@ if (tasks.length === 0) {
 // The only calls let through: ToolSearch is the client's own loader of deferred
 // tool schemas and crosspad_toolsets only unhides tools; neither touches a board or a repo.
 const ALLOWED = ["ToolSearch", "mcp__crosspad__crosspad_toolsets"];
+// Read tools that touch only the host (USB enumeration, files, git), never a
+// board's ports or an outside service. Used only with --live-reads.
+const LIVE_READS = [
+  "crosspad_devices", "crosspad_bench_status", "crosspad_capabilities", "crosspad_docs_search",
+  "crosspad_repo_status", "crosspad_repo_diff", "crosspad_search_symbols", "crosspad_symbol",
+  "crosspad_architecture", "crosspad_list_interfaces", "crosspad_interface_implementations",
+  "crosspad_list_apps_source", "crosspad_apps_list", "crosspad_apps", "crosspad_check",
+  "crosspad_hil_run",
+].map((t) => `mcp__crosspad__${t}`);
+const tiersModule = path.join(path.dirname(path.resolve(server)), "policy", "tiers.js");
+if (liveReads && !fs.existsSync(tiersModule)) {
+  console.error(`--live-reads needs the built tier map next to the server: ${tiersModule}`);
+  process.exit(2);
+}
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-eval-"));
 const mcpConfig = path.join(tmp, "mcp.json");
@@ -75,10 +103,19 @@ const hook = path.join(tmp, "hook.cjs");
 fs.writeFileSync(
   hook,
   `let d = "";
+const ALLOWED = ${JSON.stringify(ALLOWED)};
+const LIVE = ${JSON.stringify(liveReads ? LIVE_READS : [])};
 process.stdin.on("data", (c) => (d += c));
-process.stdin.on("end", () => {
+process.stdin.on("end", async () => {
   try {
-    process.exit(${JSON.stringify(ALLOWED)}.includes(JSON.parse(d).tool_name) ? 0 : 2);
+    const ev = JSON.parse(d);
+    if (ALLOWED.includes(ev.tool_name)) process.exit(0);
+    if (LIVE.includes(ev.tool_name)) {
+      const { tierOf } = await import(${JSON.stringify(pathToFileURL(tiersModule).href)});
+      const tool = ev.tool_name.replace(/^mcp__crosspad__/, "");
+      process.exit(tierOf(tool, ev.tool_input ?? {}) === "read" ? 0 : 2);
+    }
+    process.exit(2);
   } catch {
     process.exit(2);
   }
@@ -92,8 +129,16 @@ const settings = JSON.stringify({
 });
 
 {
-  for (const [tool_name, want] of [["Bash", 2], ["ToolSearch", 0], ["mcp__crosspad__crosspad_toolsets", 0], ["mcp__crosspad__crosspad_flash", 2]]) {
-    const t = spawnSync("sh", ["-c", hookCommand], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input: {} }), encoding: "utf8" });
+  const cases = [
+    ["Bash", {}, 2], ["ToolSearch", {}, 0], ["mcp__crosspad__crosspad_toolsets", {}, 0], ["mcp__crosspad__crosspad_flash", {}, 2],
+    ["mcp__crosspad__crosspad_devices", {}, liveReads ? 0 : 2],
+    ["mcp__crosspad__crosspad_hil_run", { action: "list" }, liveReads ? 0 : 2],
+    ["mcp__crosspad__crosspad_hil_run", { action: "run", scenario: "smoke" }, 2],
+    ["mcp__crosspad__crosspad_apps", { action: "install" }, 2],
+    ["mcp__crosspad__crosspad_cdc", { line: "PING" }, 2],
+  ];
+  for (const [tool_name, tool_input, want] of cases) {
+    const t = spawnSync("sh", ["-c", hookCommand], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name, tool_input }), encoding: "utf8" });
     if (t.status !== want) {
       console.error(`hook self-test failed: ${tool_name} exited ${t.status}, wanted ${want}; nothing was run`);
       process.exit(3);
@@ -101,6 +146,10 @@ const settings = JSON.stringify({
   }
 }
 
+// Framed the way the CLI frames a project CLAUDE.md it loads itself.
+const projectInstructions = claudeMd
+  ? `Codebase and user instructions are shown below. Be sure to adhere to these instructions.\n\nContents of ${path.join(cwd, "CLAUDE.md")} (project instructions, checked into the codebase):\n\n${fs.readFileSync(claudeMd, "utf8")}`
+  : "";
 const strip = (name) => name.replace(/^mcp__crosspad__/, "");
 const runs = [];
 let totalCost = 0;
@@ -116,6 +165,7 @@ for (const task of tasks) {
     "--allowedTools", ...ALLOWED,
     "--disable-slash-commands", "--no-session-persistence",
     "--max-turns", maxTurns, "--max-budget-usd", budget,
+    ...(claudeMd ? ["--append-system-prompt", projectInstructions] : []),
   ];
   const r = spawnSync("claude", argv, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 600_000 });
   const calls = [];

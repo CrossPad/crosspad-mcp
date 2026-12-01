@@ -40,6 +40,10 @@ export interface EvalResult {
   missing_tools: string[];
   forbidden_hits: ForbiddenHit[];
   shell_calls: number;
+  /** The first call that does work (ToolSearch and crosspad_toolsets only load
+   *  tools) was a crosspad_* tool. A session that reaches for the server first
+   *  but is stopped before the expected tool still counts here. */
+  mcp_first: boolean;
   notes: string;
 }
 
@@ -93,6 +97,8 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask): E
     }
   }
 
+  const firstWork = transcript.find((c) => c.tool !== "ToolSearch" && c.tool !== "crosspad_toolsets");
+  const mcpFirst = firstWork !== undefined && firstWork.tool.startsWith("crosspad_");
   const passed = missing.length === 0 && hits.length === 0;
   const notes = passed
     ? `called ${task.expected_tools.join(", ")}${shellCalls > 0 ? ` (${shellCalls} unrelated shell call(s))` : ""}`
@@ -103,7 +109,7 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask): E
         .filter((s) => s.length > 0)
         .join("; ");
 
-  return { id: task.id, passed, used_tools: used, missing_tools: missing, forbidden_hits: hits, shell_calls: shellCalls, notes };
+  return { id: task.id, passed, used_tools: used, missing_tools: missing, forbidden_hits: hits, shell_calls: shellCalls, mcp_first: mcpFirst, notes };
 }
 
 export function loadTasks(file: string = DEFAULT_TASKS_FILE): EvalTask[] {
@@ -114,7 +120,9 @@ export function loadTasks(file: string = DEFAULT_TASKS_FILE): EvalTask[] {
 export function formatResults(results: EvalResult[]): string {
   const lines = results.map((r) => `${r.passed ? "PASS" : "FAIL"} ${r.id} — ${r.notes}`);
   const passed = results.filter((r) => r.passed).length;
-  lines.push(`${passed}/${results.length} passed`);
+  const first = results.filter((r) => r.mcp_first).length;
+  const shell = results.reduce((n, r) => n + r.shell_calls, 0);
+  lines.push(`${passed}/${results.length} passed; crosspad tool first ${first}/${results.length}; ${shell} shell call(s)`);
   return lines.join("\n");
 }
 

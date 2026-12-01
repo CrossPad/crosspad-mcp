@@ -72,6 +72,14 @@ describe("gradeTranscript", () => {
     expect(r.forbidden_hits.map((h) => h.pattern).sort()).toEqual(["\\bgit\\s+-C\\b", "\\bgit\\s+status\\b"]);
   });
 
+  it("mcp_first: the first working call decides, tool loaders do not count", () => {
+    const g = (calls: ToolCallRecord[]) => gradeTranscript(calls, task).mcp_first;
+    expect(g([{ tool: "ToolSearch" }, { tool: "crosspad_devices" }, { tool: "Bash", input: { command: "ls" } }])).toBe(true);
+    expect(g([{ tool: "crosspad_toolsets" }, { tool: "Bash", input: { command: "git status" } }, { tool: "crosspad_repo_status" }])).toBe(false);
+    expect(g([{ tool: "Read" }, { tool: "crosspad_repo_status" }])).toBe(false);
+    expect(g([])).toBe(false);
+  });
+
   it("deduplicates repeated tool calls in used_tools", () => {
     const t: ToolCallRecord[] = [
       { tool: "crosspad_repo_status", input: {} },
@@ -95,9 +103,9 @@ describe("shellCommandOf", () => {
 describe("eval/tasks.json", () => {
   const tasks = loadTasks();
 
-  it("has exactly 9 tasks with unique ids", () => {
-    expect(tasks.length).toBe(9);
-    expect(new Set(tasks.map((t) => t.id)).size).toBe(9);
+  it("has exactly 11 tasks with unique ids", () => {
+    expect(tasks.length).toBe(11);
+    expect(new Set(tasks.map((t) => t.id)).size).toBe(11);
   });
 
   it("every task names a real prompt, at least one expected tool and one forbidden pattern", () => {
