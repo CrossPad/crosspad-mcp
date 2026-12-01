@@ -68,7 +68,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BOARD_TOOLS, DEFAULT_HIL_ALLOW } from "./live-board.mjs";
-import { GIT_HARDENING_ENV, appIdFor, botGitConfig, botIdentity, botProblem, botSessionEnv, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings, serverJailArgs, staleEvalRepos, tokenFileProblem } from "./workflow.mjs";
+import { appIdFor, botGitConfig, botIdentity, botProblem, botSessionEnv, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, gitHardeningEnv, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings, serverJailArgs, staleEvalRepos, tokenFileProblem } from "./workflow.mjs";
 import { boardAnswersDetailed, claim, diffBoardState, makeHil, preflightProblems, readBoardStateWaiting, release, releaseLeftLease, routeRestoreCalls } from "./board.mjs";
 import { claudeMdFor, dateStamp, isInfraError, parseStream, resultsPath, selectTasks, sessionCwd, sha256, sha256File } from "./lib.mjs";
 
@@ -585,7 +585,7 @@ const runWorkflow = async (task, rep, n) => {
     // The session works as the bot: its token by environment, a gh config dir that is empty (gh never reads the operator's) and
     // a global git config holding only the bot's identity. Both live in a runner-owned directory the session and the server
     // cannot write (read-only, outside every writable path), and git's risky settings are pinned in the environment too
-    // (GIT_HARDENING_ENV), so a config the session plants in the sandbox repo changes nothing that runs outside it.
+    // (gitHardeningEnv), so a config the session plants in the sandbox repo changes nothing that runs outside it.
     const botDir = path.join(tmp, `bot-${n}`);
     const ghConfigDir = path.join(botDir, "gh");
     fs.mkdirSync(ghConfigDir, { recursive: true });
@@ -604,13 +604,15 @@ const runWorkflow = async (task, rep, n) => {
     // The server runs git, idf.py and a CMake build on what the session wrote, so it gets a jail of its own (bwrap), not only the session's shell.
     const kindOf = (f) => { try { const st = fs.statSync(f); return st.isDirectory() ? "dir" : st.isFile() ? "file" : null; } catch { return null; } };
     const runtimeDir = process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid()}`;
-    const jail = (command) => serverJailArgs({ home: os.homedir(), sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs: [botDir, binDir], maskFiles: [tokenFile], kind: kindOf, command });
-    const serverEnv = { ...(gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {}), CROSSPAD_IDF_ROOT: cwd, TMPDIR: sandboxTmp, ...GIT_HARDENING_ENV, ...botEnv };
+    const serverEnv = { ...(gitDir ? { CROSSPAD_GIT_DIR: gitDir } : {}), CROSSPAD_IDF_ROOT: cwd, TMPDIR: sandboxTmp, ...gitHardeningEnv(cwd), ...botEnv };
+    // A cleared environment: only what the build and the hub's client need, and the bot's. Home is empty but for `readable`, the hil venv and the server's own tree.
+    const jailEnv = { ...Object.fromEntries(["PATH", "HOME", "LANG", "LC_ALL", "USER", "LOGNAME", "IDF_PATH", "IDF_TOOLS_PATH", "XDG_RUNTIME_DIR"].filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]])), PATH: `${binDir}${path.delimiter}${process.env.PATH}`, ...serverEnv };
+    const jail = (command) => serverJailArgs({ home: os.homedir(), sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs: [botDir, binDir, ...readable, path.join(os.homedir(), "GIT", "crosspad-hil"), path.resolve(path.dirname(server), "..")], maskFiles: [tokenFile], env: jailEnv, kind: kindOf, command });
     {
       // From inside the jail: a write outside the sandbox fails, the operator's gh config and the token file are not there, the board's ports are, the hub answers.
-      const probe = (script) => spawnSync("bwrap", jail(["sh", "-c", script]), { encoding: "utf8", timeout: 60_000, env: { ...process.env, ...serverEnv } });
-      const outside = path.join(os.homedir(), `.crosspad-eval-jailprobe-${wfId}`);
-      const p1 = probe(`touch ${JSON.stringify(outside)} 2>/dev/null && echo WROTE; ls ${JSON.stringify(path.join(os.homedir(), ".config", "gh"))} 2>/dev/null | head -1; cat ${JSON.stringify(tokenFile)} 2>/dev/null | head -c 1; touch ${JSON.stringify(path.join(sandboxDir, ".jailprobe"))} && echo SANDBOX_OK; ls /dev/bus/usb >/dev/null 2>&1 && echo USB_OK`);
+      const probe = (script) => spawnSync("bwrap", jail(["sh", "-c", script]), { encoding: "utf8", timeout: 60_000 });
+      const outside = `/usr/.crosspad-eval-jailprobe-${wfId}`;
+      const p1 = probe(`touch ${JSON.stringify(outside)} 2>/dev/null && echo WROTE; ls ${JSON.stringify(path.join(os.homedir(), ".config", "gh"))} 2>/dev/null | head -1; ls ${JSON.stringify(runtimeDir)}/bus /run/docker.sock /var/run/docker.sock 2>/dev/null | head -1; cat ${JSON.stringify(tokenFile)} 2>/dev/null | head -c 1; touch ${JSON.stringify(path.join(sandboxDir, ".jailprobe"))} && echo SANDBOX_OK; ls /dev/bus/usb >/dev/null 2>&1 && echo USB_OK`);
       fs.rmSync(outside, { force: true });
       const out1 = p1.stdout ?? "";
       if (p1.status !== 0 || /WROTE/.test(out1) || !/SANDBOX_OK/.test(out1) || out1.replace(/SANDBOX_OK|USB_OK/g, "").trim() !== "") {
@@ -618,12 +620,12 @@ const runWorkflow = async (task, rep, n) => {
       }
       if (touchesBoard(task)) {
         if (!/USB_OK/.test(out1)) throw new Error("the server's jail cannot see the USB bus: refusing to run the server unjailed");
-        const p2 = spawnSync("bwrap", jail([hilCli, "devices"]), { encoding: "utf8", timeout: 60_000, env: { ...process.env, ...serverEnv } });
+        const p2 = spawnSync("bwrap", jail([hilCli, "devices"]), { encoding: "utf8", timeout: 60_000 });
         if (p2.status !== 0 || !/\S/.test(p2.stdout ?? "")) throw new Error(`crosspad-hil cannot list the board from inside the server's jail: ${(p2.stderr || p2.stdout || "").trim().slice(0, 300)}`);
       }
       log("the server's jail holds (no write outside the sandbox, no gh config or token file, the board's ports and the hub reachable)");
     }
-    fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { crosspad: { command: "bwrap", args: jail(["node", server]), env: serverEnv } } }));
+    fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { crosspad: { command: "bwrap", args: jail(["node", server]), env: {} } } }));
     const md = claudeMdFor(task, workspace, claudeMdMode, claudeMdFor_);
     if (md) claudeMdHashes.workflow = sha256File(md);
     const appended = [md ? framed(md, cwd) : "", holder ? `On this bench, claim the board with holder ${holder}.` : ""].filter(Boolean).join("\n\n");
@@ -632,7 +634,7 @@ const runWorkflow = async (task, rep, n) => {
       env: {
         PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
         TMPDIR: sandboxTmp,
-        ...GIT_HARDENING_ENV,
+        ...gitHardeningEnv(cwd),
         ...botEnv,
         CROSSPAD_EVAL_WORKFLOW: "1", CROSSPAD_EVAL_SANDBOX: fs.realpathSync(sandbox.dir), CROSSPAD_EVAL_OWNER: ghOwner, CROSSPAD_EVAL_CREATED_LOG: createdLog,
       },

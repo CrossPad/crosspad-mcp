@@ -778,20 +778,26 @@ export function restoreBoard(before, io, { waitMs = 90_000, stepMs = 3_000 } = {
  * config, so no `.git/config` a session plants can switch a hook, a pager, an ssh or gpg program, an `ext::` transport
  * or the credential helper. No system config either.
  */
-export const GIT_HARDENING_ENV = (() => {
+export const gitHardeningEnv = (safeDirectory) => {
   const pins = [
+    ["credential.helper", ""], // an empty value resets the list: no helper any other scope names survives
     ["credential.helper", "!gh auth git-credential"],
     ["core.hooksPath", "/dev/null"],
     ["core.fsmonitor", ""],
     ["core.sshCommand", "ssh"],
     ["core.pager", "cat"],
+    ["core.askPass", ""],
+    ["core.editor", "true"],
+    ["sequence.editor", "true"],
+    ["diff.external", ""],
     ["gpg.program", "gpg"],
     ["protocol.ext.allow", "never"],
+    ["safe.directory", safeDirectory],
   ];
   const env = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: String(pins.length) };
   pins.forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${i}`] = k; env[`GIT_CONFIG_VALUE_${i}`] = v; });
   return env;
-})();
+};
 
 /** Under the home directory: where credentials live (the bot's token file's folder among them). */
 export const SECRET_PATHS = [".config/gh", ".config/crosspad-eval", ".git-credentials", ".claude", ".claude.json", ".codex", ".gemini", ".npmrc", ".pypirc", ".config/git", ".ssh", ".aws", ".gnupg", ".config/gcloud", ".azure", ".kube", ".docker", ".netrc", "GIT/crosspad-private"];
@@ -884,26 +890,25 @@ export function staleEvalRepos(repos, nowMs, hours = 24) {
 /**
  * bwrap arguments (up to and including `--` and the command) that run the crosspad MCP server in a jail of its own: its tools run
  * git, idf.py and a CMake build on files the session wrote, so it must not be able to do more than the session's shell.
- * Root read-only, devices through (the board's ports), /tmp private but for the sandbox and the runner's read-only dirs,
- * writable only: the sandbox dir, the hub's runtime dir and the bench's state dir; the credential stores and the token file masked.
- * The network is left alone (the build fetches components).
- * @param {{ home: string, sandboxDir: string, sandboxTmp: string, runtimeDir: string, readOnlyDirs?: string[], maskFiles?: string[], kind: (p: string) => "dir" | "file" | null, command: string[] }} o
+ * Every namespace unshared but the network (the build fetches components; the server holds only the bot's token), a new
+ * session, an explicit environment, root read-only, devices through (the board's ports), /tmp private, the home directory
+ * and the runtime directory (the session D-Bus) empty but for what is bound back, the container sockets hidden.
+ * Writable: the sandbox dir, the hub's runtime dir, the bench's state dir. Bind sources are always the host's paths.
+ * @param {{ home: string, sandboxDir: string, sandboxTmp: string, runtimeDir: string, readOnlyDirs?: string[], maskFiles?: string[], env?: Record<string, string>, kind: (p: string) => "dir" | "file" | null, command: string[] }} o
  */
-export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs = [], maskFiles = [], kind, command }) {
-  const a = ["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"];
+export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readOnlyDirs = [], maskFiles = [], env = {}, kind, command }) {
+  const a = ["--unshare-all", "--share-net", "--new-session", "--die-with-parent", "--clearenv",
+    "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", home, "--tmpfs", runtimeDir];
+  for (const d of ["/run/docker", "/run/podman", "/run/containerd"]) if (kind(d) === "dir") a.push("--tmpfs", d);
+  for (const f of ["/run/docker.sock", "/var/run/docker.sock", "/run/podman/podman.sock"]) if (kind(f) === "file") a.push("--ro-bind", "/dev/null", f);
   a.push("--bind", sandboxDir, sandboxDir);
   if (sandboxTmp !== sandboxDir && !sandboxTmp.startsWith(sandboxDir + path.sep)) a.push("--bind", sandboxTmp, sandboxTmp);
   for (const d of [path.join(runtimeDir, "crosspad-hil"), path.join(home, ".local", "state", "crosspad-hil"), path.join(home, ".cache", "crosspad-hil")]) {
     if (kind(d) === "dir") a.push("--bind", d, d);
   }
-  for (const d of readOnlyDirs) a.push("--ro-bind", d, d);
-  for (const rel of SECRET_PATHS) {
-    const p = path.join(home, rel);
-    const k = kind(p);
-    if (k === "dir") a.push("--tmpfs", p);
-    else if (k === "file") a.push("--ro-bind", "/dev/null", p);
-  }
+  for (const d of readOnlyDirs) if (kind(d) !== null) a.push("--ro-bind", d, d);
   for (const f of maskFiles) if (kind(f) === "file") a.push("--ro-bind", "/dev/null", f);
-  a.push("--unshare-pid", "--die-with-parent", "--chdir", sandboxDir, "--", ...command);
+  for (const [k, v] of Object.entries(env)) a.push("--setenv", k, v);
+  a.push("--chdir", sandboxDir, "--", ...command);
   return a;
 }
