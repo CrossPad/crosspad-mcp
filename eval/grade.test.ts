@@ -6,8 +6,10 @@ import {
   aggregateByArea,
   aggregateByTask,
   classifyStumble,
+  gradeAnswer,
   gradeTranscript,
   loadTasks,
+  tokensOf,
   main,
   shellCommandOf,
   formatResults,
@@ -389,5 +391,85 @@ describe("aggregation", () => {
     ])[0];
     expect(a.error_codes).toEqual(["NO_BOARD"]);
     expect(a.dominant).toBe("tool_error");
+  });
+});
+
+
+describe("answer quality, tokens, outcomes", () => {
+  const qt: EvalTask = {
+    id: "q", prompt: "p", expected_tools: ["crosspad_capabilities"], forbidden_shell_patterns: [],
+    answer_checks: [{ pattern: "PadManager", why: "names PadManager" }, { pattern: "IPadLogicHandler", why: "names the handler" }],
+    answer_forbidden: [{ pattern: "IPadHandler\\b", why: "an interface that does not exist" }],
+  };
+  const call = [{ tool: "crosspad_capabilities", input: {} }];
+
+  it("quality is the share of checks met, matched case-insensitively", () => {
+    expect(gradeAnswer(qt, "padmanager calls IPadLogicHandler").quality).toBe(1);
+    expect(gradeAnswer(qt, "PadManager only").quality).toBe(0.5);
+    expect(gradeAnswer(qt, "").quality).toBe(0);
+  });
+
+  it("no checks or no recorded answer means no quality", () => {
+    expect(gradeAnswer({ ...qt, answer_checks: [] }, "x").quality).toBeNull();
+    expect(gradeAnswer(qt, undefined)).toEqual({ quality: null, missed: [], forbidden: [] });
+  });
+
+  it("a right tool with a short answer is wrong_answer and does not pass", () => {
+    const r = gradeTranscript(call, qt, { answer: "PadManager only" });
+    expect(r.passed).toBe(false);
+    expect(r.quality).toBe(0.5);
+    expect(r.stumble.kind).toBe("wrong_answer");
+    expect(r.stumble.detail).toContain("names the handler");
+    expect(r.answer_missed).toEqual(["names the handler"]);
+  });
+
+  it("a forbidden claim is wrong_answer even when every check is met", () => {
+    const r = gradeTranscript(call, qt, { answer: "PadManager, IPadLogicHandler and IPadHandler" });
+    expect(r.quality).toBe(1);
+    expect(r.passed).toBe(false);
+    expect(r.stumble.kind).toBe("wrong_answer");
+    expect(r.answer_forbidden).toEqual(["an interface that does not exist"]);
+  });
+
+  it("an earlier stumble stays the stumble; a file without answers grades as before", () => {
+    const shell: ToolCallRecord[] = [{ tool: "Bash", input: { command: "ls" } }, ...call];
+    expect(gradeTranscript(shell, qt, { answer: "nothing" }).stumble.kind).toBe("shell_first");
+    const old = gradeTranscript(call, qt);
+    expect(old.passed).toBe(true);
+    expect(old.quality).toBeNull();
+    expect(old.tokens).toBeNull();
+  });
+
+  it("tokens are the four counters summed; cost is carried", () => {
+    const r = gradeTranscript(call, qt, { answer: "PadManager IPadLogicHandler", usage: { input: 10, output: 20, cache_read: 300, cache_creation: 4000 }, cost_usd: 0.05 });
+    expect(r.tokens).toBe(4330);
+    expect(r.cost_usd).toBe(0.05);
+    expect(tokensOf(null)).toBeNull();
+  });
+
+  it("a missed outcome fails the scenario with outcome_failed", () => {
+    const r = gradeTranscript(call, qt, { answer: "PadManager IPadLogicHandler", outcomes: { repo_private: true, tag: false } });
+    expect(r.passed).toBe(false);
+    expect(r.stumble).toEqual({ kind: "outcome_failed", detail: "tag" });
+  });
+
+  it("aggregates mean tokens, cost, quality and tokens per quality point; gated runs leave quality out", () => {
+    const u = (n: number) => ({ input: n, output: 0, cache_read: 0, cache_creation: 0 });
+    const rs = [
+      gradeTranscript(call, qt, { answer: "PadManager IPadLogicHandler", usage: u(1000), cost_usd: 0.01 }),
+      gradeTranscript(call, qt, { answer: "PadManager", usage: u(3000), cost_usd: 0.03 }),
+    ];
+    const a = aggregateByTask(rs)[0];
+    expect(a.tokens_avg).toBe(2000);
+    expect(a.cost_avg).toBeCloseTo(0.02);
+    expect(a.quality).toBeCloseTo(0.75);
+    expect(a.tokens_per_point).toBeCloseTo(2000 / 75);
+    expect(a.tokens_total).toBe(4000);
+    const gated = gradeTranscript([{ tool: "crosspad_capabilities", input: {}, denied: true, is_error: true }], qt, { answer: "", usage: u(500) });
+    expect(gated.answer_gated).toBe(true);
+    expect(gated.passed).toBe(true);
+    const b = aggregateByTask([gated])[0];
+    expect(b.quality).toBeNull();
+    expect(b.tokens_per_point).toBeNull();
   });
 });

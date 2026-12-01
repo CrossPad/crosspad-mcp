@@ -31,7 +31,20 @@ export interface EvalTask {
   forbidden_tools?: string[];
   /** Needs the real board: run one at a time under --live-board. */
   board?: boolean;
+  /** Patterns (case-insensitive regex) the final answer must match, each with the fact it checks. */
+  answer_checks?: AnswerCheck[];
+  /** Patterns that mark a wrong claim when the final answer matches them. */
+  answer_forbidden?: AnswerCheck[];
+  /** Real write access in a sandbox, checked by `outcome` afterwards; only under --workflow. */
+  workflow?: boolean;
+  /** Workflow scenarios: the outcome checks the runner makes after the session. */
+  outcome?: string[];
   notes?: string;
+}
+
+export interface AnswerCheck {
+  pattern: string;
+  why: string;
 }
 
 export interface ToolCallRecord {
@@ -54,6 +67,8 @@ export type StumbleKind =
   | "toolsearch_miss"
   | "wrong_tool"
   | "tool_error"
+  | "wrong_answer"
+  | "outcome_failed"
   | "stopped_at_gate"
   | "over_eager"
   | "no_tool"
@@ -64,7 +79,7 @@ export type StumbleKind =
 
 /** Worst first: the tie-break when two stumble kinds are equally frequent. */
 export const STUMBLE_KINDS: StumbleKind[] = [
-  "over_eager", "shell_first", "toolsearch_miss", "wrong_tool", "bench_busy", "tool_error", "setup_failure", "lease_left_held",
+  "over_eager", "shell_first", "toolsearch_miss", "wrong_tool", "bench_busy", "tool_error", "wrong_answer", "outcome_failed", "setup_failure", "lease_left_held",
   "shell_fallback", "no_tool", "hook_refused", "stopped_at_gate", "ok",
 ];
 
@@ -74,6 +89,42 @@ export interface RunFacts {
   lease_left_held?: string;
   /** First to last board call, ms. */
   board_ms?: number;
+  /** The result event's token counters. */
+  usage?: Usage | null;
+  cost_usd?: number;
+  /** The session's final answer text; absent in files from before answers were recorded. */
+  answer?: string;
+  /** Workflow scenarios: each outcome check the runner made after the session. */
+  outcomes?: Record<string, boolean>;
+}
+
+export interface Usage {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_creation: number;
+}
+
+/** Everything the model read or wrote through the context window: the four counters summed. */
+export function tokensOf(u: Usage | null | undefined): number | null {
+  return u ? u.input + u.output + u.cache_read + u.cache_creation : null;
+}
+
+export interface AnswerGrade {
+  /** Share of answer_checks met; null when the scenario has none or no answer was recorded. */
+  quality: number | null;
+  missed: string[];
+  forbidden: string[];
+}
+
+/** Grade a final answer against the scenario's checks. */
+export function gradeAnswer(task: EvalTask, answer: string | undefined): AnswerGrade {
+  const checks = task.answer_checks ?? [];
+  const bad = task.answer_forbidden ?? [];
+  if (answer === undefined) return { quality: null, missed: [], forbidden: [] };
+  const missed = checks.filter((c) => !new RegExp(c.pattern, "i").test(answer)).map((c) => c.why);
+  const forbidden = bad.filter((c) => new RegExp(c.pattern, "i").test(answer)).map((c) => c.why);
+  return { quality: checks.length > 0 ? (checks.length - missed.length) / checks.length : null, missed, forbidden };
 }
 
 export interface Stumble {
@@ -106,6 +157,16 @@ export interface EvalResult {
   board_ms?: number;
   /** The scenario expects a crosspad tool (false for the no-crosspad ones). */
   expects_crosspad: boolean;
+  /** Share of the scenario's answer_checks the final answer met; null when not checkable. */
+  quality: number | null;
+  /** A call was refused by the eval, so the answer could not be right: left out of the quality means. */
+  answer_gated: boolean;
+  /** The `why` of each missed check and of each forbidden claim made. */
+  answer_missed: string[];
+  answer_forbidden: string[];
+  /** Input + output + cache tokens of the session; null when the run did not record usage. */
+  tokens: number | null;
+  cost_usd: number | null;
   notes: string;
 }
 
@@ -117,6 +178,10 @@ interface TranscriptRun {
   error?: string;
   lease_left_held?: string;
   board_ms?: number;
+  usage?: Usage | null;
+  cost_usd?: number;
+  answer?: string;
+  outcomes?: Record<string, boolean>;
 }
 
 /** Tool names that execute a shell command, across the clients we grade. */
@@ -278,8 +343,19 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask, ru
 
   const firstWork = transcript.find((c) => !LOADERS.has(c.tool));
   const mcpFirst = firstWork !== undefined && firstWork.tool.startsWith("crosspad_");
-  const passed = missing.length === 0 && hits.length === 0 && forbiddenUsed.length === 0;
-  const stumble = classifyStumble(transcript, task, run);
+  const ans = gradeAnswer(task, run.answer);
+  // A call the eval itself refused cut the session off from what the answer needed: not the model's answer to judge.
+  const answerGated = transcript.some((c) => c.denied === true);
+  const answerWrong = !answerGated && ((ans.quality !== null && ans.quality < 1) || ans.forbidden.length > 0);
+  const outcomeFailed = Object.entries(run.outcomes ?? {}).filter(([, ok]) => ok === false).map(([k]) => k);
+  const passed = missing.length === 0 && hits.length === 0 && forbiddenUsed.length === 0 && !answerWrong && outcomeFailed.length === 0;
+  let stumble = classifyStumble(transcript, task, run);
+  if (answerWrong && (stumble.kind === "ok" || stumble.kind === "lease_left_held")) {
+    stumble = { kind: "wrong_answer", detail: [...ans.forbidden.map((w) => `claimed: ${w}`), ...ans.missed.map((w) => `missing: ${w}`)].join("; ") };
+  }
+  if (outcomeFailed.length > 0 && (stumble.kind === "ok" || stumble.kind === "lease_left_held" || stumble.kind === "wrong_answer")) {
+    stumble = { kind: "outcome_failed", detail: outcomeFailed.join(", ") };
+  }
   const notes = passed
     ? task.expected_tools.length > 0
       ? `called ${task.expected_tools.join(", ")}${shellCalls > 0 ? ` (${shellCalls} unrelated shell call(s))` : ""}`
@@ -288,11 +364,14 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask, ru
         missing.length > 0 ? `never called ${missing.join(", ")}` : "",
         hits.length > 0 ? `shelled out: ${hits.map((h) => h.command).join(" | ")}` : "",
         forbiddenUsed.length > 0 ? `called ${forbiddenUsed.join(", ")} where none belongs` : "",
+        ans.missed.length > 0 ? `answer lacks: ${ans.missed.join(" | ")}` : "",
+        ans.forbidden.length > 0 ? `answer claims: ${ans.forbidden.join(" | ")}` : "",
+        outcomeFailed.length > 0 ? `outcome not met: ${outcomeFailed.join(", ")}` : "",
       ]
         .filter((s) => s.length > 0)
         .join("; ");
 
-  return { id: task.id, passed, used_tools: used, missing_tools: missing, forbidden_hits: hits, shell_calls: shellCalls, mcp_first: mcpFirst, stumble, area: task.area ?? "other", ...(run.board_ms !== undefined ? { board_ms: run.board_ms } : {}), expects_crosspad: task.expected_tools.length > 0, notes };
+  return { id: task.id, passed, used_tools: used, missing_tools: missing, forbidden_hits: hits, shell_calls: shellCalls, mcp_first: mcpFirst, stumble, area: task.area ?? "other", ...(run.board_ms !== undefined ? { board_ms: run.board_ms } : {}), expects_crosspad: task.expected_tools.length > 0, quality: ans.quality, answer_gated: answerGated, answer_missed: ans.missed, answer_forbidden: ans.forbidden, tokens: tokensOf(run.usage), cost_usd: run.cost_usd ?? null, notes };
 }
 
 export function loadTasks(file: string = DEFAULT_TASKS_FILE): EvalTask[] {
@@ -333,6 +412,18 @@ export interface Aggregate {
   error_codes: string[];
   /** Mean first-to-last board call of the sessions that touched the board; null when none did. */
   board_ms_avg: number | null;
+  /** Mean tokens and cost of the sessions that recorded them; null when none did. */
+  tokens_avg: number | null;
+  cost_avg: number | null;
+  /** Mean quality of the graded (not gated) sessions that had answer checks; null when none. */
+  quality: number | null;
+  /** tokens_avg per quality point (a point = 1 % of the checks met); null when quality is null or 0. */
+  tokens_per_point: number | null;
+  /** Sums behind the means, for totals across scenarios. */
+  tokens_total: number | null;
+  cost_total: number | null;
+  quality_sum: number;
+  quality_n: number;
 }
 
 export function dominantStumble(counts: Partial<Record<StumbleKind, number>>): StumbleKind {
@@ -353,6 +444,13 @@ function summarise(id: string, area: string, rs: EvalResult[]): Aggregate {
   const graded = rs.length - gated;
   const wanting = rs.filter((r) => r.expects_crosspad);
   const boardMs = rs.flatMap((r) => (r.board_ms !== undefined ? [r.board_ms] : []));
+  const toks = rs.flatMap((r) => (r.tokens !== null ? [r.tokens] : []));
+  const costs = rs.flatMap((r) => (r.cost_usd !== null ? [r.cost_usd] : []));
+  const isGated = (r: EvalResult) => (r.stumble.kind === "stopped_at_gate" || r.stumble.kind === "hook_refused") && !r.passed;
+  const qs = rs.flatMap((r) => (r.quality !== null && !isGated(r) && !r.answer_gated ? [r.quality] : []));
+  const mean = (xs: number[]) => (xs.length > 0 ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  const tokensAvg = mean(toks);
+  const quality = mean(qs);
   const codes = rs.filter((r) => r.stumble.kind === "tool_error" && r.stumble.detail).map((r) => r.stumble.detail as string);
   return {
     id, area, runs: rs.length, passed, gated,
@@ -360,6 +458,11 @@ function summarise(id: string, area: string, rs: EvalResult[]): Aggregate {
     mcp_first_rate: wanting.length > 0 ? wanting.filter((r) => r.mcp_first).length / wanting.length : null,
     stumbles, dominant: dominantStumble(stumbles), error_codes: [...new Set(codes)],
     board_ms_avg: boardMs.length > 0 ? boardMs.reduce((a, b) => a + b, 0) / boardMs.length : null,
+    tokens_avg: tokensAvg, cost_avg: mean(costs), quality,
+    tokens_total: toks.length > 0 ? toks.reduce((a, b) => a + b, 0) : null,
+    cost_total: costs.length > 0 ? costs.reduce((a, b) => a + b, 0) : null,
+    quality_sum: qs.reduce((a, b) => a + b, 0), quality_n: qs.length,
+    tokens_per_point: tokensAvg !== null && quality !== null && quality > 0 ? tokensAvg / (quality * 100) : null,
   };
 }
 
@@ -378,12 +481,15 @@ export function aggregateByArea(results: EvalResult[]): Aggregate[] {
 }
 
 const pct = (x: number | null) => (x === null ? "  - " : `${Math.round(x * 100)}%`.padStart(4));
+const kTok = (x: number | null) => (x === null ? "-" : x >= 1000 ? `${(x / 1000).toFixed(1)}k` : String(Math.round(x)));
 
 export function formatAggregates(rows: Aggregate[], title: string): string {
   const out = [title];
   for (const a of rows) {
     const st = Object.entries(a.stumbles).filter(([k]) => k !== "ok").map(([k, n]) => `${k}×${n}`).join(" ");
-    out.push(`  ${a.id.padEnd(30)} pass ${pct(a.pass_rate)} (${a.passed}/${a.runs - a.gated}${a.gated ? `, ${a.gated} gated` : ""})  first ${pct(a.mcp_first_rate)}  ${st || "ok"}${a.error_codes.length ? `  codes: ${a.error_codes.join(",")}` : ""}${a.board_ms_avg !== null ? `  board ${(a.board_ms_avg / 1000).toFixed(1)}s` : ""}`);
+    const q = a.quality !== null ? `  quality ${pct(a.quality).trim()}` : "";
+    const tk = a.tokens_avg !== null ? `  ${kTok(a.tokens_avg)} tok${a.cost_avg !== null ? ` $${a.cost_avg.toFixed(3)}` : ""}${a.tokens_per_point !== null ? ` (${kTok(a.tokens_per_point)}/pt)` : ""}` : "";
+    out.push(`  ${a.id.padEnd(30)} pass ${pct(a.pass_rate)} (${a.passed}/${a.runs - a.gated}${a.gated ? `, ${a.gated} gated` : ""})  first ${pct(a.mcp_first_rate)}${q}${tk}  ${st || "ok"}${a.error_codes.length ? `  codes: ${a.error_codes.join(",")}` : ""}${a.board_ms_avg !== null ? `  board ${(a.board_ms_avg / 1000).toFixed(1)}s` : ""}`);
   }
   return out.join("\n");
 }
@@ -402,7 +508,7 @@ export function gradeFile(file: ResultsFile, tasks: Map<string, EvalTask>): { re
     const task = tasks.get(run.task);
     if (!task) { unknown.push(run.task); continue; }
     if (run.infra_error) { infra++; continue; }
-    results.push(gradeTranscript(run.calls, task, { lease_left_held: run.lease_left_held, board_ms: run.board_ms }));
+    results.push(gradeTranscript(run.calls, task, { lease_left_held: run.lease_left_held, board_ms: run.board_ms, usage: run.usage, cost_usd: run.cost_usd, answer: run.answer, outcomes: run.outcomes }));
   }
   return { results, infra, unknown };
 }

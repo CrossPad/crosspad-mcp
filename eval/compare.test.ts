@@ -9,7 +9,8 @@ const agg = (over: Partial<Aggregate> & { runs: number; passed: number }): Aggre
   id: "s", area: "x", gated: 0,
   pass_rate: over.passed / (over.runs - (over.gated ?? 0)),
   mcp_first_rate: over.passed / over.runs,
-  stumbles: {}, dominant: "ok", error_codes: [], board_ms_avg: null, ...over,
+  stumbles: {}, dominant: "ok", error_codes: [], board_ms_avg: null,
+  tokens_avg: null, cost_avg: null, quality: null, tokens_per_point: null, tokens_total: null, cost_total: null, quality_sum: 0, quality_n: 0, ...over,
 });
 
 describe("noiseThreshold", () => {
@@ -87,7 +88,7 @@ describe("formatCompare / main", () => {
     expect(text).toContain("100% -> 0%");
     expect(text).toMatch(/s1 .*REGRESSION/);
     expect(text).toMatch(/s2 .*FIXED/);
-    expect(text).toContain("1 regression(s), 1 fixed, 2 scenario(s)");
+    expect(text).toContain("1 regression(s), 1 fixed, 0 fixed-cheaper, 2 scenario(s)");
     expect(text).toContain("model: a -> b");
   });
 
@@ -112,5 +113,35 @@ describe("formatCompare / main", () => {
       err.mockRestore();
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+
+describe("tokens and quality in the comparison", () => {
+  const t = (tokens: number, quality: number | null) => agg({ runs: 2, passed: 2, tokens_avg: tokens, tokens_total: tokens * 2, quality });
+  it("fewer tokens at equal quality is FIXED-cheaper", () => {
+    expect(compareAggregates(t(10000, 1), t(8000, 1))).toEqual({ verdict: "FIXED-cheaper", reason: "tokens" });
+    expect(compareAggregates(t(10000, null), t(5000, null)).verdict).toBe("FIXED-cheaper");
+  });
+  it("a drop below 10 percent is noise", () => {
+    expect(compareAggregates(t(10000, 1), t(9500, 1)).verdict).toBe("");
+  });
+  it("fewer tokens with any quality lost is a REGRESSION, also below the noise line", () => {
+    expect(compareAggregates(t(10000, 1), t(6000, 0.9))).toEqual({ verdict: "REGRESSION", reason: "tokens down, quality down" });
+    expect(compareAggregates(t(10000, 1), t(6000, 0)).verdict).toBe("REGRESSION");
+    expect(compareAggregates(t(10000, 1), t(6000, 0)).reason).toContain("tokens down");
+  });
+  it("a quality rise is FIXED whatever the tokens do", () => {
+    expect(compareAggregates(t(10000, 0), t(20000, 1))).toEqual({ verdict: "FIXED", reason: "quality" });
+  });
+  it("more tokens at equal quality has no verdict; the table shows tokens, cost and totals", () => {
+    expect(compareAggregates(t(10000, 1), t(20000, 1)).verdict).toBe("");
+    const a = [{ ...t(10000, 1), id: "s1", cost_avg: 0.1, cost_total: 0.2 }];
+    const b = [{ ...t(8000, 1), id: "s1", cost_avg: 0.08, cost_total: 0.16 }];
+    const text = formatCompare(compareResults(a, b), [], { a: totalsOf(a), b: totalsOf(b) });
+    expect(text).toContain("10.0k -> 8.0k");
+    expect(text).toContain("$0.100 -> $0.080");
+    expect(text).toMatch(/tokens 20\.0k -> 16\.0k; cost \$0\.200 -> \$0\.160/);
+    expect(text).toContain("1 fixed-cheaper");
   });
 });

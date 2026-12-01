@@ -318,6 +318,7 @@ const runSession = (x) =>
       const infra = isInfraError(p, spawnErrors.filter((e) => !e.startsWith("exit")));
       const run = {
         task: x.task.id, rep: x.rep, calls: p.calls, cost_usd: p.cost, turns: p.turns,
+        usage: p.usage, answer: p.answer,
         ...(firstBoard !== null && lastBoard !== null ? { board_ms: lastBoard - firstBoard } : {}),
         ...(errors.length ? { error: errors.join("; ") } : {}),
         ...(infra ? { infra_error: true } : {}),

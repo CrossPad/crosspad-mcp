@@ -144,3 +144,24 @@ describe("session setup", () => {
     expect(resultsPath("/r", undefined, "2026-12-01")).toBe("/r/2026-12-01-run.json");
   });
 });
+
+
+describe("usage and answer from the result event", () => {
+  const result = (o: object) => JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 2, total_cost_usd: 0.01, ...o });
+  it("reads the four counters and the answer text", () => {
+    const p = parseStream(result({ usage: { input_tokens: 5, output_tokens: 7, cache_read_input_tokens: 100, cache_creation_input_tokens: 9 }, result: "The answer." }));
+    expect(p.usage).toEqual({ input: 5, output: 7, cache_read: 100, cache_creation: 9 });
+    expect(p.answer).toBe("The answer.");
+  });
+  it("a session cut off has no result text: the last assistant text stands in", () => {
+    const text = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "first" }, { type: "text", text: "last words" }] } });
+    const p = parseStream(`${text}\n${result({ subtype: "error_max_turns" })}`);
+    expect(p.answer).toBe("last words");
+    expect(p.usage).toBeNull();
+  });
+  it("the recorded fixture has no usage (older CLI): null, and the last assistant text as the answer", () => {
+    const p = parseStream(fixture);
+    expect(p.usage).toBeNull();
+    expect(p.answer).toMatch(/couldn.t build the firmware/);
+  });
+});

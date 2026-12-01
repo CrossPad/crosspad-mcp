@@ -57,6 +57,18 @@ export function describeResult(block, tool) {
   return out;
 }
 
+/** The four token counters of a result event's `usage`, 0 for a missing one; null when it has none. */
+export function usageOf(u) {
+  if (!u || typeof u !== "object") return null;
+  const n = (v) => (Number.isFinite(v) ? v : 0);
+  return {
+    input: n(u.input_tokens),
+    output: n(u.output_tokens),
+    cache_read: n(u.cache_read_input_tokens),
+    cache_creation: n(u.cache_creation_input_tokens),
+  };
+}
+
 /** Parse the stdout of one session into the calls the grader reads. */
 export function parseStream(stdout) {
   const calls = [];
@@ -65,6 +77,9 @@ export function parseStream(stdout) {
   let turns = 0;
   let sawResult = false;
   let subtype = "";
+  let usage = null;
+  let answer = null;
+  let lastText = "";
   const errors = [];
   for (const line of (stdout ?? "").split("\n")) {
     if (!line.trim()) continue;
@@ -72,6 +87,7 @@ export function parseStream(stdout) {
     try { ev = JSON.parse(line); } catch { continue; }
     if (ev.type === "assistant") {
       for (const b of ev.message?.content ?? []) {
+        if (b.type === "text" && typeof b.text === "string") lastText = b.text;
         if (b.type !== "tool_use") continue;
         const call = { tool: STRIP(b.name), input: b.input ?? {} };
         calls.push(call);
@@ -90,11 +106,15 @@ export function parseStream(stdout) {
       turns = ev.num_turns ?? 0;
       sawResult = true;
       subtype = ev.subtype ?? "";
+      usage = usageOf(ev.usage);
+      if (typeof ev.result === "string") answer = ev.result;
       if (ev.is_error || ev.subtype !== "success") errors.push(`result: ${ev.subtype}${ev.is_error ? " (is_error)" : ""}`);
     }
   }
   if (!sawResult) errors.push("no result event in the stream");
-  return { calls, cost, turns, sawResult, subtype, errors };
+  // The result event's text is the final answer; a session cut off by its turn limit has none,
+  // so the model's last words stand in for it.
+  return { calls, cost, turns, sawResult, subtype, errors, usage, answer: answer ?? lastText };
 }
 
 /** A session that hit its turn or budget limit still shows what the model did;
