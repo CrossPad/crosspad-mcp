@@ -346,6 +346,8 @@ describe("clangd discovery beyond PATH", () => {
     expect(c.map((x) => x.path)).toContain("C:\\Program Files\\LLVM\\bin\\clangd.exe");
     expect(c.find((x) => x.source === "VS Code clangd extension")?.path).toBe(exe);
     expect(c.filter((x) => x.source === "emsdk").every((x) => x.path.endsWith("clangd.exe"))).toBe(true);
+    // a folder at the root of C: is anyone's to create: never probed unless IDF_TOOLS_PATH names it
+    expect(c.some((x) => x.path.startsWith("C:\\Espressif"))).toBe(false);
   });
 });
 

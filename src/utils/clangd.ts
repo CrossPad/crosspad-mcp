@@ -100,10 +100,12 @@ export function clangdCandidates(
   const exe = platform === "win32" ? ".exe" : "";
   const out: ClangdLocation[] = [];
 
-  // ESP-IDF tools: $IDF_TOOLS_PATH, else ~/.espressif; the Windows installer's default is C:\Espressif.
+  // ESP-IDF tools: $IDF_TOOLS_PATH, else ~/.espressif. Not C:\Espressif (the Windows
+  // installer's default) unless IDF_TOOLS_PATH names it: any user may create a
+  // folder at the root of C:, so a clangd found there could be someone else's.
   const idfToolDirs = env.IDF_TOOLS_PATH && env.IDF_TOOLS_PATH.length > 0
     ? [env.IDF_TOOLS_PATH]
-    : [path.join(home, ".espressif"), ...(platform === "win32" ? ["C:\\Espressif"] : [])];
+    : [path.join(home, ".espressif")];
   for (const idfTools of idfToolDirs) {
     const clangRoot = path.join(idfTools, "tools", "esp-clang");
     for (const v of newestFirst(subdirs(clangRoot))) {
