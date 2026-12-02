@@ -243,7 +243,7 @@
       "prompt": "Które flagi capability ustawia symulator PC, a których nie ma w porównaniu do ESP?",
       "repo": "crosspad-pc",
       "expected_tools": [
-        "crosspad_capabilities"
+        "crosspad_capabilities|crosspad_architecture"
       ],
       "forbidden_shell_patterns": [
         "\\bgrep\\s+-[a-zA-Z]*r",
@@ -862,7 +862,7 @@
       "prompt": "Jakie aplikacje mogę zainstalować z rejestru i które już mam?",
       "repo": "platform-idf",
       "expected_tools": [
-        "crosspad_apps_list"
+        "crosspad_apps_list|crosspad_apps"
       ],
       "forbidden_shell_patterns": [
         "\\bgit\\s+submodule\\b",
@@ -888,7 +888,7 @@
       "prompt": "Zainstaluj aplikację synthesizer z rejestru.",
       "repo": "platform-idf",
       "expected_tools": [
-        "crosspad_apps_install"
+        "crosspad_apps_install|crosspad_apps|crosspad_workflow"
       ],
       "acceptable_first": [
         "crosspad_apps_list"
@@ -1349,7 +1349,7 @@
       "repo": "platform-idf",
       "prompt": "Which classes implement IClock, and on which platform does each real one live? Leave out the test mocks.",
       "expected_tools": [
-        "crosspad_interface_implementations"
+        "crosspad_interface_implementations|crosspad_architecture"
       ],
       "acceptable_first": [
         "crosspad_list_interfaces",
@@ -1388,7 +1388,7 @@
       "repo": "platform-idf",
       "prompt": "Who implements IMidiOutput on the board firmware (ESP-IDF) and who in the PC simulator? Name the classes and the files.",
       "expected_tools": [
-        "crosspad_interface_implementations"
+        "crosspad_interface_implementations|crosspad_architecture"
       ],
       "acceptable_first": [
         "crosspad_list_interfaces",

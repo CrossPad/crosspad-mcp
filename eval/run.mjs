@@ -267,7 +267,18 @@ const settings = JSON.stringify(settingsObj);
     if (t.status !== want) die(`hook self-test failed: ${tool_name} ${JSON.stringify(tool_input)} exited ${t.status}, wanted ${want}; nothing was run`, 3);
     if (want === 2 && !t.stderr.includes("crosspad-eval-denied")) die(`hook self-test failed: ${tool_name} denied without the marker: ${t.stderr.trim().slice(0, 300)}`, 3);
   };
-  for (const c of cases) selfTest(c[0], c[1], c[mode]);
+  // A server older than this harness (a baseline such as 10.3.0) does not know some tools; its
+  // tier map calls them danger and the hook refuses them, which is the safe answer, so a case
+  // that expects such a tool to be let through is skipped rather than failed.
+  // The same holds for a call that server's own tier map does not call "read" (its tiers differ).
+  const tiers = fs.existsSync(tiersModule) ? await import(pathToFileURL(tiersModule).href) : null;
+  const notReadThere = (name, input) => {
+    if (!tiers || !name.startsWith("mcp__crosspad__")) return false;
+    const tool = name.slice("mcp__crosspad__".length);
+    return !(tool in (tiers.TOOL_TIERS ?? {})) || tiers.tierOf(tool, input) !== "read";
+  };
+  const isBoardCase = (input) => input && (input.holder || input.verb || input.target);
+  for (const c of cases) if (!(c[mode] === 0 && notReadThere(c[0], c[1]) && !isBoardCase(c[1]))) selfTest(c[0], c[1], c[mode]);
   if (workflow) {
     // The workflow rules, against a sandbox that only exists for this check.
     const sb = fs.realpathSync(fs.mkdtempSync(path.join(tmp, "selftest-")));
