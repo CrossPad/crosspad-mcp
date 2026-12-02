@@ -30,6 +30,14 @@ export const TOOL_EXAMPLES: Record<string, ToolExample[]> = {
     { note: "OTA flash of the newest build, then waits for the boot markers. Answers with a confirmation first.", arguments: { target: "esp", transport: "ota", wait_boot: true } },
     { note: "Flashes the STM32 bridge over ST-Link. Answers with a confirmation first; the USB console drops meanwhile.", arguments: { target: "stm", method: "swd", build_type: "Release" } },
   ],
+  crosspad_guide: [{ note: "Which tool a task wants, which to avoid and why; Polish works too.", arguments: { task: "sprawdź czy moja zmiana działa na płytce" } }],
+  crosspad_workflow: [
+    { note: "Lists the recipes with their steps and parameters; changes nothing.", arguments: { recipe: "list" } },
+    { note: "The plan and the call-time preflight of a verify run; nothing is built, claimed or asked.", arguments: { recipe: "verify_change", dry_run: true } },
+    { note: "Builds, OTA flashes, waits out the trial boot and runs smoke, after one confirmation; poll the task it returns.", arguments: { recipe: "verify_change", params: { scenarios: ["smoke"] } } },
+    { note: "Creates a local app from the template and builds the firmware with it.", arguments: { recipe: "new_app", params: { id: "tone-demo", name: "Tone Demo" } } },
+    { note: "Installs a registry app and builds; the second line of defence is the apps.json check.", arguments: { recipe: "install_app", params: { app_name: "pong" } } },
+  ],
   crosspad_repo_status: [{ note: "Branch, HEAD, dirty files and submodule sync of every detected CrossPad repo.", arguments: {} }],
   crosspad_task: [{ note: "Waits up to a minute for a build or flash job. `task_3` is made up: use the handle the job returned.", arguments: { action: "wait", task: "task_3", timeout_ms: 60000 } }],
   crosspad_confirm: [

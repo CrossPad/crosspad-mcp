@@ -169,6 +169,7 @@ function askFirstBase(tool: ReferenceTool): string | undefined {
     return "only `restart_daemon`, and only while the daemon holds open console or capture handles (they are dropped): a confirmation naming the action (form, or one-time token + `crosspad_confirm`). `check` never asks.";
   }
   // dry_run stops after the preflight (flash.ts), before any confirmation is minted.
+  if (tool.name === "crosspad_workflow") return `${CONFIRM} for \`verify_change\` (it flashes), except with \`dry_run\`; and for \`new_app\` with \`visibility\` \`private\` or \`public\` (it creates a GitHub repository; the form names the owner, repo and visibility). No confirmation for \`list\`, \`dry_run\`, a local \`new_app\` or \`install_app\`: they are read or mutate-host and write files only.`;
   if (tool.name === "crosspad_flash") return `${CONFIRM}, except with \`dry_run\` (the preflight only; nothing is written).`;
   if (entry === undefined || entry === "danger") return CONFIRM + ".";
   if (typeof entry !== "function") return undefined;

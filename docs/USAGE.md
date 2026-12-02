@@ -3,7 +3,7 @@
 What the server offers and how to configure it. New here: the [README](../README.md);
 installing: the [install guide](../skills/crosspad/reference/install.md); history: the [CHANGELOG](../CHANGELOG.md).
 
-**52 tools in 8 toolsets · resources · 6 prompts · 4 skills · stdio and HTTP** —
+**54 tools in 8 toolsets · resources · 6 prompts · 4 skills · stdio and HTTP** —
 [Tools](#tools) · [Results](#results) · [Confirmation](#confirmation) · [Shared bench](#shared-bench) ·
 [Resources and prompts](#resources-and-prompts) · [Configuration](#configuration) · [Updating](#updating) ·
 [Transport](#transport) · [crosspad-trace](#crosspad-trace) · [Development](#development)
@@ -35,8 +35,10 @@ left out is a protocol error.
 | [`crosspad_devices`](TOOLS.md#crosspad_devices) | ESP HW | read | List the CrossPad boards connected over USB, via the crosspad-hil daemon, with each board's id, USB mode, port roles and kind. |
 | [`crosspad_doctor`](TOOLS.md#crosspad_doctor) | — | by action | Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. |
 | [`crosspad_snapshot`](TOOLS.md#crosspad_snapshot) | ESP HW \| PC sim | read | One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory (mem), BLE (ble) and console counters. |
+| [`crosspad_guide`](TOOLS.md#crosspad_guide) | — | read | Name a task in a sentence (verify a firmware change, flash the STM32, make an app, ...) and get the tools or recipes to use, the ones to avoid and why, and what is not possible. |
 | [`crosspad_build`](TOOLS.md#crosspad_build) | PC \| ESP \| STM HW | by action | Build CrossPad firmware or the simulator for one platform ('pc', 'idf' or 'stm'), streaming progress and returning parsed errors and warnings. |
 | [`crosspad_flash`](TOOLS.md#crosspad_flash) | ESP HW \| STM HW | danger | Flash firmware to a CrossPad board (ESP over OTA or UART, STM32 over SWD or DFU) after a preflight and a confirmation. |
+| [`crosspad_workflow`](TOOLS.md#crosspad_workflow) | ESP HW | by action | Run a whole procedure as one task, each step passing only on a measured fact and the first failure stopping it. |
 | [`crosspad_repo_status`](TOOLS.md#crosspad_repo_status) | — | read | Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. |
 | [`crosspad_task`](TOOLS.md#crosspad_task) | — | by action | Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). |
 | [`crosspad_confirm`](TOOLS.md#crosspad_confirm) | — | stimulus | Run the action a crosspad_* tool answered with outcome="confirmation_required" (a flash, an SWD write, a bootloader request), given its token and summary copied from that result. |
@@ -138,7 +140,7 @@ A field the advertised output schema lacks is dropped from the structured conten
 ## Confirmation
 
 A `danger` call (the flash tool, a bootloader or DFU request, a raw `OTA_BEGIN` or `OTA_DELTA`
-line, an SWD write or call, a HIL run with `params.flash`) does nothing until a person approves it.
+line, an SWD write or call, a HIL run with `params.flash`, a `crosspad_workflow` `verify_change` run, a `new_app` with `visibility` `private` or `public`) does nothing until a person approves it.
 Raw `crosspad_cdc` lines and HIL scenarios otherwise run as sent, firmware update
 verbs (`STM_FW_UPDATE`, `FW_SWITCH`) and firmware-switching scenarios included.
 
@@ -183,6 +185,22 @@ board (one holder, a queue, the firmware left on it, expiry unless renewed).
 After a claim every board call carries the holder's name and renews the lease;
 another session's is refused with `BENCH_BUSY`, naming the holder and their
 ETA. An unclaimed board is not gated. `CROSSPAD_BENCH_MODE=warn` logs refusals instead, `off` checks nothing.
+
+## Workflow recipes
+
+`crosspad_workflow` runs a procedure the server executes itself, as a task: each
+step passes only on a measured fact and the first failure stops it. The result
+lists `steps` (`step`, `ok`, `evidence`, `ms`), `failed_step` and `next`;
+`recipe=list` shows every recipe's steps and parameters, `dry_run=true` the plan
+and the preflight. A parameter a recipe does not know is refused.
+
+| Recipe | Steps and gates |
+|---|---|
+| `verify_change` | claim the bench; build (exit 0, ELF readable); the flash preflight and OTA; the trial boot (running slot `confirmed` and `APP_SHA` equal to the sha256 of the built `CrossPad.elf`); each scenario (exit 0; exit 2 is a setup problem, not a verdict); release the bench, always, with `firmware_left`. Danger tier: one confirmation at call time |
+| `new_app` | `idf.py app-new`; the registered name is at most 31 characters; fullclean + build. Mutate-host; with `visibility` `private` or `public` it also creates the GitHub repository and pushes the template there, so it is danger tier and asks first (owner, repo, visibility) |
+| `install_app` | the apps install; `apps.json` lists it; fullclean + build. Mutate-host |
+
+`crosspad_guide {task}` answers "which tool for this" from a table of use / avoid / not-possible entries.
 
 ## Resources and prompts
 

@@ -1,6 +1,6 @@
 # Install & configure crosspad-mcp
 
-crosspad-mcp is one MCP server (52 tools, all listed from the start) plus four
+crosspad-mcp is one MCP server (54 tools, all listed from the start) plus four
 skills. It works with four AI coding clients. Pick yours, run the one command in
 its section, ask the agent to run `crosspad_doctor`, done.
 

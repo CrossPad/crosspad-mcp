@@ -79,7 +79,7 @@ by side under `~/GIT/`? [Set their paths](docs/USAGE.md#configuration).
   and implementations, the docs, submodule drift, commits.
 - **Apps** from the [crosspad-apps](https://github.com/CrossPad/crosspad-apps) registry.
 
-52 tools in 8 toolsets, each with what it needs and its safety tier in the
+54 tools in 8 toolsets, each with what it needs and its safety tier in the
 [tool reference](docs/USAGE.md#tools); every parameter and a valid call for
 each in [docs/TOOLS.md](docs/TOOLS.md) and on the
 [site](https://crosspad.app/docs/reference/mcp-tools/). A result can suggest the next call; long
@@ -89,7 +89,7 @@ jobs run as tasks to wait on or cancel. The skills teach the agent the project:
 ## What it asks before doing
 
 - **The flash tool** (ESP32-S3 or STM32), **bootloader and DFU** requests, a raw OTA start, **writes to
-  and calls in the STM32's memory** and a HIL run with `params.flash` are asked first. Where your client shows a
+  and calls in the STM32's memory**, a HIL run with `params.flash`, **`crosspad_workflow verify_change`** (it builds, flashes and tests) and a **`new_app` that creates a GitHub repository** (`visibility` private or public: the question names the owner, the repo and the visibility) are asked first. Where your client shows a
   form, the server asks there: the question leads with what goes where and
   defaults to no. Otherwise the call returns a one-time token that only
   `crosspad_confirm` redeems, and your client's own permission prompt for that
@@ -101,7 +101,7 @@ jobs run as tasks to wait on or cancel. The skills teach the agent the project:
 - Raw CDC lines and HIL scenarios run as sent, the firmware's own update verbs
   (`STM_FW_UPDATE`, `FW_SWITCH`) and firmware-switching scenarios included; a
   `confirm: true` [policy rule](docs/USAGE.md#confirmation) on those tools adds a question.
-- It **never pushes**. A commit stops on merge conflicts; installing, updating or removing an app stops when that app has uncommitted or unpushed work.
+- It **never pushes** your work: a commit stays local. The one push is the template of a new app into the repository you asked it to create (`new_app` with `visibility` private or public). A commit stops on merge conflicts; installing, updating or removing an app stops when that app has uncommitted or unpushed work.
 - `--read-only` hides every tool that can change anything; `crosspad_console`,
   `crosspad_task`, `crosspad_doctor` and `crosspad_log` stay and refuse a board reset, a task cancel or a daemon restart.
 - **One session per board**: agents can share a test bench; the session that

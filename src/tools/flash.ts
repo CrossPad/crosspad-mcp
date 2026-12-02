@@ -393,6 +393,8 @@ export async function waitBootOnConsole(
 // ═══════════════════════════════════════════════════════════════════════
 
 let activeProbe: FlashProbe = realFlashProbe();
+/** The probe the preflight reads the filesystem through (the recipes share it). */
+export function getFlashProbe(): FlashProbe { return activeProbe; }
 /** @internal vitest only — swap the filesystem probe for an in-memory one. */
 export function setFlashProbeForTest(p: FlashProbe): void { activeProbe = p; }
 
@@ -530,6 +532,23 @@ export function summarizeFlash(args: FlashArgs, pf: FlashPreflight, sha: string 
       "This overwrites the running firmware.",
       ...facts(stale),
     ].join("\n"));
+}
+
+/** The OTA upload over CDC through the daemon's `ota.flash`, polled to its end; the board reboots into a trial boot afterwards. */
+export async function runOtaFlash(
+  daemon: DaemonRequester,
+  firmware: string,
+  deviceId: string | undefined,
+  deltaBase: string | undefined,
+  signal: AbortSignal,
+  progress: ProgressFn,
+): Promise<unknown> {
+  const otaArgs: Record<string, unknown> = { firmware, wait_boot: false };
+  if (deviceId !== undefined) otaArgs.device = deviceId;
+  if (deltaBase !== undefined) otaArgs.delta_base = deltaBase;
+  progress(0, undefined, "requesting ota.flash");
+  const started = await daemon.request<{ task: string }>("ota.flash", otaArgs, { signal, timeoutMs: 30_000 });
+  return pumpDaemonTask(daemon, started.task, signal, progress);
 }
 
 /** Drain a FlashResult-style onLine stream into the job's progress channel. */
@@ -679,12 +698,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
             progress(0, undefined, `STM ${args.method} flash starting`);
             flashResult = await crosspadStmFlash(args.method!, args.build_type ?? "Debug", args.firmware_path, progressLines(progress, "stm"), signal);
           } else if (args.transport === "ota") {
-            const otaArgs: Record<string, unknown> = { firmware: preflight.firmware_path, wait_boot: false };
-            if (deviceId !== undefined) otaArgs.device = deviceId;
-            if (args.delta_base !== undefined) otaArgs.delta_base = args.delta_base;
-            progress(0, undefined, "requesting ota.flash");
-            const started = await daemon.request<{ task: string }>("ota.flash", otaArgs, { signal, timeoutMs: 30_000 });
-            flashResult = await pumpDaemonTask(daemon, started.task, signal, progress);
+            flashResult = await runOtaFlash(daemon, preflight.firmware_path, deviceId, args.delta_base, signal, progress);
           } else {
             progress(0, undefined, "idf.py flash starting");
             flashResult = await crosspadIdfFlash(args.port ?? preflight.port ?? undefined, preflight.build_dir!, progressLines(progress, "uart"), signal);

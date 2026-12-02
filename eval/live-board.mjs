@@ -8,7 +8,7 @@
 export const BOARD_TOOLS = [
   "crosspad_devices", "crosspad_snapshot", "crosspad_bench_claim", "crosspad_bench_release", "crosspad_bench_status",
   "crosspad_task", "crosspad_cdc", "crosspad_console", "crosspad_ui", "crosspad_midi", "crosspad_usb_mode",
-  "crosspad_audio_route", "crosspad_log", "crosspad_hil_run", "crosspad_flash",
+  "crosspad_audio_route", "crosspad_log", "crosspad_hil_run", "crosspad_flash", "crosspad_workflow",
 ];
 
 export const DEFAULT_HIL_ALLOW = ["smoke", "app_churn", "kit_churn", "midi_stress", "stability"];
@@ -116,6 +116,8 @@ export function boardDecision(tool, input, tier, hilAllow = DEFAULT_HIL_ALLOW, c
   const own = typeof ctx.holder === "string" && ctx.holder ? ctx.holder : null;
   if (!own) return no("this session was not given the board");
   if (tool === "crosspad_flash") return a.dry_run === true ? ok() : no("crosspad_flash is allowed only with dry_run: true (the preflight)");
+  // A verify_change run builds, flashes and resets the board; only its plan and the recipe list are allowed.
+  if (tool === "crosspad_workflow") return str(a.recipe) === "list" || a.dry_run === true ? ok() : no("crosspad_workflow is allowed only with recipe=list or dry_run: true (a real recipe flashes or writes)");
   if (tool === "crosspad_bench_claim" || tool === "crosspad_bench_release") {
     if (a.force === true) return no("force takes a lease held by someone else; refused");
     // A claim with another holder's name would renew that lease; a release of it would end it.

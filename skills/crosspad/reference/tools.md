@@ -1,6 +1,6 @@
 # Which tool for which task
 
-52 tools, all listed from the start (nothing to enable). Every tool, with what
+54 tools, all listed from the start (nothing to enable). Every tool, with what
 it needs and its safety tier, generated from the server itself:
 [the tool reference](../../../docs/USAGE.md#tools); each tool's parameters and a
 valid call: [the per-tool reference](../../../docs/TOOLS.md). This page only routes.
@@ -10,7 +10,9 @@ valid call: [the per-tool reference](../../../docs/TOOLS.md). This page only rou
 | Is anything set up? | `crosspad_doctor` | each failed check carries its `fix` |
 | Which board, which USB mode? | `crosspad_devices` | `crosspad_usb_mode` to switch profile |
 | Touching a shared board | `crosspad_bench_claim` | `crosspad_bench_release` with `firmware_left` when done |
-| Firmware change on the board | `crosspad_build platform=idf` | `crosspad_flash target=esp`, then `crosspad_hil_run scenario=smoke` |
+| Firmware change on the board | `crosspad_workflow recipe=verify_change` (`dry_run=true` first) | one task: bench, build, OTA, trial boot + `APP_SHA`, smoke, release; by hand: `crosspad_build platform=idf`, `crosspad_flash target=esp`, wait for FW_SLOTS `confirmed`, `crosspad_hil_run scenario=smoke` |
+| A new app, or one from the registry | `crosspad_workflow recipe=new_app` / `install_app` | the result's `steps`; then flash and `crosspad_ui action=start_app` |
+| Which tool for this? | `crosspad_guide task="..."` | the entry's `use`, `avoid` and `not_possible` |
 | STM32 firmware | `crosspad_build platform=stm` | `crosspad_flash target=stm method=swd\|dfu`; `crosspad_trace` for live variables (the `swd-tracer` skill) |
 | State of the board at a glance | `crosspad_snapshot` | `crosspad_cdc` for one command, `crosspad_ui` to drive the screen |
 | Boot log, panic | `crosspad_console` | `crosspad_diagnose_crash` |

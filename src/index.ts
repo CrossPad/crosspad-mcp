@@ -81,9 +81,9 @@ import type { OnLine } from "./utils/exec.js";
 export const SERVER_INSTRUCTIONS = `
 CrossPad MCP server: build, flash, test and inspect the CrossPad ESP32-S3 pad controller and its STM32 co-processor, and drive its PC simulator. For a session with no shell on the bench machine these tools are the only way to reach the board. Start with crosspad_devices (what is connected) and crosspad_doctor (what is wrong). New to a CrossPad repo? Use the crosspad skill first: install, roles, cheat-sheet.
 
-Covers: devices and hardware-in-the-loop tests (cdc, console, ui, midi, audio, capture, hil_run); the PC simulator (run, screenshot, input); firmware build and flash; SWD trace of STM32 variables; code and repos; the apps registry.
+Covers: devices and hardware-in-the-loop tests, the PC simulator, firmware build and flash, SWD trace, code and repos, the apps registry. For a whole procedure call crosspad_workflow (verify a firmware change on the board in one task, make or install an app); unsure which tool fits a task, ask crosspad_guide.
 
-Reach for these before the matching shell commands: crosspad_build and crosspad_flash rather than idf.py, bench.py or ota_flash.py; crosspad_hil_run rather than crosspad-hil or bench.py test (a firmware change is proven by a scenario passing on the board, smoke at least); crosspad_cdc, crosspad_console and crosspad_ui rather than a serial port; crosspad_repo_status and crosspad_search_symbols rather than git status and grep. They hold the bench lease, parse the output and name the next step.
+Reach for these before the matching shell commands: crosspad_build and crosspad_flash rather than idf.py, bench.py or ota_flash.py; crosspad_hil_run rather than crosspad-hil or bench.py test (a firmware change is proven by a scenario passing on the board, smoke at least); crosspad_cdc, crosspad_console and crosspad_ui rather than a serial port; crosspad_repo_status and crosspad_search_symbols rather than git status and grep.
 
 Tags at the start of a description: \`[PC]\` the crosspad-pc repo and host toolchain, \`[PC sim]\` a running simulator (crosspad_run first), \`[ESP HW]\` a connected ESP32-S3, \`[STM HW]\` an ST-Link and STM32 board; \`+\` means both at once, \`|\` either depending on a parameter. Untagged tools need none.
 

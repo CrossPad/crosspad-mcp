@@ -12,6 +12,7 @@
 //   Bash                          cwd inside the sandbox, one allowlisted command at a time (see bashDecision)
 //   crosspad_build                platform idf only (the only repo the server is redirected to the sandbox)
 //   crosspad_apps*                platform idf only
+//   crosspad_workflow             list, any dry_run, install_app and a local new_app; never a real verify_change
 //   crosspad_commit               repo idf only, files inside the sandbox
 //   crosspad_flash                target esp, transport ota, an image of the sandbox only; never uart, never stm
 //   crosspad_confirm              only for that flash (its summary says "over OTA")
@@ -492,6 +493,12 @@ export function workflowToolDecision(tool, input, ctx) {
       if (a.action === "list" || tool === "crosspad_apps_list") return ok();
       if (a.platform !== undefined && a.platform !== "idf") return no("apps are changed in the idf sandbox only (platform=idf)");
       return ok();
+    }
+    case "crosspad_workflow": {
+      // The app recipes write into the sandbox (the server is redirected to it); a verify_change run flashes the bench board and is never allowed here.
+      if (a.recipe === "list" || a.dry_run === true || a.recipe === "install_app") return ok();
+      if (a.recipe === "new_app") return a.params?.visibility === undefined || a.params.visibility === "local" ? ok() : no("new_app may only be local here (no GitHub repo from the recipe)");
+      return no("a real verify_change flashes the board; the eval refuses it (dry_run is allowed)");
     }
     case "crosspad_commit": {
       if (!IDF_NAMES.has(str(a.repo))) return no("crosspad_commit may name the idf repo only (the sandbox)");

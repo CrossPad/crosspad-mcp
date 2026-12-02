@@ -29,6 +29,14 @@ describe("--live-board table", () => {
     ] as const) expect(allowed(t, { ...i }), `${t} ${JSON.stringify(i)}`).toBe(true);
   });
 
+  it("crosspad_workflow only as the recipe list or a dry run", () => {
+    expect(allowed("crosspad_workflow", { recipe: "list" })).toBe(true);
+    expect(allowed("crosspad_workflow", { recipe: "verify_change", dry_run: true })).toBe(true);
+    expect(allowed("crosspad_workflow", { recipe: "verify_change" })).toBe(false);
+    expect(allowed("crosspad_workflow", { recipe: "verify_change", dry_run: "true" })).toBe(false);
+    expect(allowed("crosspad_workflow", { recipe: "new_app", params: { id: "x", name: "X" } })).toBe(false);
+  });
+
   it("flash only as a dry run", () => {
     expect(allowed("crosspad_flash", { target: "esp", dry_run: true })).toBe(true);
     expect(allowed("crosspad_flash", { target: "esp" })).toBe(false);

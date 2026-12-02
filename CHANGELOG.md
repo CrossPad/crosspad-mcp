@@ -17,7 +17,7 @@ server with `--toolsets` or told an agent to call `crosspad_toolsets`: see the
 first item below.
 
 ### Breaking
-- **`crosspad_toolsets` is gone and every tool is listed from the start (52).**
+- **`crosspad_toolsets` is gone and every tool is listed from the start (54).**
   There is nothing to enable. `--toolsets a,b` / `CROSSPAD_TOOLSETS` still
   narrow the list, at startup only, and `--read-only` still hides every
   non-read tool. Clients that load tool schemas on demand find every tool.
@@ -94,6 +94,9 @@ first item below.
   bind exits instead of running un-drivable.
 
 ### Added
+- **`crosspad_workflow`: recipes the server executes, as one task.** `verify_change` claims the bench, builds, OTA flashes, waits out the trial boot (the running slot `confirmed` and `APP_SHA` equal to the sha256 of the built `CrossPad.elf`: the trap where a scenario resets the board inside the window and the old image comes back), runs the scenarios (default `smoke`; exit 2 is reported as a setup problem, not a verdict) and releases the bench whatever happened, with `firmware_left`. It asks once, at call time, through the same confirmation as `crosspad_flash` (danger tier; `dry_run` lists the steps and the preflight and is read-only). `new_app {id, name, visibility?}` (with `visibility` private or public it creates a GitHub repository and pushes the template there: danger tier, one confirmation naming owner, repo and visibility; local is the default) runs `idf.py app-new`, checks the registered name is at most 31 characters (`APP_START` reads `%31s`) and does fullclean + build; `install_app {app_name, ref?}` installs a registry app, checks `apps.json` and builds (mutate-host). `recipe=list` shows each recipe's steps and parameters; a parameter a recipe does not know is refused, never dropped. Each step is `{step, ok, evidence, ms}`; the first failed gate stops the run.
+- **`crosspad_guide {task}`**: which tool or recipe a task wants, which ones to avoid and why, and what is not possible, from a table in code (platforms, flash transports, the trial boot, deferred tool schemas, the 31-character app name, BLE has no OTA ...), English and Polish phrasings.
+- A good idf build now suggests `crosspad_workflow recipe=verify_change` first; an ESP flash points at the trial boot and the recipe. Both new tools load upfront (`anthropic/alwaysLoad`). The eval has `recipe-verify-change`, `recipe-new-app` and `recipe-install-app`; `multi-build-flash-verify` accepts the recipe, and the live-board hook allows `crosspad_workflow` only as `recipe=list` or `dry_run`.
 - **A link to the tool's documentation on every tool and every result.** Each tool in `tools/list` carries `_meta["crosspad.app/docs"]` and the server names the reference page as its `websiteUrl`. An ordinary result carries the link in `_meta` only (no tokens spent); an error or a confirmation also carries it as a `docs` field (the text stays pure JSON), the confirmation form ends with a `Docs:` line, and the update notice links the release notes.
 - **A per-tool reference**, `docs/TOOLS.md`: each tool's parameters, what it asks first, what it returns and one valid call, generated from the server's own tool list and linked from the catalog.
 - **A daily update check.** The server asks npm once a day, in the background,

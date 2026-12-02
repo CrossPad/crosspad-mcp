@@ -44,6 +44,14 @@ crosspad_test_run                      # build + run Catch2 suite (filter, list_
 crosspad_check    platform=pc          # health: stale exe, new sources, submodule drift
 ```
 
+To prove a firmware change on the **board** in one call, use
+`crosspad_workflow recipe=verify_change` (`dry_run=true` shows the plan): it
+builds, OTA flashes, waits out the trial boot until `APP_SHA` equals the built
+ELF, runs `smoke` and gives the bench back, stopping at the first failed gate.
+Doing it by hand, never run a scenario before `FW_SLOTS` says `confirmed`: a
+reset inside the ~10 s trial window rolls the old image back. `crosspad_workflow
+recipe=new_app` makes an app; `install_app` installs a registry one.
+
 To verify on the **real device** (boot smoke after every flash, soak runs,
 audio/MIDI measurements, remote pad/app control over CDC/SysEx), see
 `reference/hil-testing.md` — including the USB-topology and codec-routing traps
