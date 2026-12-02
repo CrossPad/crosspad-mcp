@@ -560,7 +560,8 @@ describe("shell_ok tasks", () => {
     for (const t of tasks.filter((x) => ["repos-git", "code-search", "architecture"].includes(x.area ?? ""))) {
       if (t.id.startsWith("repos-overview")) {
         expect(t.shell_ok, t.id).toBeUndefined();
-        expect(t.expected_tools).toEqual(["crosspad_repo_status"]);
+        expect(t.expected_tools).toEqual(["crosspad_doctor"]);
+        expect(t.forbidden_shell_patterns, t.id).toEqual(["\\bls\\s+(-\\S+\\s+)?\\S*GIT\\b"]); // listing the git folder only guesses
       } else {
         expect(t.shell_ok, t.id).toBe(true);
         expect(t.forbidden_shell_patterns, t.id).toBeUndefined();

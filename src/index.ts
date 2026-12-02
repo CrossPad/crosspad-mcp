@@ -448,18 +448,6 @@ const O_SettingsSet = {
 const O_RepoStatus = {
   success: z.boolean(),
   repos: z.array(z.record(z.string(), z.unknown())).optional(),
-  known_repos: z.array(z.object({
-    name: z.string(),
-    role: z.string().describe("One line: what the repo is for."),
-    cloned: z.boolean().describe("A git checkout exists at path."),
-    path: z.string().describe("Where the server looks for it."),
-    path_source: z.enum(["env", "default"]).describe("env: its CROSSPAD_*_ROOT variable named the path; default: the shared git folder plus the repo's name."),
-    submodule_in: z.array(z.string()).optional()
-      .describe("Not cloned on its own, but checked out as a submodule inside these repos (crosspad-core, crosspad-gui usually)."),
-    config: z.record(z.string(), z.unknown()).optional()
-      .describe("Cloned repos only. platform-idf: build_dirs, board (crosspad.local.json), apps (app submodules); crosspad-pc: mode, built; stm32-r20: build_presets."),
-  })).optional().describe("Every repo the server knows, cloned or not."),
-  summary: z.string().optional().describe("One line, e.g. '5 of 7 CrossPad repos cloned (missing: ESP32-S3, crosspad-hil)'."),
   crosspad_pc_mode: z.enum(["dev-mode", "submodule-mode", "unknown"]).optional()
     .describe("How crosspad-pc holds crosspad-core: dev-mode (a symlink to the sibling checkout), submodule-mode (a real submodule), or unknown (no crosspad-pc, or no such submodule)."),
   submodule_sync: z.record(z.string(), z.object({
@@ -1270,7 +1258,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_repo_status",
   {
-    description: "Says which CrossPad repos exist, which are cloned and how each is set up. Returns known_repos (cloned or missing, role, path, per-repo config such as build dirs, board, sim mode), a one-line summary, and each repo's branch, HEAD, dirty files and submodule sync state. It covers crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui, the STM32 firmware and crosspad-hil.",
+    description: "Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. It covers crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules. Which CrossPad repos exist, which are cloned and how the workspace is set up is crosspad_doctor's `repos` check.",
     inputSchema: {},
     outputSchema: O_RepoStatus,
     annotations: ANN_READ_ONLY,

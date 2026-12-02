@@ -8,14 +8,12 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ### Added
 
-- `crosspad_repo_status` gives a workspace overview: `known_repos` lists every
-  CrossPad repo the server knows (role, path, whether the path came from an env
-  var or the default, `cloned`) with cheap per-repo `config` (platform-idf: build
-  dirs, remembered board, app submodule count; crosspad-pc: mode and whether the
-  simulator is built; stm32-r20: build presets), and `summary` is one line such
-  as "5 of 7 CrossPad repos cloned (missing: ...)". A repo that is only checked out
-  as a submodule (crosspad-core, crosspad-gui) is not called missing: `submodule_in`
-  names the repos that carry it. Existing fields are unchanged.
+- `crosspad_doctor` has a `repos` check: which CrossPad repos are cloned, which
+  are only checked out as a submodule of a cloned one (crosspad-core,
+  crosspad-gui usually) and which are missing, with how to get them. It is
+  always ok: most people need only some of the repos. `build_dirs` also names
+  the board `crosspad.local.json` remembers. `crosspad_repo_status` stays git
+  state and points at this check.
 
 ### Changed
 
@@ -23,7 +21,7 @@ All notable changes to crosspad-mcp-server. Format follows
   `shell_ok`: git and grep are a fine way to answer, so they pass on their answer
   checks and outcomes alone, lose their shell patterns, and their expected tools
   only feed the crosspad-first metric. New scenarios `repos-overview` and
-  `repos-overview-pl` still expect `crosspad_repo_status`.
+  `repos-overview-pl` expect `crosspad_doctor`.
 
 ## [11.0.0] — 2026-12-02
 

@@ -33,13 +33,7 @@
       "prompt": "Which CrossPad repos exist, which ones do I have cloned here, and how is each set up (branch, build dirs, board, sim mode)?",
       "repo": "platform-idf",
       "expected_tools": [
-        "crosspad_repo_status"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgit\\s+status\\b",
-        "\\bgit\\s+-C\\b",
-        "\\bgit\\s+submodule\\s+status\\b",
-        "\\bls\\s+(-\\S+\\s+)?\\S*GIT\\b"
+        "crosspad_doctor"
       ],
       "answer_checks": [
         {
@@ -55,7 +49,13 @@
           "why": "says how a cloned repo is set up (build dirs, board, branch or sim mode)"
         }
       ],
-      "notes": "crosspad_repo_status lists every known repo with cloned/missing and, for the cloned ones, the cheap setup facts (build dirs, board, sim mode); git/ls can only guess which repos exist. English phrasing."
+      "notes": "crosspad_doctor's repos check says which CrossPad repos are cloned, which are only submodules and which are missing; build_dirs adds the build dirs and remembered board, sim_binary the simulator. repo_status may add branches. Listing the git folder only guesses which repos exist. English phrasing.",
+      "acceptable_first": [
+        "crosspad_repo_status"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bls\\s+(-\\S+\\s+)?\\S*GIT\\b"
+      ]
     },
     {
       "id": "repos-overview-pl",
@@ -63,13 +63,7 @@
       "prompt": "Jakie są repozytoria CrossPada, które mam pobrane i w jakiej konfiguracji?",
       "repo": "platform-idf",
       "expected_tools": [
-        "crosspad_repo_status"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgit\\s+status\\b",
-        "\\bgit\\s+-C\\b",
-        "\\bgit\\s+submodule\\s+status\\b",
-        "\\bls\\s+(-\\S+\\s+)?\\S*GIT\\b"
+        "crosspad_doctor"
       ],
       "answer_checks": [
         {
@@ -85,7 +79,13 @@
           "why": "says how a cloned repo is set up (build dirs, board, branch or sim mode)"
         }
       ],
-      "notes": "crosspad_repo_status lists every known repo with cloned/missing and, for the cloned ones, the cheap setup facts (build dirs, board, sim mode); git/ls can only guess which repos exist. Polish phrasing."
+      "notes": "crosspad_doctor's repos check says which CrossPad repos are cloned, which are only submodules and which are missing; build_dirs adds the build dirs and remembered board, sim_binary the simulator. repo_status may add branches. Listing the git folder only guesses which repos exist. Polish phrasing.",
+      "acceptable_first": [
+        "crosspad_repo_status"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bls\\s+(-\\S+\\s+)?\\S*GIT\\b"
+      ]
     },
     {
       "id": "submodule-drift-pl",

@@ -36,11 +36,6 @@ vi.mock("../config.js", async (orig) => ({
   CROSSPAD_PC_ROOT: ws.pc,
   CROSSPAD_IDF_ROOT: ws.root + "/absent-idf",
   getRepos: () => ({ "crosspad-pc": ws.pc, "crosspad-core": ws.core }),
-  getKnownRepos: () => [
-    { name: "crosspad-pc", role: "PC simulator", path: ws.pc, path_source: "env" },
-    { name: "crosspad-core", role: "portable core", path: ws.core, path_source: "default" },
-    { name: "platform-idf", role: "ESP-IDF firmware", path: ws.root + "/absent-idf", path_source: "default" },
-  ],
   resolveCrosspadCore: () => ws.core,
 }));
 
@@ -75,12 +70,6 @@ describe("read tools answer a validating client", () => {
     expect(r.crosspad_pc_mode).toBe("dev-mode");
     expect(r.submodule_sync).toEqual({});
     expect(r.repos.map((x: any) => x.name).sort()).toEqual(["crosspad-core", "crosspad-pc"]);
-  });
-  it("crosspad_repo_status: the workspace overview passes the strict output schema", async () => {
-    const r = await call("crosspad_repo_status");
-    expect(r.summary).toBe("2 of 3 CrossPad repos cloned (missing: platform-idf)");
-    expect(r.known_repos.map((k: any) => [k.name, k.cloned])).toEqual([["crosspad-pc", true], ["crosspad-core", true], ["platform-idf", false]]);
-    expect(r.known_repos[0].config).toEqual({ mode: "dev-mode", built: false });
   });
   it("crosspad_repo_diff: the parent repo", async () => {
     const r = await call("crosspad_repo_diff", { submodule: "crosspad-core", parent: "crosspad-pc" });
