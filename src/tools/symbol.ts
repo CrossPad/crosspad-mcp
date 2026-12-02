@@ -15,9 +15,9 @@ import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprot
 import type { ToolContext } from "../tool-context.js";
 import { jsonResponse } from "../tool-result.js";
 import type { ToolResult } from "../tool-result.js";
-import { crosspadSearchSymbols, escapeForShell, isVendoredPath, type SymbolSearchResult } from "./symbols.js";
+import { crosspadSearchSymbols, isVendoredPath, type SymbolSearchResult } from "./symbols.js";
 import { getRepos, CROSSPAD_PC_ROOT, CROSSPAD_IDF_ROOT } from "../config.js";
-import { git } from "../utils/git.js";
+import { runArgvStream } from "../utils/exec.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import {
   ClangdError,
@@ -442,11 +442,16 @@ export interface TextDeps {
   grep: (repoPath: string, name: string, signal?: AbortSignal) => Promise<string>;
 }
 
+// argv, no shell: the name comes from the client, and a shell string with it
+// quoted is one backslash away from running something else.
 async function gitGrepWord(repoPath: string, name: string, signal?: AbortSignal): Promise<string> {
-  const r = await git(
-    `git grep --recurse-submodules -n -w -F -e "${escapeForShell(name)}" -- "*.hpp" "*.h" "*.hh" "*.cpp" "*.cc" "*.cxx" "*.c"`,
+  const r = await runArgvStream(
+    "git",
+    ["grep", "--recurse-submodules", "-n", "-w", "-F", "-e", name, "--", "*.hpp", "*.h", "*.hh", "*.cpp", "*.cc", "*.cxx", "*.c"],
     repoPath,
-    { timeoutMs: 30_000, signal },
+    () => {},
+    30_000,
+    signal,
   );
   return r.stdout;
 }
@@ -483,6 +488,13 @@ export async function textFallback(
     );
   }
   const bare = args.symbol.split("::").pop()!;
+  if (!/^~?[A-Za-z_][A-Za-z0-9_]*$/.test(bare)) {
+    throw new ClangdError(
+      CLANGD_MISSING,
+      `without clangd only a plain C/C++ name can be looked up by text, not "${bare.slice(0, 60)}"`,
+      CLANGD_INSTALL_HINT,
+    );
+  }
   const repos = textRepos(deps.repos(), args.project);
 
   const defs = (await deps.search(bare, Object.keys(repos), 200, signal)).results.filter((r) => r.symbol === bare);
@@ -501,6 +513,7 @@ export async function textFallback(
       for (const row of out.split("\n")) {
         const m = row.match(/^([^:]+):(\d+):(.*)$/);
         if (!m || !word.test(m[3]) || isVendoredPath(m[1])) continue;
+        if (/^\s*(\/\/|\/\*|\*)/.test(m[3])) continue; // a comment line names it, nothing uses it
         const file = `${repoPath}/${m[1]}`.replace(/\\/g, "/");
         if (defKey.has(`${file}:${m[2]}`)) continue;
         locations.push(toLoc(file, parseInt(m[2], 10), m[3]));

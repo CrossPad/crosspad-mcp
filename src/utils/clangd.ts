@@ -100,10 +100,15 @@ export function clangdCandidates(
   const exe = platform === "win32" ? ".exe" : "";
   const out: ClangdLocation[] = [];
 
-  const idfTools = env.IDF_TOOLS_PATH && env.IDF_TOOLS_PATH.length > 0 ? env.IDF_TOOLS_PATH : path.join(home, ".espressif");
-  const clangRoot = path.join(idfTools, "tools", "esp-clang");
-  for (const v of newestFirst(subdirs(clangRoot))) {
-    out.push({ path: path.join(clangRoot, v, "esp-clang", "bin", "clangd" + exe), source: "esp-clang" });
+  // ESP-IDF tools: $IDF_TOOLS_PATH, else ~/.espressif; the Windows installer's default is C:\Espressif.
+  const idfToolDirs = env.IDF_TOOLS_PATH && env.IDF_TOOLS_PATH.length > 0
+    ? [env.IDF_TOOLS_PATH]
+    : [path.join(home, ".espressif"), ...(platform === "win32" ? ["C:\\Espressif"] : [])];
+  for (const idfTools of idfToolDirs) {
+    const clangRoot = path.join(idfTools, "tools", "esp-clang");
+    for (const v of newestFirst(subdirs(clangRoot))) {
+      out.push({ path: path.join(clangRoot, v, "esp-clang", "bin", "clangd" + exe), source: "esp-clang" });
+    }
   }
 
   if (env.EMSDK && env.EMSDK.length > 0) {
@@ -257,7 +262,19 @@ export function findCompileDb(project?: ProjectId): CompileDb | null {
  * under a `build*` directory or a `_deps` one. An unreadable database is not
  * blocked here; clangd reports that itself.
  */
+const coverageCache = new Map<string, { mtimeMs: number; covers: boolean }>();
+
 export function compileDbCoversProject(db: CompileDb): boolean {
+  // platform-idf's database is several MB: parse it once per write, not once per call.
+  const mtimeMs = statMtime(db.file);
+  const hit = coverageCache.get(db.file);
+  if (hit && hit.mtimeMs === mtimeMs) return hit.covers;
+  const covers = scanCoverage(db);
+  coverageCache.set(db.file, { mtimeMs, covers });
+  return covers;
+}
+
+function scanCoverage(db: CompileDb): boolean {
   let entries: unknown;
   try {
     entries = JSON.parse(fs.readFileSync(db.file, "utf8"));

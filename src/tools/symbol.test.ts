@@ -430,6 +430,21 @@ describe("compile database coverage", () => {
     expect(compileDbCoversProject(db)).toBe(true);
   });
 
+  it("is read once per write: a rebuilt database (new mtime) is checked again", () => {
+    const db = dbWith([{ file: "/elsewhere/c.cpp" }]);
+    expect(compileDbCoversProject(db)).toBe(false);
+    fs.writeFileSync(db.file, JSON.stringify([{ directory: db.dir, command: "c", file: path.join(db.root, "src", "a.cpp") }]));
+    const t = new Date(Date.now() - 60_000);
+    fs.utimesSync(db.file, t, t); // pin an mtime: the same one again must come from the cache
+    expect(compileDbCoversProject(db)).toBe(true);
+    fs.writeFileSync(db.file, "[]");
+    fs.utimesSync(db.file, t, t);
+    expect(compileDbCoversProject(db)).toBe(true); // unchanged mtime: cached
+    const t2 = new Date(Date.now() - 30_000);
+    fs.utimesSync(db.file, t2, t2);
+    expect(compileDbCoversProject(db)).toBe(false); // new mtime: read again
+  });
+
   it("a database of dependencies only answers NO_COMPILE_COMMANDS with the rebuild, never NOT_FOUND", async () => {
     const db = dbWith([{ file: "/elsewhere/c.cpp" }]);
     const r = await crosspadSymbol({ symbol: "PadManager" }, async () => fakeClient().client, () => db, undefined, () => FOUND);
@@ -493,10 +508,10 @@ describe("text fallback (no clangd)", () => {
     expect(capped.truncated).toBe(true);
   });
 
-  it("works on a real temp git tree through the default grep", async () => {
+  it("works on a real temp git tree through the default grep, skipping comment-only lines", async () => {
     const { execSync } = await import("node:child_process");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tf-"));
-    fs.writeFileSync(path.join(dir, "a.cpp"), "void foo() {}\nvoid bar() { foo(); }\n// foobar\n");
+    fs.writeFileSync(path.join(dir, "a.cpp"), "void foo() {}\nvoid bar() { foo(); }\n// foobar\n// calls foo() first\n * foo() in a block comment\nint x = foo(); // foo\n");
     execSync("git init -q && git add -A", { cwd: dir });
     const d: TextDeps = {
       search: async (name) => ({ query: name, kind_filter: "all", results: [{ symbol: "foo", kind: "function", file: `${dir}/a.cpp`, line: 1, context: "void foo() {}", repo: "t" }], total_matches: 1, truncated: false }),
@@ -505,7 +520,7 @@ describe("text fallback (no clangd)", () => {
     };
     const r = await textFallback({ symbol: "foo" }, "references", 30, d);
     const s = r.structuredContent as Record<string, any>;
-    expect(s.locations.map((l: any) => l.line)).toEqual([2]);
+    expect(s.locations.map((l: any) => l.line)).toEqual([2, 6]); // comment-only lines 4, 5 are not uses
   });
 
   it("hover (a compiler question) is still CLANGD_MISSING", async () => {
@@ -514,6 +529,12 @@ describe("text fallback (no clangd)", () => {
     expect(["CLANGD_MISSING", "NO_COMPILE_COMMANDS"]).toContain(s.error.code);
     const r2 = await crosspadSymbol({ action: "hover", symbol: "x" }, async () => { throw new Error("no"); }, () => DB_OWN, undefined, () => null);
     expect(((await structured(r2)) as Record<string, any>).error.code).toBe("CLANGD_MISSING");
+  });
+
+  it("a name that is not a plain C/C++ identifier is refused, not grepped", async () => {
+    const s = (await structured(await run({ action: "references", symbol: 'x"; rm -rf /' }))) as Record<string, any>;
+    expect(s.success).toBe(false);
+    expect(s.error.message).toMatch(/plain C\/C\+\+ name/);
   });
 
   it("a position without a symbol cannot be answered by text", async () => {

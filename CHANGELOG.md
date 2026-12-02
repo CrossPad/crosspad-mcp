@@ -6,6 +6,13 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
+### Security
+
+- `crosspad_search_symbols` and the new text fallback run `git grep` with an
+  argv list, not a shell string. The query was escaped for a POSIX shell, but
+  `cmd.exe` on Windows does not honour `\"` inside quotes, so a query could
+  end the quoted pattern there.
+
 ### Added
 
 - `crosspad_symbol` answers `definition` and `references` without clangd: it
