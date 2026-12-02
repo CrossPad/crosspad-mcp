@@ -39,7 +39,7 @@ left out is a protocol error.
 | [`crosspad_build`](TOOLS.md#crosspad_build) | PC \| ESP \| STM HW | by action | Build CrossPad firmware or the simulator for one platform ('pc', 'idf' or 'stm'), streaming progress and returning parsed errors and warnings. |
 | [`crosspad_flash`](TOOLS.md#crosspad_flash) | ESP HW \| STM HW | danger | Flash firmware to a CrossPad board (ESP over OTA or UART, STM32 over SWD or DFU) after a preflight and a confirmation. |
 | [`crosspad_workflow`](TOOLS.md#crosspad_workflow) | ESP HW | by action | Run a whole procedure as one task, each step passing only on a measured fact and the first failure stopping it. |
-| [`crosspad_repo_status`](TOOLS.md#crosspad_repo_status) | — | read | Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. |
+| [`crosspad_repo_status`](TOOLS.md#crosspad_repo_status) | — | read | Says which CrossPad repos exist, which are cloned and how each is set up. |
 | [`crosspad_task`](TOOLS.md#crosspad_task) | — | by action | Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). |
 | [`crosspad_confirm`](TOOLS.md#crosspad_confirm) | — | stimulus | Run the action a crosspad_* tool answered with outcome="confirmation_required" (a flash, an SWD write, a bootloader request), given its token and summary copied from that result. |
 | [`crosspad_bench_claim`](TOOLS.md#crosspad_bench_claim) | ESP HW \| STM HW | mutate-host | Claim the shared CrossPad bench before any hardware call; the reply says whether the lease is granted or your place in the queue. |

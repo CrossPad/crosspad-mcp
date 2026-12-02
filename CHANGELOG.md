@@ -6,6 +6,23 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- `crosspad_repo_status` gives a workspace overview: `known_repos` lists every
+  CrossPad repo the server knows (role, path, whether the path came from an env
+  var or the default, `cloned`) with cheap per-repo `config` (platform-idf: build
+  dirs, remembered board, app submodule count; crosspad-pc: mode and whether the
+  simulator is built; stm32-r20: build presets), and `summary` is one line such
+  as "5 of 7 CrossPad repos cloned (missing: ...)". Existing fields are unchanged.
+
+### Changed
+
+- Eval: scenarios in the repos-git, code-search and architecture areas are
+  `shell_ok`: git and grep are a fine way to answer, so they pass on their answer
+  checks and outcomes alone, lose their shell patterns, and their expected tools
+  only feed the crosspad-first metric. New scenarios `repos-overview` and
+  `repos-overview-pl` still expect `crosspad_repo_status`.
+
 ## [11.0.0] — 2026-12-02
 
 **Upgrading.** Plugin users get 11.0.0 when they update the plugin once it is

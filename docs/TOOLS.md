@@ -226,18 +226,18 @@ Installs a registry app and builds; the second line of defence is the apps.json 
 
 **Needs:** — · **Tier:** read · **Toolset:** core
 
-Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. It covers crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules.
+Says which CrossPad repos exist, which are cloned and how each is set up. Returns known_repos (cloned or missing, role, path, per-repo config such as build dirs, board, sim mode), a one-line summary, and each repo's branch, HEAD, dirty files and submodule sync state. It covers crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui, the STM32 firmware and crosspad-hil.
 
 No parameters.
 
-**Returns:** `repos`, `crosspad_pc_mode`, `submodule_sync`
+**Returns:** `repos`, `known_repos`, `summary`, `crosspad_pc_mode`, `submodule_sync`
 
 **Example**
 
 ```json
 { "name": "crosspad_repo_status", "arguments": {} }
 ```
-Branch, HEAD, dirty files and submodule sync of every detected CrossPad repo.
+Which CrossPad repos are cloned and how each is set up, with branch, dirty files and submodule sync.
 
 ### `crosspad_task`
 

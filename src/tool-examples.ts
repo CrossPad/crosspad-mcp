@@ -38,7 +38,7 @@ export const TOOL_EXAMPLES: Record<string, ToolExample[]> = {
     { note: "Creates a local app from the template and builds the firmware with it.", arguments: { recipe: "new_app", params: { id: "tone-demo", name: "Tone Demo" } } },
     { note: "Installs a registry app and builds; the second line of defence is the apps.json check.", arguments: { recipe: "install_app", params: { app_name: "pong" } } },
   ],
-  crosspad_repo_status: [{ note: "Branch, HEAD, dirty files and submodule sync of every detected CrossPad repo.", arguments: {} }],
+  crosspad_repo_status: [{ note: "Which CrossPad repos are cloned and how each is set up, with branch, dirty files and submodule sync.", arguments: {} }],
   crosspad_task: [{ note: "Waits up to a minute for a build or flash job. `task_3` is made up: use the handle the job returned.", arguments: { action: "wait", task: "task_3", timeout_ms: 60000 } }],
   crosspad_confirm: [
     {
