@@ -1,3 +1,4 @@
+import path from "node:path";
 import { describe, it, expect } from "vitest";
 import { fakeDaemon, type FakeDaemon } from "../testing/fake-daemon.js";
 import { HilError } from "../hil/daemon.js";
@@ -82,7 +83,7 @@ describe("verify_change", () => {
     expect(res.ok).toBe(true);
     expect(res.failed_step).toBeUndefined();
     expect(res.firmware_left).toMatch(/feat\/x @ abc1234.*APP_SHA aaaaaaaaaaaa confirmed/);
-    expect(r.flashed).toEqual(["/r/build_v2/CrossPad.bin"]);
+    expect(r.flashed).toEqual([path.join("/r", "build_v2", "CrossPad.bin")]);
     const rel = r.d.calls.find((c) => c.op === "bench.release")!;
     expect(rel.args).toMatchObject({ holder: "wf-test", device: "dev_1" });
     expect(r.d.benchHolder).toBeNull();

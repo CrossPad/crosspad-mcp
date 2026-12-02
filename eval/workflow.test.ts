@@ -1,4 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe as describeAll, it, expect } from "vitest";
+
+// --workflow runs only on Linux (the sessions and the server need bwrap; run.mjs refuses without it),
+// and its sandbox paths are POSIX paths; on Windows there is nothing for these tests to protect.
+const describe = describeAll.skipIf(process.platform === "win32");
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

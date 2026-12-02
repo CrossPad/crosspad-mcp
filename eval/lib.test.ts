@@ -118,7 +118,7 @@ describe("selectTasks", () => {
 
 describe("session setup", () => {
   it("starts a scenario in its repo under the workspace; `none` gets the empty dir", () => {
-    expect(sessionCwd({ repo: "crosspad-pc" }, "/ws", "/empty")).toBe("/ws/crosspad-pc");
+    expect(sessionCwd({ repo: "crosspad-pc" }, "/ws", "/empty")).toBe(path.join("/ws", "crosspad-pc"));
     expect(sessionCwd({ repo: "none" }, "/ws", "/empty")).toBe("/empty");
     expect(sessionCwd({}, "/ws", "/empty")).toBe("/empty");
   });
@@ -142,8 +142,8 @@ describe("session setup", () => {
   });
 
   it("names the results file <date>-<label>.json", () => {
-    expect(resultsPath("/r", "after tweak", "2026-12-01")).toBe("/r/2026-12-01-after_tweak.json");
-    expect(resultsPath("/r", undefined, "2026-12-01")).toBe("/r/2026-12-01-run.json");
+    expect(resultsPath("/r", "after tweak", "2026-12-01")).toBe(path.join("/r", "2026-12-01-after_tweak.json"));
+    expect(resultsPath("/r", undefined, "2026-12-01")).toBe(path.join("/r", "2026-12-01-run.json"));
   });
 });
 
