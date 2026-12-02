@@ -258,8 +258,10 @@ describe("ClangdClient timeouts", () => {
 describe("findClangd", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "clangd-"));
 
-  it("returns null when nothing on PATH looks like clangd", () => {
-    expect(findClangd({ PATH: tmp } as NodeJS.ProcessEnv)).toBeNull();
+  it("returns null when nothing on PATH or in a toolchain location looks like clangd", () => {
+    // an empty home and the Linux list: the runner's own LLVM (Windows CI has one
+    // in Program Files) or esp-clang must not answer for the fixture
+    expect(findClangdLocation({ PATH: tmp, HOME: tmp } as NodeJS.ProcessEnv, "linux", tmp)).toBeNull();
   });
 
   it("finds a versioned clangd-N when there is no plain alias", () => {

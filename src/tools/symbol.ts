@@ -498,7 +498,9 @@ export async function textFallback(
   const repos = textRepos(deps.repos(), args.project);
 
   const defs = (await deps.search(bare, Object.keys(repos), 200, signal)).results.filter((r) => r.symbol === bare);
-  const defKey = new Set(defs.map((d) => `${d.file}:${d.line}`));
+  // one separator on both sides: on Windows the index and git's rows disagree
+  const slash = (f: string) => f.replace(/\\/g, "/");
+  const defKey = new Set(defs.map((d) => `${slash(d.file)}:${d.line}`));
   const toLoc = (file: string, line: number, preview: string): SymbolLocation =>
     ({ file, line, character: 1, name: bare, preview: preview.trim().slice(0, 200) }) as SymbolLocation;
 
