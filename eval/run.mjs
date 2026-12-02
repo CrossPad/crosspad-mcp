@@ -68,7 +68,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BOARD_TOOLS, DEFAULT_HIL_ALLOW } from "./live-board.mjs";
-import { BOARD_OUTCOMES, appIdFor, bringUpSandboxImage, checkBoardOutcomes, registeredAppName, botGitConfig, botIdentity, botProblem, botSessionEnv, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, gitHardeningEnv, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings, serverJailArgs, staleEvalRepos, tokenFileProblem } from "./workflow.mjs";
+import { BOARD_OUTCOMES, appIdFor, findRestoreImage, reflashFoundImage, shaOf, bringUpSandboxImage, checkBoardOutcomes, registeredAppName, botGitConfig, botIdentity, botProblem, botSessionEnv, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, ghNotFound, gitHardeningEnv, removeSandbox, repoNameFor, restoreBoard, sandboxProblems, sandboxSettings, serverJailArgs, staleEvalRepos, tokenFileProblem } from "./workflow.mjs";
 import { boardAnswersDetailed, claim, diffBoardState, makeHil, preflightProblems, readBoardStateWaiting, release, releaseLeftLease, routeRestoreCalls } from "./board.mjs";
 import { claudeMdFor, dateStamp, isInfraError, parseStream, resultsPath, selectTasks, sessionCwd, sha256, sha256File } from "./lib.mjs";
 
@@ -100,6 +100,7 @@ const liveReads = args.includes("--live-reads") || liveBoard;
 const hilAllow = (opt("hil-allow") ? opt("hil-allow").split(",").map((x) => x.trim()).filter(Boolean) : DEFAULT_HIL_ALLOW);
 const hilCli = opt("hil-cli", path.join(os.homedir(), "GIT", "crosspad-hil", ".venv", "bin", "crosspad-hil"));
 const dryRun = args.includes("--dry-run");
+const restoreImageOpt = opt("restore-image");
 const claudeMdMode = opt("claude-md") ?? (workflow ? "auto" : undefined);
 if (!Number.isInteger(repeat) || repeat < 1) die("--repeat must be a positive integer");
 if (!Number.isInteger(jobs) || jobs < 1) die("--jobs must be a positive integer");
@@ -333,7 +334,19 @@ for (const task of tasks.filter((t) => !t.workflow)) {
 const boardSessions = sessions.filter((x) => x.holder);
 const otherSessions = sessions.filter((x) => !x.holder);
 
+// The image the board runs now, as a local build the runner can flash back if a session overwrites it (restoreBoard only moves between slots).
+// Candidates in order: --restore-image, then platform-idf's build_v2 and build_v1 under --workspace.
+const restoreCandidates = [...(restoreImageOpt ? [path.resolve(restoreImageOpt)] : []), path.join(workspace, "platform-idf", "build_v2"), path.join(workspace, "platform-idf", "build_v1")];
+const pickRestoreImage = (sha) => findRestoreImage({ sha, candidates: restoreCandidates, elfSha: (f) => { try { return sha256File(f); } catch { return null; } }, exists: fs.existsSync });
+const restoreImageProblem = (sha) => `--workflow needs a local build of the firmware the board runs now (APP_SHA ${sha ?? "unknown: the board did not answer"}) to put it back after a session; none of ${restoreCandidates.join(", ")} has a CrossPad.elf with that digest. Build it, or name its build directory with --restore-image <dir>.`;
+
 if (dryRun) {
+  if (workflow && liveBoard) {
+    let sha = null;
+    try { sha = shaOf(makeHil(hilCli)(["cdc", "APP_SHA"]).line); } catch { /* no board attached */ }
+    const found = pickRestoreImage(sha);
+    console.log(found ? `restore image: ${found.dir} (CrossPad.elf is APP_SHA ${sha.slice(0, 12)}, the firmware on the board)` : `restore image: NONE, a real run would refuse to start. ${restoreImageProblem(sha)}`);
+  }
   console.log(`${sessions.length + workflowTasks.length * repeat} session(s), model ${model}, jobs ${liveBoard ? `${jobs} (1 for the ${boardSessions.length} board session(s))` : jobs}, live reads ${liveReads}, live board ${liveBoard}, claude-md ${claudeMdMode ?? "none"}`);
   for (const x of sessions) {
     const flags = x.argv.filter((a, i, all) => a.startsWith("--") && all[i - 1] !== "-p").filter((f) => !["--append-system-prompt"].includes(f));
@@ -393,6 +406,7 @@ const readWaiting = () => {
 const needsBoard = boardSessions.length > 0 || workflowTasks.some(touchesBoard);
 const hil = liveBoard && needsBoard ? makeHil(hilCli) : null;
 let boardBefore = null;
+let restoreDir = null;
 if (hil) {
   let problems;
   try { problems = preflightProblems(hil(["bench", "status"]), hil(["devices"])); } catch (e) { problems = [e.message]; }
@@ -401,6 +415,16 @@ if (hil) {
   boardBefore = readWaiting().state;
   release(hil, "unchanged (eval pre-flight read)");
   console.log(`board before: ${JSON.stringify(boardBefore)}`);
+  if (workflow) {
+    const sha = shaOf(boardBefore.app_sha);
+    const found = pickRestoreImage(sha);
+    if (!found) die(restoreImageProblem(sha));
+    // Copied, so a rebuild during the run cannot change what gets flashed back.
+    restoreDir = path.join(tmp, "restore-image");
+    fs.mkdirSync(restoreDir);
+    for (const f of ["CrossPad.bin", "CrossPad.elf"]) fs.copyFileSync(path.join(found.dir, f), path.join(restoreDir, f));
+    console.log(`restore image: ${found.dir} (copied, ${sha.slice(0, 12)})`);
+  }
 }
 
 const boardToolSet = new Set(BOARD_TOOLS);
@@ -703,7 +727,15 @@ const runWorkflow = async (task, rep, n) => {
     if (hil && holder && boardBefore) {
       try {
         claim(hil, "crosspad-mcp eval: putting the board back after a workflow session");
-        const r = restoreBoard(boardBefore, { read: () => { const w = readWaiting(); if (w.portLeftBusy) run.port_left_busy = true; return w.state; }, switchTo: (slot) => hil(["cdc", `FW_SWITCH ${slot}`]), sleep: (ms) => spawnSync("sleep", [String(ms / 1000)]) });
+        let r = restoreBoard(boardBefore, { read: () => { const w = readWaiting(); if (w.portLeftBusy) run.port_left_busy = true; return w.state; }, switchTo: (slot) => hil(["cdc", `FW_SWITCH ${slot}`]), sleep: (ms) => spawnSync("sleep", [String(ms / 1000)]) });
+        if (!r.ok && restoreDir) {
+          log(`board: ${r.detail}; flashing the image it was found with`);
+          const hilPy = path.join(path.dirname(hilCli), "python");
+          const flash = (bin) => { const f = spawnSync(fs.existsSync(hilPy) ? hilPy : "python3", [path.join(workspace, "platform-idf", "tools", "ota_flash.py"), bin], { cwd: path.join(workspace, "platform-idf"), encoding: "utf8", timeout: 600_000 }); return { status: f.status ?? 1, out: `${f.stdout ?? ""}${f.stderr ?? ""}`.split("\n").slice(-3).join(" ") }; };
+          const re = reflashFoundImage({ hil, flash, bin: path.join(restoreDir, "CrossPad.bin"), before: boardBefore, sleep: sleepMs });
+          wf.reflashed = re.detail;
+          r = { ...r, ok: re.ok, detail: `${r.detail}; ${re.detail}` };
+        }
         wf.board_restore = { ok: r.ok, switched: r.switched, detail: r.detail };
         log(`board: ${r.detail}`);
         release(hil, r.ok ? "restored (eval workflow cleanup)" : `NOT restored: ${r.detail}`);

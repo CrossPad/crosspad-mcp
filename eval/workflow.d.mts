@@ -54,3 +54,6 @@ export const registeredAppName: (source: string | null) => string | null;
 export function bringUpSandboxImage(o: { hil: (a: string[]) => any; elfSha: string | null; sleep: (ms: number) => void; tries?: number }): { ok: boolean; switched: boolean; detail: string };
 export function checkBoardOutcomes(names: string[], f: { hil: (a: string[]) => any; appName: string | null; sleep: (ms: number) => void; pads?: number[] }): Record<string, { ok: boolean; detail: string }>;
 export const BOARD_OUTCOMES: string[];
+export const shaOf: (text: string | null | undefined) => string | null;
+export function findRestoreImage(o: { sha: string | null; candidates: string[]; elfSha: (p: string) => string | null; exists: (p: string) => boolean }): { dir: string } | null;
+export function reflashFoundImage(o: { hil: (a: string[]) => any; flash: (bin: string) => { status: number; out: string }; bin: string; before: { app_sha: string | null; running_slot: string | null }; sleep: (ms: number) => void; maxFlashes?: number; confirmTries?: number }): { ok: boolean; flashes?: number; detail: string };

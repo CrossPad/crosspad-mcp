@@ -1033,3 +1033,53 @@ export function checkBoardOutcomes(names, { hil, appName, sleep, pads = Array.fr
   for (const n of names) res[n] = out[n] ?? { ok: false, detail: `unknown outcome ${n}` };
   return res;
 }
+
+// ── the image the board was found with ───────────────────────────────────
+
+/** The 64-hex digest in an APP_SHA line (or any text), or null. */
+export const shaOf = (text) => /[0-9a-f]{64}/.exec(String(text ?? ""))?.[0] ?? null;
+
+/**
+ * The first candidate build directory that holds CrossPad.bin and whose CrossPad.elf digest is the one the board runs: the
+ * image the runner can flash back when a session has overwritten the slot (restoreBoard only moves between slots).
+ * @param {{ sha: string | null, candidates: string[], elfSha: (elfPath: string) => string | null, exists: (p: string) => boolean }} o
+ */
+export function findRestoreImage({ sha, candidates, elfSha, exists }) {
+  if (!sha) return null;
+  for (const dir of candidates) {
+    if (exists(path.join(dir, "CrossPad.bin")) && elfSha(path.join(dir, "CrossPad.elf")) === sha) return { dir };
+  }
+  return null;
+}
+
+/**
+ * Flash the saved image until the board runs it in the slot it was found in: an OTA writes the other slot and boots it on trial, so a
+ * board whose running slot was overwritten needs two. Each flash is confirmed before the next step (a reset from a trial boot rolls back).
+ * @param {{ hil: (a: string[]) => any, flash: (bin: string) => { status: number, out: string }, bin: string, before: { app_sha: string | null, running_slot: string | null },
+ *           sleep: (ms: number) => void, maxFlashes?: number, confirmTries?: number }} o
+ */
+export function reflashFoundImage({ hil, flash, bin, before, sleep, maxFlashes = 3, confirmTries = 10 }) {
+  const want = shaOf(before.app_sha);
+  if (!want) return { ok: false, detail: "no APP_SHA recorded before the run: nothing to restore" };
+  const slotState = () => {
+    const l = linesOf(hil(["cdc", "FW_SLOTS"])).find((x) => /running=1/.test(x));
+    return { slot: /slot=(\w+)/.exec(l ?? "")?.[1] ?? null, state: /state=(\w+)/.exec(l ?? "")?.[1] ?? null };
+  };
+  let last = "no flash tried";
+  for (let n = 1; n <= maxFlashes; n++) {
+    const r = flash(bin);
+    if (r.status !== 0) return { ok: false, detail: `flash exited ${r.status}: ${String(r.out).trim().slice(0, 200)}` };
+    sleep(10_000);
+    let st = { slot: null, state: null };
+    for (let t = 0; t < confirmTries; t++) {
+      try { st = slotState(); if (st.state === "confirmed") break; hil(["cdc", "FW_CONFIRM"]); } catch { /* the board is rebooting */ }
+      sleep(3_000);
+    }
+    if (st.state !== "confirmed") return { ok: false, detail: `flash ${n}: the image did not confirm (running slot ${st.slot ?? "?"} is ${st.state ?? "unknown"})` };
+    let sha = null;
+    try { sha = shaOf(hil(["cdc", "APP_SHA"]).line); } catch { /* handled below */ }
+    last = `flash ${n}: slot ${st.slot} runs ${(sha ?? "no answer").slice(0, 12)}`;
+    if (sha === want && st.slot === before.running_slot) return { ok: true, flashes: n, detail: `reflashed the found image ${n} time(s); ${last}` };
+  }
+  return { ok: false, detail: `after ${maxFlashes} flashes the board is not as found (${last}, wanted ${want.slice(0, 12)} in slot ${before.running_slot})` };
+}

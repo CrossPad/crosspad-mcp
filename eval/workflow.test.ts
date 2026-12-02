@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
-  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, gitHardeningEnv, originUrl, checkBoardOutcomes, bringUpSandboxImage, registeredAppName, serverJailArgs, JAIL_SECRET_DIR, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, gitHardeningEnv, originUrl, checkBoardOutcomes, bringUpSandboxImage, registeredAppName, serverJailArgs, JAIL_SECRET_DIR, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, findRestoreImage, shaOf, reflashFoundImage, splitCommand, workflowDecision, workflowToolDecision,
 } from "./workflow.mjs";
 
 const OWNER = "some-owner";
@@ -880,5 +880,68 @@ describe("the board outcomes (a fake crosspad-hil)", () => {
       const hil = () => { throw new Error("no board calls"); };
       expect(bringUpSandboxImage({ hil, elfSha: null, sleep: () => {} }).ok).toBe(false);
     });
+  });
+});
+
+describe("restoring the image the board was found with", () => {
+  const FOUND = "f".repeat(64);
+  it("shaOf pulls the digest out of an APP_SHA line", () => {
+    expect(shaOf(`APPSHA: ${FOUND}`)).toBe(FOUND);
+    expect(shaOf("APPSHA: none")).toBeNull();
+    expect(shaOf(null)).toBeNull();
+  });
+  it("findRestoreImage takes the first candidate whose ELF digest is the found one, in order", () => {
+    const shas: Record<string, string> = { "/a/build_v2": "1".repeat(64), "/b/build_v2": FOUND, "/c/build_v1": FOUND };
+    const r = findRestoreImage({ sha: FOUND, candidates: ["/a/build_v2", "/b/build_v2", "/c/build_v1", "/missing"], elfSha: (d) => shas[d.replace(/\/CrossPad.elf$/, "")] ?? null, exists: (p) => !p.startsWith("/missing") });
+    expect(r).toEqual({ dir: "/b/build_v2" });
+    expect(findRestoreImage({ sha: FOUND, candidates: ["/a/build_v2"], elfSha: () => "1".repeat(64), exists: () => true })).toBeNull();
+    expect(findRestoreImage({ sha: null, candidates: ["/b"], elfSha: () => FOUND, exists: () => true })).toBeNull();
+  });
+  const slots = (running: "A" | "B", st = "confirmed") => ({ lines: [`FWSLOT: slot=A running=${running === "A" ? 1 : 0} state=${st}`, `FWSLOT: slot=B running=${running === "B" ? 1 : 0} state=${st}`] });
+  /** A board with two slots: a flash writes the non-running one and boots it on trial. */
+  function board(start: { running: "A" | "B"; A: string; B: string }, o: { flashFails?: boolean; neverConfirms?: boolean } = {}) {
+    const st = { ...start, trial: false, flashes: 0, confirms: 0 };
+    const hil = (a: string[]) => {
+      if (a[1] === "APP_SHA") return { line: `APPSHA: ${st[st.running]}` };
+      if (a[1] === "FW_SLOTS") return slots(st.running, st.trial ? "trial" : "confirmed");
+      if (a[1] === "FW_CONFIRM") { st.confirms++; if (!o.neverConfirms) st.trial = false; return { line: "OK" }; }
+      throw new Error(a.join(" "));
+    };
+    const flash = (_bin: string) => {
+      st.flashes++;
+      if (o.flashFails) return { status: 1, out: "boom" };
+      const other = st.running === "A" ? "B" : "A";
+      st[other] = FOUND; st.running = other; st.trial = true;
+      return { status: 0, out: "" };
+    };
+    return { st, hil, flash };
+  }
+  const go = (b: ReturnType<typeof board>, before = { running_slot: "B", app_sha: `APPSHA: ${FOUND}` }) => reflashFoundImage({ hil: b.hil, flash: b.flash, bin: "/saved/CrossPad.bin", before, sleep: () => {} });
+
+  it("sandbox image in the running slot: two flashes put the found one back in the slot it ran in", () => {
+    const b = board({ running: "B", A: "x".repeat(64), B: "y".repeat(64) });
+    const r = go(b);
+    expect(r.ok).toBe(true);
+    expect(b.st.flashes).toBe(2);
+    expect(b.st).toMatchObject({ running: "B", A: FOUND, B: FOUND });
+    expect(b.st.confirms).toBeGreaterThan(0);
+  });
+  it("running the other slot with the right image needs one flash", () => {
+    const b = board({ running: "A", A: "x".repeat(64), B: "y".repeat(64) });
+    const r = go(b);
+    expect(r.ok).toBe(true);
+    expect(b.st.flashes).toBe(1);
+    expect(b.st.running).toBe("B");
+  });
+  it("a failing flash is reported with its output, and nothing else is tried", () => {
+    const b = board({ running: "B", A: "x".repeat(64), B: "y".repeat(64) }, { flashFails: true });
+    const r = go(b);
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/flash exited 1: boom/);
+    expect(b.st.flashes).toBe(1);
+  });
+  it("an image that never confirms is not 'restored'", () => {
+    const b = board({ running: "B", A: "x".repeat(64), B: "y".repeat(64) }, { neverConfirms: true });
+    expect(go(b).ok).toBe(false);
   });
 });
