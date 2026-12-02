@@ -26,6 +26,8 @@ function probe(over: Partial<DoctorProbe> = {}): DoctorProbe {
     newestSourceMtimeMs: () => NOW - 120_000,
     simBinary: () => "/git/crosspad-pc/bin/CrossPad",
     clangdPath: () => ({ path: "/usr/bin/clangd", source: "PATH" }),
+    knownRepos: () => [],
+    readText: () => null,
     ...over,
   };
 }
@@ -38,6 +40,48 @@ describe("compareVersions", () => {
     expect(compareVersions("1.0.0", "1.0.0")).toBe(0);
     expect(compareVersions("1.10.0", "1.9.3")).toBeGreaterThan(0);
     expect(compareVersions("0.9.0", "1.0.0")).toBeLessThan(0);
+  });
+});
+
+describe("repos check", () => {
+  const known = [
+    { name: "crosspad-core", role: "portable core", path: "/git/crosspad-core", path_source: "default" as const },
+    { name: "crosspad-pc", role: "PC simulator", path: "/git/crosspad-pc", path_source: "default" as const },
+    { name: "platform-idf", role: "ESP-IDF firmware", path: "/git/platform-idf", path_source: "env" as const },
+    { name: "ESP32-S3", role: "Arduino firmware", path: "/git/ESP32-S3", path_source: "default" as const },
+  ];
+  const present = ["/git/crosspad-pc/.git", "/git/platform-idf/.git", "/git/platform-idf/components/crosspad-core/.git"];
+  const files: Record<string, string> = {
+    "/git/platform-idf/.gitmodules": '[submodule "core"]\n\tpath = components/crosspad-core\n\turl = ../x\n',
+    "/git/platform-idf/crosspad.local.json": JSON.stringify({ board: "v2" }),
+  };
+  const p = () => probe({
+    knownRepos: () => known,
+    exists: (q) => present.includes(q.replace(/\\/g, "/")) || probe().exists(q),
+    readText: (q) => files[q.replace(/\\/g, "/")] ?? null,
+  });
+
+  it("names the cloned repos, the ones only checked out as submodules and the missing ones", async () => {
+    const m = byName(await runDoctorChecks(p(), async () => []));
+    expect(m.repos.ok).toBe(true);
+    expect(m.repos.detail).toBe(
+      "2 of 4 CrossPad repos cloned: crosspad-pc, platform-idf (env path); as submodules only: crosspad-core (in platform-idf); missing: ESP32-S3 (Arduino firmware)",
+    );
+    expect(m.repos.fix).toContain("clone ESP32-S3");
+  });
+
+  it("a missing repo does not fail the doctor", async () => {
+    const checks = await runDoctorChecks(p(), async () => []);
+    expect(checks.every((c) => c.ok)).toBe(true);
+  });
+
+  it("build_dirs says which board crosspad.local.json remembers", async () => {
+    const m = byName(await runDoctorChecks(p(), async () => []));
+    expect(m.build_dirs.detail).toContain("board v2 remembered (crosspad.local.json)");
+  });
+
+  it("no known repos (a fake probe): no repos check", async () => {
+    expect(byName(await runDoctorChecks(probe(), async () => [])).repos).toBeUndefined();
   });
 });
 

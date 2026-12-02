@@ -15,12 +15,26 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ### Added
 
+- `crosspad_doctor` has a `repos` check: which CrossPad repos are cloned, which
+  are only checked out as a submodule of a cloned one (crosspad-core,
+  crosspad-gui usually) and which are missing, with how to get them. It is
+  always ok: most people need only some of the repos. `build_dirs` also names
+  the board `crosspad.local.json` remembers. `crosspad_repo_status` stays git
+  state and points at this check.
 - `crosspad_symbol` answers `definition` and `references` without clangd: it
   falls back to the text index `crosspad_search_symbols` uses (definition hits;
   whole-word occurrences for references) and says so (`engine: "text"`,
   `approximate: true`, a note, the install hint). Other actions still answer
   `CLANGD_MISSING`. With clangd the result carries `engine: "clangd"` and the
   `clangd` path and where it was found.
+
+### Changed
+
+- Eval: scenarios in the repos-git, code-search and architecture areas are
+  `shell_ok`: git and grep are a fine way to answer, so they pass on their answer
+  checks and outcomes alone, lose their shell patterns, and their expected tools
+  only feed the crosspad-first metric. New scenarios `repos-overview` and
+  `repos-overview-pl` expect `crosspad_doctor`.
 
 ### Fixed
 

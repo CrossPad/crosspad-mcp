@@ -37,7 +37,7 @@ Lists the attached boards and which one is picked implicitly; the first call of 
 
 **Needs:** — · **Tier:** by action · **Toolset:** core
 
-Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. Host checks cover the hil_python interpreter, the crosspad-hil version against what this server needs, the platform-idf and crosspad-pc roots, the ESP-IDF env, per-revision build dirs and firmware age, and simulator binary staleness. Daemon checks cover udev/dialout, port locks with holder PID and purpose, and rtmidi/ALSA/sounddevice; the daemon itself reports uptime, ops served, open handles, ALSA clients and fds. `ok` is false when any fails. Run it first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon, which is how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.
+Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. Host checks cover the hil_python interpreter, the crosspad-hil version against what this server needs, the platform-idf and crosspad-pc roots, which CrossPad repos are cloned (or only checked out as submodules, or missing), the ESP-IDF env, per-revision build dirs, firmware age and the remembered board, and simulator binary staleness. Daemon checks cover udev/dialout, port locks with holder PID and purpose, and rtmidi/ALSA/sounddevice; the daemon itself reports uptime, ops served, open handles, ALSA clients and fds. `ok` is false when any fails. Run it first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon, which is how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.
 
 **Asks first:** only `restart_daemon`, and only while the daemon holds open console or capture handles (they are dropped): a confirmation naming the action (form, or one-time token + `crosspad_confirm`). `check` never asks.
 
@@ -226,7 +226,7 @@ Installs a registry app and builds; the second line of defence is the apps.json 
 
 **Needs:** — · **Tier:** read · **Toolset:** core
 
-Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. It covers crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules.
+Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. It covers crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules. Which CrossPad repos exist, which are cloned and how the workspace is set up is crosspad_doctor's `repos` check.
 
 No parameters.
 

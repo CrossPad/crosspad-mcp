@@ -1258,7 +1258,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_repo_status",
   {
-    description: "Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. It covers crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules.",
+    description: "Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. It covers crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules. Which CrossPad repos exist, which are cloned and how the workspace is set up is crosspad_doctor's `repos` check.",
     inputSchema: {},
     outputSchema: O_RepoStatus,
     annotations: ANN_READ_ONLY,
