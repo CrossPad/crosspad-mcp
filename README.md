@@ -79,7 +79,7 @@ by side under `~/GIT/`? [Set their paths](docs/USAGE.md#configuration).
   and implementations, the docs, submodule drift, commits.
 - **Apps** from the [crosspad-apps](https://github.com/CrossPad/crosspad-apps) registry.
 
-52 tools in 8 toolsets, each with what it needs and its safety tier in the
+54 tools in 8 toolsets, each with what it needs and its safety tier in the
 [tool reference](docs/USAGE.md#tools); every parameter and a valid call for
 each in [docs/TOOLS.md](docs/TOOLS.md) and on the
 [site](https://crosspad.app/docs/reference/mcp-tools/). A result can suggest the next call; long

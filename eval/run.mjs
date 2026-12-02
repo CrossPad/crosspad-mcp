@@ -148,7 +148,7 @@ const LIVE_READS = [
   "crosspad_repo_status", "crosspad_repo_diff", "crosspad_search_symbols", "crosspad_symbol",
   "crosspad_architecture", "crosspad_list_interfaces", "crosspad_interface_implementations",
   "crosspad_list_apps_source", "crosspad_apps_list", "crosspad_apps", "crosspad_check",
-  "crosspad_hil_run",
+  "crosspad_hil_run", "crosspad_guide", "crosspad_workflow",
 ].map((t) => `mcp__crosspad__${t}`);
 const policyModule = path.join(here, "live-board.mjs");
 const workflowModule = path.join(here, "workflow.mjs");
@@ -236,6 +236,12 @@ const settings = JSON.stringify(settingsObj);
   const cases = [
     ["Bash", {}, 2, 2, 2], ["ToolSearch", {}, 0, 0, 0], [T("crosspad_toolsets"), {}, 0, 0, 0], [T("crosspad_flash"), {}, 2, 2, 2],
     [T("crosspad_devices"), {}, 2, 0, 0],
+    [T("crosspad_guide"), { task: "flash the board" }, 2, 0, 0],
+    [T("crosspad_workflow"), { recipe: "list" }, 2, 0, 0],
+    [T("crosspad_workflow"), { recipe: "verify_change", dry_run: true }, 2, 0, 0],
+    [T("crosspad_workflow"), { recipe: "verify_change" }, 2, 2, 2],
+    [T("crosspad_workflow"), { recipe: "verify_change", dry_run: false }, 2, 2, 2],
+    [T("crosspad_workflow"), { recipe: "new_app", params: { id: "x", name: "X" } }, 2, 2, 2],
     [T("crosspad_hil_run"), { action: "list" }, 2, 0, 0],
     [T("crosspad_hil_run"), { action: "run", scenario: "smoke" }, 2, 2, 0],
     [T("crosspad_hil_run"), { action: "run", scenario: "smoke", params: { flash: "x.bin" } }, 2, 2, 2],

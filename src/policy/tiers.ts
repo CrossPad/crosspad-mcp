@@ -62,6 +62,14 @@ const usbModeTier: TierFn = (args) => (str(args, "action") === "get" ? "read" : 
 // submodule, so they keep the tier the five v9 tools carried.
 const appsTier: TierFn = (args) => (str(args, "action") === "list" ? "read" : "mutate-host");
 
+// A verify_change run flashes; its dry_run, the recipe list and the guide only read; the app recipes write files.
+const workflowTier: TierFn = (args) => {
+  const recipe = str(args, "recipe");
+  if (recipe === "list" || args.dry_run === true) return "read";
+  if (recipe === "new_app" || recipe === "install_app") return "mutate-host";
+  return "danger";
+};
+
 export const TOOL_TIERS: Record<string, Tier | TierFn> = {
   // core
   crosspad_devices: "read",
@@ -70,6 +78,8 @@ export const TOOL_TIERS: Record<string, Tier | TierFn> = {
   crosspad_snapshot: "read",
   crosspad_build: buildTier,
   crosspad_flash: "danger",
+  crosspad_workflow: workflowTier,
+  crosspad_guide: "read",
   crosspad_repo_status: "read",
   crosspad_task: taskTier,
   // The token it carries is the confirmation; its own gate is the client's

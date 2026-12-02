@@ -162,7 +162,7 @@ describe("the real reference", () => {
   };
 
   it("has one section per tool", () => {
-    expect(md.match(/^### /gm)).toHaveLength(52);
+    expect(md.match(/^### /gm)).toHaveLength(54);
   });
 
   it("danger-tier tools state the confirmation; read-tier tools have no 'Asks first' line", () => {
@@ -178,7 +178,7 @@ describe("the real reference", () => {
 
   it("Returns lists only a tool's own fields", () => {
     const returns = [...md.matchAll(/^\*\*Returns:\*\* (.*)$/gm)].map((m) => m[1]);
-    expect(returns).toHaveLength(52);
+    expect(returns).toHaveLength(54);
     for (const r of returns) expect(r).not.toMatch(/`(next|notice|error|outcome|confirmation)`/);
   });
 

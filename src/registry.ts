@@ -57,6 +57,8 @@ export const V10_MODULES: ModuleSpec[] = [
   { name: "crosspad_doctor", toolset: "core", module: "./tools/doctor.js", export: "registerDoctorTool" },
   { name: "crosspad_snapshot", toolset: "core", module: "./tools/snapshot.js", export: "registerSnapshotTool" },
   { name: "crosspad_flash", toolset: "core", module: "./tools/flash.js", export: "registerFlashTool" },
+  { name: "crosspad_guide", toolset: "core", module: "./tools/guide.js", export: "registerGuideTool" },
+  { name: "crosspad_workflow", toolset: "core", module: "./tools/workflow.js", export: "registerWorkflowTool" },
   { name: "crosspad_bench_claim", toolset: "core", module: "./tools/bench.js", export: "registerBenchClaimTool" },
   { name: "crosspad_bench_release", toolset: "core", module: "./tools/bench.js", export: "registerBenchReleaseTool" },
   { name: "crosspad_bench_status", toolset: "core", module: "./tools/bench.js", export: "registerBenchStatusTool" },
@@ -154,7 +156,7 @@ export async function loadV10Modules(): Promise<V10Modules> {
  * first turn, and the eval showed sessions firing grep/git in parallel with the ToolSearch
  * that would have loaded these.
  */
-export const ALWAYS_LOAD = new Set(["crosspad_repo_status", "crosspad_search_symbols", "crosspad_architecture", "crosspad_docs_search"]);
+export const ALWAYS_LOAD = new Set(["crosspad_repo_status", "crosspad_search_symbols", "crosspad_architecture", "crosspad_docs_search", "crosspad_guide", "crosspad_workflow"]);
 
 function addResultExtras(name: string, tool: RegisteredTool, available: (tool: string) => boolean): void {
   // tools/list carries the tool's reference link in `_meta`, beside whatever the tool set (alwaysLoad).

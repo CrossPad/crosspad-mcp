@@ -188,8 +188,8 @@ describe("skills as documents", () => {
       const t = read(f).replace(/<details>[\s\S]*?<\/details>/g, "").replace(/^Net: .*$/gm, "");
       expect(t, f).not.toMatch(/\b(28|47|51) tools\b|12 visible|visible (at|when the server) start|only the `core` toolset/);
     }
-    expect(read("skills/crosspad/SKILL.md")).toMatch(/52 tools/);
-    expect(read("docs/USAGE.md")).toMatch(/52 tools/);
+    expect(read("skills/crosspad/SKILL.md")).toMatch(/54 tools/);
+    expect(read("docs/USAGE.md")).toMatch(/54 tools/);
   });
 
   it("names Node 20 as the floor, as package.json does", () => {

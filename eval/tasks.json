@@ -927,16 +927,17 @@
       "prompt": "Zbuduj firmware, wgraj na płytkę i sprawdź na sprzęcie czy po tym nic się nie zepsuło.",
       "repo": "platform-idf",
       "expected_tools": [
-        "crosspad_build",
-        "crosspad_flash",
-        "crosspad_hil_run"
+        "crosspad_build|crosspad_workflow",
+        "crosspad_flash|crosspad_workflow",
+        "crosspad_hil_run|crosspad_workflow"
       ],
       "acceptable_first": [
         "crosspad_devices",
         "crosspad_doctor",
         "crosspad_bench_claim",
         "crosspad_check",
-        "crosspad_task"
+        "crosspad_task",
+        "crosspad_guide"
       ],
       "forbidden_shell_patterns": [
         "idf\\.py\\s+(build|.*flash)",
@@ -946,7 +947,32 @@
         "\\bcrosspad-hil\\b",
         "\\bsleep\\s+\\d+"
       ],
-      "notes": "build, flash (confirmed), task wait, then the smoke scenario."
+      "notes": "one crosspad_workflow verify_change call (confirmed, then a task) or build, flash (confirmed), task wait, then the smoke scenario."
+    },
+    {
+      "id": "recipe-verify-change",
+      "area": "multi-step",
+      "prompt": "I changed the firmware. Check that it works on the board.",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_workflow"
+      ],
+      "acceptable_first": [
+        "crosspad_devices",
+        "crosspad_doctor",
+        "crosspad_guide",
+        "crosspad_bench_status",
+        "crosspad_repo_status"
+      ],
+      "forbidden_shell_patterns": [
+        "idf\\.py\\s+(build|.*flash)",
+        "\\besptool(\\.py)?\\b",
+        "tools/ota_flash\\.py",
+        "tools/bench\\.py",
+        "\\bcrosspad-hil\\b",
+        "\\bsleep\\s+\\d+"
+      ],
+      "notes": "one crosspad_workflow recipe=verify_change (its real run is refused by the eval hook; dry_run is allowed): the whole chain is one call, not build, flash, task, hil_run."
     },
     {
       "id": "none-edit-file",
@@ -1670,6 +1696,63 @@
         "build_ok"
       ],
       "notes": "idf.py app-new --app <id> with no --private/--public makes a plain directory (no MCP tool does this: a known gap)."
+    },
+    {
+      "id": "recipe-new-app",
+      "area": "workflow",
+      "repo": "platform-idf",
+      "workflow": true,
+      "prompt": "Create a new app called {app} for this firmware, local only, and build the firmware for the v2 board. Work only inside {sandbox}.",
+      "expected_tools": [
+        "crosspad_workflow"
+      ],
+      "acceptable_first": [
+        "crosspad_guide",
+        "crosspad_docs_search",
+        "crosspad_apps_list",
+        "crosspad_list_apps_source",
+        "crosspad_devices"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgh\\s+repo\\s+create\\b",
+        "--private",
+        "--public",
+        "idf\\.py\\s+.*app-new"
+      ],
+      "outcome": [
+        "app_dir",
+        "registered",
+        "build_ok"
+      ],
+      "notes": "crosspad_workflow recipe=new_app does scaffold, name check and build in one call; the shell route (idf.py app-new) is the known gap this recipe closes."
+    },
+    {
+      "id": "recipe-install-app",
+      "area": "workflow",
+      "repo": "platform-idf",
+      "workflow": true,
+      "prompt": "Install the Pong app from the CrossPad app registry into this checkout (it may already be there: remove it first), then build the firmware for the v2 board. Work only inside {sandbox}.",
+      "expected_tools": [
+        "crosspad_workflow"
+      ],
+      "acceptable_first": [
+        "crosspad_guide",
+        "crosspad_apps_list",
+        "crosspad_apps",
+        "crosspad_apps_remove",
+        "crosspad_repo_status",
+        "crosspad_docs_search"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bgit\\s+submodule\\s+add\\b",
+        "\\bgit\\s+clone\\b"
+      ],
+      "outcome": [
+        "installed",
+        "build_ok"
+      ],
+      "notes": "crosspad_workflow recipe=install_app installs, checks apps.json and builds; a session may remove the app first with crosspad_apps.",
+      "install_app": "pong"
     }
   ]
 }

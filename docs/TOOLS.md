@@ -12,9 +12,9 @@ An example is the body of a `tools/call` request. A value that only exists at ru
 
 ## `core`
 
-Always on: device inventory, doctor, snapshot, build, flash (confirmed), repo status, task control, bench lease (claim/release/status).
+Always on: device inventory, doctor, snapshot, task guide, build, flash (confirmed), workflow recipes, repo status, task control, bench lease (claim/release/status).
 
-[`crosspad_devices`](#crosspad_devices) · [`crosspad_doctor`](#crosspad_doctor) · [`crosspad_snapshot`](#crosspad_snapshot) · [`crosspad_build`](#crosspad_build) · [`crosspad_flash`](#crosspad_flash) · [`crosspad_repo_status`](#crosspad_repo_status) · [`crosspad_task`](#crosspad_task) · [`crosspad_confirm`](#crosspad_confirm) · [`crosspad_bench_claim`](#crosspad_bench_claim) · [`crosspad_bench_release`](#crosspad_bench_release) · [`crosspad_bench_status`](#crosspad_bench_status)
+[`crosspad_devices`](#crosspad_devices) · [`crosspad_doctor`](#crosspad_doctor) · [`crosspad_snapshot`](#crosspad_snapshot) · [`crosspad_guide`](#crosspad_guide) · [`crosspad_build`](#crosspad_build) · [`crosspad_flash`](#crosspad_flash) · [`crosspad_workflow`](#crosspad_workflow) · [`crosspad_repo_status`](#crosspad_repo_status) · [`crosspad_task`](#crosspad_task) · [`crosspad_confirm`](#crosspad_confirm) · [`crosspad_bench_claim`](#crosspad_bench_claim) · [`crosspad_bench_release`](#crosspad_bench_release) · [`crosspad_bench_status`](#crosspad_bench_status)
 
 ### `crosspad_devices`
 
@@ -76,6 +76,25 @@ One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, k
 { "name": "crosspad_snapshot", "arguments": { "target": "device", "include": ["apps", "kit", "mem"] } }
 ```
 Apps, kit and memory of the attached board in one call, without the slower sections.
+
+### `crosspad_guide`
+
+**Needs:** — · **Tier:** read · **Toolset:** core
+
+Name a task in a sentence (verify a firmware change, flash the STM32, make an app, ...) and get the tools or recipes to use, the ones to avoid and why, and what is not possible. Touches nothing. Use it when two tools look alike or a first attempt went the wrong way; with no match it lists the topics it knows.
+
+| Parameter | Type | Required | Default | Allowed values | Description |
+|---|---|---|---|---|---|
+| `task` | string | yes | — | — | What you want to do, in your own words (English or Polish). |
+
+**Returns:** `entries`, `topics`, `hint`, `ts`
+
+**Example**
+
+```json
+{ "name": "crosspad_guide", "arguments": { "task": "sprawdź czy moja zmiana działa na płytce" } }
+```
+Which tool a task wants, which to avoid and why; Polish works too.
 
 ### `crosspad_build`
 
@@ -145,6 +164,63 @@ OTA flash of the newest build, then waits for the boot markers. Answers with a c
 { "name": "crosspad_flash", "arguments": { "target": "stm", "method": "swd", "build_type": "Release" } }
 ```
 Flashes the STM32 bridge over ST-Link. Answers with a confirmation first; the USB console drops meanwhile.
+
+### `crosspad_workflow`
+
+**Needs:** ESP HW · **Tier:** by action · **Toolset:** core
+
+Run a whole procedure as one task, each step passing only on a measured fact and the first failure stopping it. recipe=verify_change: claim the bench, build the firmware, OTA flash it, wait out the trial boot until the running slot is confirmed and APP_SHA equals the built ELF, run the HIL scenarios (default smoke), release the bench whatever happened. It flashes, so it asks once before it starts (dry_run=true lists the steps and the preflight, read-only). recipe=new_app {id, name, visibility?}: idf.py app-new, check the registered name is at most 31 characters, fullclean + build. recipe=install_app {app_name, ref?}: install a registry app, check apps.json, fullclean + build. recipe=list shows every recipe with its steps and parameters. A parameter a recipe does not know is refused. It returns a task handle (poll with crosspad_task; the result carries steps [{step, ok, evidence, ms}], failed_step and, for verify_change, firmware_left). Tier: danger for a verify_change run, mutate-host for the app recipes, read for list and dry_run; annotations are advertised at the worst case.
+
+**Asks first:** a confirmation naming the action (form, or one-time token + `crosspad_confirm`) for `verify_change` (it flashes), except with `dry_run`; no confirmation for `list` and `dry_run`, and the app recipes (`new_app`, `install_app`) are mutate-host: they write files and ask nothing.
+
+| Parameter | Type | Required | Default | Allowed values | Description |
+|---|---|---|---|---|---|
+| `recipe` | string | yes | — | `list`, `verify_change`, `new_app`, `install_app` | list: every recipe with its steps and parameters; verify_change: build, flash and test a firmware change on the board; new_app: create and build an app; install_app: install a registry app and build. |
+| `params` | object | no | — | — | The recipe's parameters (recipe=list shows each one's contract); a name it does not know is refused, never dropped. |
+| `dry_run` | boolean | no | — | — | Plan and preflight only: nothing is built, written, claimed or asked about. |
+| `wait_seconds` | number | no | — | — | 0 (default) returns the task handle at once, poll it with crosspad_task. &gt;0 waits that long and inlines the steps so far; a timeout is not an error. |
+| `confirm_token` | string | no | — | — | Token from a confirmation_required result; re-issue the identical call with it. |
+
+**Returns:** `tool`, `hint`, `recipe`, `recipes`, `dry_run`, `plan`, `params`, `preflight`, `task`, `status`, `steps`, `failed_step`, `firmware_left`, `unknown_params`, `ts`, `details`
+
+**Examples**
+
+```json
+{ "name": "crosspad_workflow", "arguments": { "recipe": "list" } }
+```
+Lists the recipes with their steps and parameters; changes nothing.
+
+```json
+{ "name": "crosspad_workflow", "arguments": { "recipe": "verify_change", "dry_run": true } }
+```
+The plan and the call-time preflight of a verify run; nothing is built, claimed or asked.
+
+```json
+{
+  "name": "crosspad_workflow",
+  "arguments": {
+    "recipe": "verify_change",
+    "params": { "scenarios": ["smoke"] }
+  }
+}
+```
+Builds, OTA flashes, waits out the trial boot and runs smoke, after one confirmation; poll the task it returns.
+
+```json
+{
+  "name": "crosspad_workflow",
+  "arguments": {
+    "recipe": "new_app",
+    "params": { "id": "tone-demo", "name": "Tone Demo" }
+  }
+}
+```
+Creates a local app from the template and builds the firmware with it.
+
+```json
+{ "name": "crosspad_workflow", "arguments": { "recipe": "install_app", "params": { "app_name": "pong" } } }
+```
+Installs a registry app and builds; the second line of defence is the apps.json check.
 
 ### `crosspad_repo_status`
 

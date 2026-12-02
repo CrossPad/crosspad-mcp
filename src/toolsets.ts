@@ -7,7 +7,7 @@ import { decide, type Policy } from "./policy/policy.js";
 // Key order is the tools/list order; tool order within a set is fixed too.
 export const TOOLSETS: Record<string, string[]> = {
   core: [
-    "crosspad_devices", "crosspad_doctor", "crosspad_snapshot", "crosspad_build", "crosspad_flash",
+    "crosspad_devices", "crosspad_doctor", "crosspad_snapshot", "crosspad_guide", "crosspad_build", "crosspad_flash", "crosspad_workflow",
     "crosspad_repo_status", "crosspad_task", "crosspad_confirm",
     "crosspad_bench_claim", "crosspad_bench_release", "crosspad_bench_status",
   ],
@@ -33,7 +33,7 @@ export const TOOLSETS: Record<string, string[]> = {
 };
 
 export const TOOLSET_DESCRIPTIONS: Record<string, string> = {
-  core: "Always on: device inventory, doctor, snapshot, build, flash (confirmed), repo status, task control, bench lease (claim/release/status).",
+  core: "Always on: device inventory, doctor, snapshot, task guide, build, flash (confirmed), workflow recipes, repo status, task control, bench lease (claim/release/status).",
   device: "Device I/O through the crosspad-hil daemon: CDC verbs, console, UI driving, MIDI, USB mode, audio routing.",
   hil: "Hardware-in-the-loop scenarios, audio capture and analysis, pad stimulus, host-side BLE.",
   sim: "PC simulator: run/kill/check, screenshot, input, stats, settings, test runner.",

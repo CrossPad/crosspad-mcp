@@ -23,7 +23,7 @@ function devicesNext(_args: Record<string, unknown>, out: Record<string, unknown
 function buildNext(args: Record<string, unknown>, out: Record<string, unknown>): string[] {
   if (out.success !== true) return [];
   switch (args.platform) {
-    case "idf": return ["Firmware built: crosspad_flash target=esp transport=ota"];
+    case "idf": return ["Firmware built: crosspad_workflow recipe=verify_change (flash, trial-boot check and smoke in one call)", "Or flash only: crosspad_flash target=esp transport=ota"];
     case "pc": return ["Simulator built: crosspad_run platform=pc (crosspad_kill platform=pc first if one is already running)"];
     case "stm": return ["STM32 firmware built: crosspad_flash target=stm method=swd"];
     default: return [];
@@ -38,8 +38,15 @@ function flashNext(_args: Record<string, unknown>, out: Record<string, unknown>)
     return [`The flash is still running: crosspad_task action=wait task=${out.task}`];
   }
   if (status.status === "completed" && out.target === "esp") {
-    return ["After an ESP flash the project rule is a smoke run: crosspad_hil_run scenario=smoke"];
+    return ["Trial boot (~10 s): a reset now rolls the image back. Once FW_SLOTS says confirmed: crosspad_hil_run scenario=smoke", "Next time one call does build, flash, confirm and smoke: crosspad_workflow recipe=verify_change"];
   }
+  return [];
+}
+
+function workflowNext(_args: Record<string, unknown>, out: Record<string, unknown>): string[] {
+  if (out.success !== true || out.outcome !== undefined) return [];
+  const status = rec(out.status);
+  if (status?.status === "working" && typeof out.task === "string") return [`The recipe is still running: crosspad_task action=wait task=${out.task}`];
   return [];
 }
 
@@ -52,6 +59,7 @@ export const NEXT_STEPS: Record<string, NextFn> = {
   crosspad_devices: devicesNext,
   crosspad_build: buildNext,
   crosspad_flash: flashNext,
+  crosspad_workflow: workflowNext,
   crosspad_trace: traceNext,
 };
 

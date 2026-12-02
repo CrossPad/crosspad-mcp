@@ -153,7 +153,7 @@ afterAll(async () => {
   await server.close();
 });
 
-const COUNT = 52;
+const COUNT = 54;
 
 describe("createServer factory", () => {
   it("two servers from one SharedState list the same tools", async () => {
@@ -253,7 +253,7 @@ describe("instructions and descriptions fit the clients", () => {
 
   // devices/doctor are a session's first calls; the four code/repo tools were loaded up front
   // after the eval (2026-12-01, 3 repeats): crosspad tool first 9/51 -> 22/51, quality unchanged.
-  const UPFRONT = ["crosspad_architecture", "crosspad_devices", "crosspad_docs_search", "crosspad_doctor", "crosspad_repo_status", "crosspad_search_symbols"];
+  const UPFRONT = ["crosspad_architecture", "crosspad_devices", "crosspad_docs_search", "crosspad_doctor", "crosspad_guide", "crosspad_repo_status", "crosspad_search_symbols", "crosspad_workflow"];
   it.each(["modern", "legacy"] as Era[])("the first-call and code tools ask to be loaded upfront (%s)", async (era) => {
     const tools = await onEra(era, async (c) => (await c.listTools()).tools);
     expect(tools.filter((t) => t._meta?.["anthropic/alwaysLoad"]).map((t) => t.name).sort()).toEqual(UPFRONT);
@@ -1157,7 +1157,10 @@ describe("result extras over the wire (both eras)", () => {
     mockedIdfBuild.mockResolvedValueOnce({ success: true, duration_seconds: 1, errors: [], warnings: [], tail: [] });
     const res = await onEra(era, (c) => c.callTool({ name: "crosspad_build", arguments: { platform: "idf", mode: "incremental" } })) as any;
     expect(res.isError).toBeFalsy();
-    expect(res.structuredContent.next).toEqual(["Firmware built: crosspad_flash target=esp transport=ota"]);
+    expect(res.structuredContent.next).toEqual([
+      "Firmware built: crosspad_workflow recipe=verify_change (flash, trial-boot check and smoke in one call)",
+      "Or flash only: crosspad_flash target=esp transport=ota",
+    ]);
     expect(JSON.parse(res.content[0].text)).toEqual(res.structuredContent);
   });
 

@@ -202,6 +202,15 @@ describe("workflowToolDecision", () => {
     expect(t("crosspad_apps_install", { platform: "arduino", app_name: "x" })!.allow).toBe(false);
     expect(t("crosspad_apps", { action: "list", platform: "pc" })!.allow).toBe(true);
   });
+  it("workflow recipes: list, dry runs, install_app and a local new_app; a real verify_change never", () => {
+    expect(t("crosspad_workflow", { recipe: "list" })!.allow).toBe(true);
+    expect(t("crosspad_workflow", { recipe: "verify_change", dry_run: true })!.allow).toBe(true);
+    expect(t("crosspad_workflow", { recipe: "install_app", params: { app_name: "pong" } })!.allow).toBe(true);
+    expect(t("crosspad_workflow", { recipe: "new_app", params: { id: "x", name: "X" } })!.allow).toBe(true);
+    expect(t("crosspad_workflow", { recipe: "new_app", params: { id: "x", name: "X", visibility: "private" } })!.allow).toBe(false);
+    expect(t("crosspad_workflow", { recipe: "verify_change" })!.allow).toBe(false);
+    expect(t("crosspad_workflow", { recipe: "verify_change", dry_run: false })!.allow).toBe(false);
+  });
   it("commits go to the idf repo and files inside the sandbox", () => {
     expect(t("crosspad_commit", { repo: "idf", message: "m", files: ["main/app/x/x.cpp"] })!.allow).toBe(true);
     expect(t("crosspad_commit", { repo: "core", message: "m" })!.allow).toBe(false);

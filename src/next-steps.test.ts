@@ -44,13 +44,18 @@ describe("crosspad_devices", () => {
 
 describe("crosspad_build", () => {
   it.each([
-    ["idf", "crosspad_flash target=esp transport=ota"],
     ["pc", "crosspad_run platform=pc (crosspad_kill platform=pc first if one is already running)"],
     ["stm", "crosspad_flash target=stm method=swd"],
   ])("a good %s build points at its next step", (platform, call) => {
     const h = keep(hints("crosspad_build", { platform }, { success: true }));
     expect(h).toHaveLength(1);
     expect(h[0].endsWith(`: ${call}`)).toBe(true);
+  });
+  it("a good idf build suggests the verify recipe first, a bare flash second", () => {
+    expect(keep(hints("crosspad_build", { platform: "idf" }, { success: true }))).toEqual([
+      "Firmware built: crosspad_workflow recipe=verify_change (flash, trial-boot check and smoke in one call)",
+      "Or flash only: crosspad_flash target=esp transport=ota",
+    ]);
   });
   it("a failed build gets nothing", () => {
     expect(hints("crosspad_build", { platform: "idf" }, { success: false, errors: ["x"] })).toEqual([]);
@@ -89,7 +94,8 @@ describe("crosspad_flash", () => {
   });
   it("an ESP flash that finished: the smoke run", () => {
     const h = keep(hints("crosspad_flash", {}, { success: true, task: "task_4", status: { status: "completed" }, target: "esp" }));
-    expect(h).toEqual(["After an ESP flash the project rule is a smoke run: crosspad_hil_run scenario=smoke"]);
+    expect(h[0]).toContain("crosspad_hil_run scenario=smoke");
+    expect(h[1]).toContain("crosspad_workflow recipe=verify_change");
   });
   it("an STM flash that finished, a failed flash, a bare handle (it has its own hint), a dry run: nothing", () => {
     expect(hints("crosspad_flash", {}, { success: true, task: "task_4", status: { status: "completed" }, target: "stm" })).toEqual([]);
@@ -99,6 +105,19 @@ describe("crosspad_flash", () => {
   });
   it("a confirmation is not a result to follow up", () => {
     expect(hints("crosspad_flash", {}, { success: true, outcome: "confirmation_required", status: { status: "completed" }, target: "esp" })).toEqual([]);
+  });
+});
+
+describe("crosspad_workflow", () => {
+  it("a recipe still running: wait on its task", () => {
+    expect(keep(hints("crosspad_workflow", {}, { success: true, task: "task_9", status: { status: "working" } })))
+      .toEqual(["The recipe is still running: crosspad_task action=wait task=task_9"]);
+  });
+  it("a bare handle, a finished recipe, a dry run, a confirmation: nothing", () => {
+    expect(hints("crosspad_workflow", {}, { success: true, task: "task_9", hint: "Running" })).toEqual([]);
+    expect(hints("crosspad_workflow", {}, { success: true, task: "task_9", status: { status: "completed" } })).toEqual([]);
+    expect(hints("crosspad_workflow", {}, { success: true, dry_run: true })).toEqual([]);
+    expect(hints("crosspad_workflow", {}, { success: false, outcome: "confirmation_required" })).toEqual([]);
   });
 });
 

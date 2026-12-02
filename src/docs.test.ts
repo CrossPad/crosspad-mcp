@@ -132,7 +132,7 @@ describe("docs/USAGE.md tool reference", () => {
 
   it("every catalog row links to an existing anchor in docs/TOOLS.md", () => {
     const rows = [...extractBlock(read("docs/USAGE.md")).matchAll(/^\| \[`(crosspad_\w+)`\]\(TOOLS\.md#([^)]+)\)/gm)];
-    expect(rows).toHaveLength(52);
+    expect(rows).toHaveLength(54);
     const have = anchors(read("docs/TOOLS.md"));
     expect(rows.filter((m) => m[1] !== m[2] || !have.has(m[2])).map((m) => m[1])).toEqual([]);
     expect(have.has("crosspad_flash")).toBe(true);
@@ -140,7 +140,7 @@ describe("docs/USAGE.md tool reference", () => {
 
   it("the first sentence of every tool description says what it does in 60-180 characters", async () => {
     const tools = await listServerTools();
-    expect(tools).toHaveLength(52);
+    expect(tools).toHaveLength(54);
     const off = tools.map((t) => ({ name: t.name, n: firstSentence(t.description ?? "").length })).filter((t) => t.n < 60 || t.n > 180);
     expect(off).toEqual([]);
   });
@@ -235,8 +235,8 @@ describe("size", () => {
   it("README.md is at most 140 lines", () => {
     expect(read("README.md").trimEnd().split("\n").length).toBeLessThanOrEqual(140);
   });
-  it("docs/USAGE.md is at most 340 lines", () => {
-    expect(read("docs/USAGE.md").trimEnd().split("\n").length).toBeLessThanOrEqual(340);
+  it("docs/USAGE.md is at most 360 lines", () => {
+    expect(read("docs/USAGE.md").trimEnd().split("\n").length).toBeLessThanOrEqual(360);
   });
 
   it("TOOLS.md says raw CDC lines and HIL scenarios are otherwise sent as given", () => {
