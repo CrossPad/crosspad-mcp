@@ -12,6 +12,8 @@ import {
   registerSymbolTool,
   SYMBOL_ACTIONS,
 } from "./symbol.js";
+import { compileDbCoversProject } from "../utils/clangd.js";
+import { textFallback, type TextDeps } from "./symbol.js";
 import { ClangdError, type ClangdClient, type CompileDb } from "../utils/clangd.js";
 import { fakeServer } from "../testing/fake-server.js";
 import type { ToolContext } from "../tool-context.js";
@@ -33,6 +35,8 @@ fs.writeFileSync(
 const SRC_URI = pathToFileURL(SRC).href;
 
 const DB: CompileDb = { project: "pc", root: ROOT, dir: path.join(ROOT, "build"), file: path.join(ROOT, "build", "compile_commands.json"), mtimeMs: 7 };
+
+const FOUND = { path: "/opt/clangd", source: "PATH" };
 
 const range = (line: number, character = 5) => ({ start: { line, character }, end: { line, character: character + 4 } });
 
@@ -71,6 +75,8 @@ const call = (args: Parameters<typeof crosspadSymbol>[0], opts: FakeOpts = {}, d
     args,
     async () => fakeClient(opts).client,
     () => db,
+    undefined,
+    () => FOUND,
   );
 
 const structured = async (r: Awaited<ReturnType<typeof crosspadSymbol>>) => r.structuredContent;
@@ -157,7 +163,7 @@ describe("crosspad_symbol actions", () => {
     const { client, asked } = fakeClient({
       replies: { "workspace/symbol": workspaceSymbol, "textDocument/references": [{ uri: SRC_URI, range: range(3) }] },
     });
-    const r = await crosspadSymbol({ action: "references", symbol: "handlePadPress" }, async () => client, () => DB);
+    const r = await crosspadSymbol({ action: "references", symbol: "handlePadPress" }, async () => client, () => DB, undefined, () => FOUND);
     const s = (await structured(r)) as Record<string, any>;
     expect(s.count).toBe(1);
     const ref = asked.find((a) => a.method === "textDocument/references")!;
@@ -183,7 +189,7 @@ describe("crosspad_symbol actions", () => {
     const { client, asked } = fakeClient({
       replies: { "workspace/symbol": workspaceSymbol, "textDocument/implementation": [{ uri: SRC_URI, range: range(2) }] },
     });
-    const r = await crosspadSymbol({ action: "implementations", symbol: "IPadLogicHandler" }, async () => client, () => DB);
+    const r = await crosspadSymbol({ action: "implementations", symbol: "IPadLogicHandler" }, async () => client, () => DB, undefined, () => FOUND);
     expect((await structured(r)).success).toBe(true);
     expect(asked.map((a) => a.method)).toContain("textDocument/implementation");
   });
@@ -216,7 +222,7 @@ describe("crosspad_symbol actions", () => {
         ],
       },
     });
-    const r = await crosspadSymbol({ action: "document_symbols", file: SRC }, async () => client, () => DB);
+    const r = await crosspadSymbol({ action: "document_symbols", file: SRC }, async () => client, () => DB, undefined, () => FOUND);
     const s = (await structured(r)) as Record<string, any>;
     expect(s.symbols[0]).toMatchObject({ name: "PadManager", kind: "class", line: 3 });
     // No name to resolve, so the index was never queried.
@@ -232,7 +238,7 @@ describe("crosspad_symbol actions", () => {
 
   it("an explicit file+line skips the index and converts to 0-based LSP coordinates", async () => {
     const { client, asked } = fakeClient({ replies: { "textDocument/definition": [] } });
-    await crosspadSymbol({ action: "definition", file: SRC, line: 4, character: 9 }, async () => client, () => DB);
+    await crosspadSymbol({ action: "definition", file: SRC, line: 4, character: 9 }, async () => client, () => DB, undefined, () => FOUND);
     const def = asked.find((a) => a.method === "textDocument/definition")!;
     expect((def.params as any).position).toEqual({ line: 3, character: 8 });
     expect(asked.some((a) => a.method === "workspace/symbol")).toBe(false);
@@ -282,6 +288,8 @@ describe("crosspad_symbol environment errors", () => {
         throw new ClangdError("CLANGD_MISSING", "clangd is not installed (or not on PATH)", "sudo apt install clangd");
       },
       () => DB,
+      undefined,
+      () => FOUND,
     );
     const s = (await structured(r)) as Record<string, any>;
     expect(s.success).toBe(false);
@@ -296,6 +304,8 @@ describe("crosspad_symbol environment errors", () => {
         throw new ClangdError("CLANGD_TIMEOUT", "clangd workspace/symbol did not answer within 20000 ms", "retry", { method: "workspace/symbol" });
       },
       () => DB,
+      undefined,
+      () => FOUND,
     );
     const s = (await structured(r)) as Record<string, any>;
     expect(s.error).toMatchObject({ code: "CLANGD_TIMEOUT", details: { method: "workspace/symbol" } });
@@ -338,6 +348,7 @@ describe("crosspad_symbol cancellation", () => {
       async (_db, sig) => { connectSignal = sig; return client; },
       () => DB,
       ac.signal,
+      () => FOUND,
     );
     expect(connectSignal).toBe(ac.signal);
     expect(seen).toEqual([ac.signal, ac.signal]);
@@ -354,6 +365,7 @@ describe("crosspad_symbol cancellation", () => {
       return {
         ...real,
         findCompileDb: () => DB,
+        findClangdLocation: () => ({ path: "/opt/clangd", source: "PATH" }),
         getClangdClient: async (_db: unknown, _opts: unknown, sig?: AbortSignal) => {
           seen = sig;
           throw new real.ClangdError("CLANGD_MISSING", "no clangd in this test");
@@ -388,3 +400,132 @@ describe("crosspad_symbol registration", () => {
     for (const a of SYMBOL_ACTIONS) expect(t.config.description).toContain(a);
   });
 });
+
+// ── compile database coverage ────────────────────────────────────────────────
+
+describe("compile database coverage", () => {
+  const dbWith = (entries: Array<{ file: string }>): CompileDb => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cov-"));
+    fs.mkdirSync(path.join(dir, "build"));
+    const file = path.join(dir, "build", "compile_commands.json");
+    fs.writeFileSync(file, JSON.stringify(entries.map((e) => ({ directory: path.join(dir, "build"), command: "c++", file: e.file }))));
+    return { project: "pc", root: dir, dir: path.join(dir, "build"), file, mtimeMs: 1 };
+  };
+
+  it("is false when every entry is a dependency (build/_deps, build*/ or outside the repo)", () => {
+    const db = dbWith([{ file: "x" }]);
+    const r = db.root;
+    const only = { ...db };
+    fs.writeFileSync(db.file, JSON.stringify([
+      { directory: db.dir, command: "c", file: path.join(r, "build", "_deps", "simpleble", "a.cpp") },
+      { directory: db.dir, command: "c", file: path.join(r, "build_v2", "gen.cpp") },
+      { directory: db.dir, command: "c", file: path.join(r, "vendor", "_deps", "b.cpp") },
+      { directory: db.dir, command: "c", file: "/elsewhere/c.cpp" },
+    ]));
+    expect(compileDbCoversProject(only)).toBe(false);
+  });
+
+  it("is true with one entry of the project's own, relative paths resolved against `directory`", () => {
+    const db = dbWith([{ file: "../src/main.cpp" }]);
+    expect(compileDbCoversProject(db)).toBe(true);
+  });
+
+  it("a database of dependencies only answers NO_COMPILE_COMMANDS with the rebuild, never NOT_FOUND", async () => {
+    const db = dbWith([{ file: "/elsewhere/c.cpp" }]);
+    const r = await crosspadSymbol({ symbol: "PadManager" }, async () => fakeClient().client, () => db, undefined, () => FOUND);
+    const s = (await structured(r)) as Record<string, any>;
+    expect(s.success).toBe(false);
+    expect(s.error.code).toBe("NO_COMPILE_COMMANDS");
+    expect(s.error.message).toMatch(/only dependency files/);
+    expect(s.error.hint).toContain("crosspad_build platform=pc");
+  });
+});
+
+// ── engine reporting and the text fallback ───────────────────────────────────
+
+describe("engine reporting", () => {
+  it("names the clangd that answered", async () => {
+    const s = (await structured(
+      await call({ action: "definition", symbol: "PadManager::handlePadPress" }, { replies: { "workspace/symbol": [{ name: "handlePadPress", containerName: "PadManager", location: { uri: SRC_URI, range: range(2) } }], "textDocument/definition": [{ uri: SRC_URI, range: range(2) }] } }),
+    )) as Record<string, any>;
+    expect(s.engine).toBe("clangd");
+    expect(s.clangd).toEqual(FOUND);
+    expect(s.approximate).toBeUndefined();
+  });
+});
+
+describe("text fallback (no clangd)", () => {
+  const defHit = { symbol: "handlePadPress", kind: "function" as const, file: "/r/pad.cpp", line: 3, context: "void PadManager::handlePadPress(uint8_t idx) {", repo: "r" };
+  const deps = (searchSeen: string[] = []): TextDeps => ({
+    search: async (name) => {
+      searchSeen.push(name);
+      return { query: name, kind_filter: "all", results: [defHit, { ...defHit, symbol: "handlePadPressLater", line: 9 }], total_matches: 2, truncated: false };
+    },
+    repos: () => ({ r: "/r" }),
+    grep: async () =>
+      [
+        "pad.cpp:3:void PadManager::handlePadPress(uint8_t idx) {",
+        "app.cpp:10:    pads.handlePadPress(2);",
+        "app.cpp:11:    handlePadPressLater();",
+        "lvgl/x.c:1:handlePadPress();",
+        "app.cpp:12:    other.handlePadPress(3);",
+      ].join("\n"),
+  });
+  const run = (args: Parameters<typeof crosspadSymbol>[0], d: TextDeps = deps()) =>
+    crosspadSymbol(args, async () => { throw new Error("must not connect"); }, () => null, undefined, () => null, d);
+
+  it("definition answers from the text index, labelled approximate", async () => {
+    const seen: string[] = [];
+    const s = (await structured(await run({ action: "definition", symbol: "PadManager::handlePadPress" }, deps(seen)))) as Record<string, any>;
+    expect(s).toMatchObject({ success: true, engine: "text", approximate: true, count: 1 });
+    expect(s.note).toMatch(/overloads, macros/);
+    expect(s.install_hint).toContain("esp-clang");
+    expect(s.locations[0]).toMatchObject({ file: "/r/pad.cpp", line: 3 });
+    expect(seen).toEqual(["handlePadPress"]);
+  });
+
+  it("references are whole-word hits, minus the definition line and vendored files, capped by limit", async () => {
+    const s = (await structured(await run({ action: "references", symbol: "handlePadPress" }))) as Record<string, any>;
+    expect(s.engine).toBe("text");
+    expect(s.locations.map((l: any) => `${l.file}:${l.line}`)).toEqual(["/r/app.cpp:10", "/r/app.cpp:12"]);
+    const capped = (await structured(await run({ action: "references", symbol: "handlePadPress", limit: 1 }))) as Record<string, any>;
+    expect(capped.count).toBe(1);
+    expect(capped.truncated).toBe(true);
+  });
+
+  it("works on a real temp git tree through the default grep", async () => {
+    const { execSync } = await import("node:child_process");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tf-"));
+    fs.writeFileSync(path.join(dir, "a.cpp"), "void foo() {}\nvoid bar() { foo(); }\n// foobar\n");
+    execSync("git init -q && git add -A", { cwd: dir });
+    const d: TextDeps = {
+      search: async (name) => ({ query: name, kind_filter: "all", results: [{ symbol: "foo", kind: "function", file: `${dir}/a.cpp`, line: 1, context: "void foo() {}", repo: "t" }], total_matches: 1, truncated: false }),
+      repos: () => ({ t: dir }),
+      grep: (await import("./symbol.js")).textFallbackGrepForTest,
+    };
+    const r = await textFallback({ symbol: "foo" }, "references", 30, d);
+    const s = r.structuredContent as Record<string, any>;
+    expect(s.locations.map((l: any) => l.line)).toEqual([2]);
+  });
+
+  it("hover (a compiler question) is still CLANGD_MISSING", async () => {
+    const s = (await structured(await run({ action: "hover", symbol: "x" }, deps()))) as Record<string, any>;
+    // a database is needed first; give it one so the missing clangd is what answers
+    expect(["CLANGD_MISSING", "NO_COMPILE_COMMANDS"]).toContain(s.error.code);
+    const r2 = await crosspadSymbol({ action: "hover", symbol: "x" }, async () => { throw new Error("no"); }, () => DB_OWN, undefined, () => null);
+    expect(((await structured(r2)) as Record<string, any>).error.code).toBe("CLANGD_MISSING");
+  });
+
+  it("a position without a symbol cannot be answered by text", async () => {
+    const s = (await structured(await run({ action: "references", file: "a.cpp", line: 3 }))) as Record<string, any>;
+    expect(s.error.code).toBe("CLANGD_MISSING");
+  });
+});
+
+const DB_OWN: CompileDb = (() => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "own-"));
+  fs.mkdirSync(path.join(dir, "build"));
+  const file = path.join(dir, "build", "compile_commands.json");
+  fs.writeFileSync(file, JSON.stringify([{ directory: dir, command: "c", file: path.join(dir, "src", "a.cpp") }]));
+  return { project: "pc", root: dir, dir: path.join(dir, "build"), file, mtimeMs: 1 };
+})();

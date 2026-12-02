@@ -25,7 +25,7 @@ function probe(over: Partial<DoctorProbe> = {}): DoctorProbe {
     mtimeMs: (p) => (p.endsWith("CrossPad") || p.endsWith("CrossPad.bin") ? NOW - 60_000 : null),
     newestSourceMtimeMs: () => NOW - 120_000,
     simBinary: () => "/git/crosspad-pc/bin/CrossPad",
-    clangdPath: () => "/usr/bin/clangd",
+    clangdPath: () => ({ path: "/usr/bin/clangd", source: "PATH" }),
     ...over,
   };
 }
@@ -110,6 +110,12 @@ describe("clangd check", () => {
     const c = byName(checks).clangd;
     expect(c.ok).toBe(false);
     expect(c.fix).toContain("CROSSPAD_CLANGD");
+    expect(c.fix).toContain("esp-clang");
+  });
+
+  it("says where it found one", async () => {
+    const checks = await runDoctorChecks(probe({ clangdPath: () => ({ path: "/x/clangd", source: "esp-clang" }) }), async () => []);
+    expect(byName(checks).clangd.detail).toBe("/x/clangd (esp-clang)");
   });
 });
 

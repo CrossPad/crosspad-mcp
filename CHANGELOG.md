@@ -6,6 +6,27 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- `crosspad_symbol` answers `definition` and `references` without clangd: it
+  falls back to the text index `crosspad_search_symbols` uses (definition hits;
+  whole-word occurrences for references) and says so (`engine: "text"`,
+  `approximate: true`, a note, the install hint). Other actions still answer
+  `CLANGD_MISSING`. With clangd the result carries `engine: "clangd"` and the
+  `clangd` path and where it was found.
+
+### Fixed
+
+- `crosspad_build platform=pc` configures with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`;
+  crosspad-pc never exported its own compile database (only a dependency did), so
+  every `project=pc` lookup was empty.
+- `crosspad_symbol` checks that the compile database holds the project's own
+  sources; a database of dependency files only is `NO_COMPILE_COMMANDS` with the
+  rebuild as the hint, not a `NOT_FOUND`.
+- clangd discovery looks beyond PATH: ESP-IDF's esp-clang, emsdk, Homebrew and
+  Xcode LLVM, the Windows LLVM install and the VS Code clangd extension's
+  download. The doctor's `clangd` check names the one it found.
+
 ## [11.0.0] — 2026-12-02
 
 **Upgrading.** Plugin users get 11.0.0 when they update the plugin once it is
