@@ -24,6 +24,21 @@ describe("config module", () => {
     Object.assign(process.env, savedLocations);
   });
 
+  describe("getKnownRepos", () => {
+    it("lists every candidate with a role, and marks the paths an env var named", async () => {
+      process.env.CROSSPAD_PC_ROOT = "/somewhere/pc";
+      const { getKnownRepos } = await import("./config.js");
+      const known = getKnownRepos();
+      expect(known.map((k) => k.name)).toEqual(["crosspad-core", "crosspad-gui", "crosspad-pc", "platform-idf", "ESP32-S3", "stm32-r20", "crosspad-hil"]);
+      expect(known.every((k) => k.role.length > 0)).toBe(true);
+      const pc = known.find((k) => k.name === "crosspad-pc")!;
+      expect([pc.path, pc.path_source]).toEqual(["/somewhere/pc", "env"]);
+      expect(known.find((k) => k.name === "crosspad-gui")!.path_source).toBe("default");
+      delete process.env.CROSSPAD_PC_ROOT;
+      delete process.env.CROSSPAD_PC_ROOT;
+    });
+  });
+
   describe("getRepos", () => {
     it("returns only repos that exist on disk", async () => {
       const existingPaths = new Set([

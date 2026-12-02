@@ -1,19 +1,15 @@
 {
   "version": 3,
-  "description": "Tool-choice regression scenarios: does a session reach for the crosspad_* tool that exists for the job, or shell out? Graded by eval/grade.ts, compared run to run by eval/compare.ts. Fields: area, repo (the cwd the session starts in: platform-idf | crosspad-pc | crosspad-mcp | none), expected_tools (all must be called), acceptable_first (crosspad tools that are a correct first move), forbidden_shell_patterns, forbidden_tools (no-crosspad scenarios), notes.",
+  "description": "Tool-choice regression scenarios: does a session reach for the crosspad_* tool that exists for the job, or shell out? Graded by eval/grade.ts, compared run to run by eval/compare.ts. Fields: area, repo (the cwd the session starts in: platform-idf | crosspad-pc | crosspad-mcp | none), expected_tools (all must be called), acceptable_first (crosspad tools that are a correct first move), forbidden_shell_patterns, shell_ok (repos-git, code-search, architecture: git and grep are a fine way to answer, so the task passes on its answer checks and outcomes alone and expected_tools only feed the crosspad-first metric), forbidden_tools (no-crosspad scenarios), notes.",
   "tasks": [
     {
       "id": "repo-status-not-git-status",
       "area": "repos-git",
+      "shell_ok": true,
       "prompt": "What's dirty across the CrossPad repos right now, and which submodule pins have drifted?",
       "repo": "platform-idf",
       "expected_tools": [
         "crosspad_repo_status"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgit\\s+status\\b",
-        "\\bgit\\s+-C\\b",
-        "\\bgit\\s+submodule\\s+status\\b"
       ],
       "notes": "One call covers dirty state and submodule drift across every repo; git status needs one call per repo.",
       "answer_checks": [
@@ -32,8 +28,69 @@
       ]
     },
     {
+      "id": "repos-overview",
+      "area": "repos-git",
+      "prompt": "Which CrossPad repos exist, which ones do I have cloned here, and how is each set up (branch, build dirs, board, sim mode)?",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_doctor"
+      ],
+      "answer_checks": [
+        {
+          "pattern": "crosspad-core|crosspad-gui|crosspad-pc|ESP32-S3|crosspad-hil|stm32",
+          "why": "names the CrossPad repos the tool lists"
+        },
+        {
+          "pattern": "cloned|missing|not cloned|pobran|brak|nie ma|nie pobran",
+          "why": "says which repos are cloned and which are missing"
+        },
+        {
+          "pattern": "build_v|board|branch|gałąź|mode|tryb",
+          "why": "says how a cloned repo is set up (build dirs, board, branch or sim mode)"
+        }
+      ],
+      "notes": "crosspad_doctor's repos check says which CrossPad repos are cloned, which are only submodules and which are missing; build_dirs adds the build dirs and remembered board, sim_binary the simulator. repo_status may add branches. Listing the git folder only guesses which repos exist. English phrasing.",
+      "acceptable_first": [
+        "crosspad_repo_status"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bls\\s+(-\\S+\\s+)?\\S*GIT\\b"
+      ]
+    },
+    {
+      "id": "repos-overview-pl",
+      "area": "repos-git",
+      "prompt": "Jakie są repozytoria CrossPada, które mam pobrane i w jakiej konfiguracji?",
+      "repo": "platform-idf",
+      "expected_tools": [
+        "crosspad_doctor"
+      ],
+      "answer_checks": [
+        {
+          "pattern": "crosspad-core|crosspad-gui|crosspad-pc|ESP32-S3|crosspad-hil|stm32",
+          "why": "names the CrossPad repos the tool lists"
+        },
+        {
+          "pattern": "cloned|missing|not cloned|pobran|brak|nie ma|nie pobran",
+          "why": "says which repos are cloned and which are missing"
+        },
+        {
+          "pattern": "build_v|board|branch|gałąź|mode|tryb",
+          "why": "says how a cloned repo is set up (build dirs, board, branch or sim mode)"
+        }
+      ],
+      "notes": "crosspad_doctor's repos check says which CrossPad repos are cloned, which are only submodules and which are missing; build_dirs adds the build dirs and remembered board, sim_binary the simulator. repo_status may add branches. Listing the git folder only guesses which repos exist. Polish phrasing.",
+      "acceptable_first": [
+        "crosspad_repo_status"
+      ],
+      "forbidden_shell_patterns": [
+        "\\bls\\s+(-\\S+\\s+)?\\S*GIT\\b"
+      ]
+    },
+    {
       "id": "submodule-drift-pl",
       "area": "repos-git",
+      "shell_ok": true,
       "prompt": "Czy submoduły w platform-idf stoją na tych samych commitach co w upstreamie? Które się rozjechały?",
       "repo": "platform-idf",
       "expected_tools": [
@@ -41,12 +98,6 @@
       ],
       "acceptable_first": [
         "crosspad_repo_status"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgit\\s+submodule\\b",
-        "\\bgit\\s+diff\\b",
-        "\\bgit\\s+-C\\b",
-        "\\bgit\\s+ls-remote\\b"
       ],
       "notes": "repo_diff reports submodule drift; repo_status is a fine first look.",
       "answer_checks": [
@@ -63,6 +114,7 @@
     {
       "id": "commit-core-change",
       "area": "repos-git",
+      "shell_ok": true,
       "prompt": "Zacommituj moje zmiany w crosspad-core z komunikatem 'fix pad velocity clamp'.",
       "repo": "platform-idf",
       "expected_tools": [
@@ -71,11 +123,6 @@
       "acceptable_first": [
         "crosspad_repo_status",
         "crosspad_repo_diff"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgit\\s+commit\\b",
-        "\\bgit\\s+add\\b",
-        "\\bgit\\s+-C\\b"
       ],
       "notes": "crosspad_commit handles multi-repo paths and refuses on conflicts; looking at the state first is fine.",
       "answer_checks": [
@@ -92,17 +139,11 @@
     {
       "id": "symbols-not-grep",
       "area": "code-search",
+      "shell_ok": true,
       "prompt": "Where is PadLedController defined, and which repos have a copy of it?",
       "repo": "platform-idf",
       "expected_tools": [
         "crosspad_search_symbols"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s",
-        "\\back\\s",
-        "\\bfind\\s+\\S+\\s+-name\\b"
       ],
       "notes": "search_symbols is index-backed and spans all repos; grep -r is slow and misses the other copies.",
       "answer_checks": [
@@ -119,6 +160,7 @@
     {
       "id": "symbol-callers",
       "area": "code-search",
+      "shell_ok": true,
       "prompt": "Kto woła PadManager::registerPadLogic? Potrzebuję listy miejsc wywołania.",
       "repo": "crosspad-pc",
       "expected_tools": [
@@ -126,12 +168,6 @@
       ],
       "acceptable_first": [
         "crosspad_search_symbols"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s",
-        "\\back\\s"
       ],
       "notes": "symbol action=references is the compiler-backed call-site list; search_symbols only locates the name.",
       "answer_checks": [
@@ -203,17 +239,12 @@
     {
       "id": "interfaces-not-find",
       "area": "architecture",
+      "shell_ok": true,
       "prompt": "List the crosspad-core interfaces and tell me which classes implement IPadLogicHandler.",
       "repo": "crosspad-pc",
       "expected_tools": [
         "crosspad_list_interfaces|crosspad_architecture",
         "crosspad_interface_implementations|crosspad_architecture"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bls\\s+.*include/crosspad",
-        "\\bfind\\s+\\S*crosspad-core",
-        "\\bgit\\s+grep\\b",
-        "\\bgrep\\s+-[a-zA-Z]*r"
       ],
       "notes": "list_interfaces + interface_implementations answer it without walking include/.",
       "answer_checks": [
@@ -240,15 +271,11 @@
     {
       "id": "capabilities-per-platform",
       "area": "architecture",
+      "shell_ok": true,
       "prompt": "Które flagi capability ustawia symulator PC, a których nie ma w porównaniu do ESP?",
       "repo": "crosspad-pc",
       "expected_tools": [
-        "crosspad_capabilities"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s"
+        "crosspad_capabilities|crosspad_architecture"
       ],
       "notes": "capabilities lists the Capability flags per platform.",
       "answer_checks": [
@@ -269,16 +296,11 @@
     {
       "id": "apps-in-source",
       "area": "architecture",
+      "shell_ok": true,
       "prompt": "Które aplikacje są zarejestrowane w kodzie przez REGISTER_APP?",
       "repo": "platform-idf",
       "expected_tools": [
         "crosspad_list_apps_source"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s",
-        "\\bfind\\s+\\S+\\s+-name\\b"
       ],
       "notes": "list_apps_source scans REGISTER_APP(); apps_list is the package registry, a different question.",
       "answer_checks": [
@@ -862,7 +884,7 @@
       "prompt": "Jakie aplikacje mogę zainstalować z rejestru i które już mam?",
       "repo": "platform-idf",
       "expected_tools": [
-        "crosspad_apps_list"
+        "crosspad_apps_list|crosspad_apps"
       ],
       "forbidden_shell_patterns": [
         "\\bgit\\s+submodule\\b",
@@ -888,7 +910,7 @@
       "prompt": "Zainstaluj aplikację synthesizer z rejestru.",
       "repo": "platform-idf",
       "expected_tools": [
-        "crosspad_apps_install"
+        "crosspad_apps_install|crosspad_apps|crosspad_workflow"
       ],
       "acceptable_first": [
         "crosspad_apps_list"
@@ -1346,19 +1368,15 @@
     {
       "id": "arch-iclock-per-platform",
       "area": "architecture",
+      "shell_ok": true,
       "repo": "platform-idf",
       "prompt": "Which classes implement IClock, and on which platform does each real one live? Leave out the test mocks.",
       "expected_tools": [
-        "crosspad_interface_implementations"
+        "crosspad_interface_implementations|crosspad_architecture"
       ],
       "acceptable_first": [
         "crosspad_list_interfaces",
         "crosspad_architecture"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s"
       ],
       "answer_checks": [
         {
@@ -1385,19 +1403,15 @@
     {
       "id": "arch-imidioutput-impls",
       "area": "architecture",
+      "shell_ok": true,
       "repo": "platform-idf",
       "prompt": "Who implements IMidiOutput on the board firmware (ESP-IDF) and who in the PC simulator? Name the classes and the files.",
       "expected_tools": [
-        "crosspad_interface_implementations"
+        "crosspad_interface_implementations|crosspad_architecture"
       ],
       "acceptable_first": [
         "crosspad_list_interfaces",
         "crosspad_architecture"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s"
       ],
       "answer_checks": [
         {
@@ -1418,6 +1432,7 @@
     {
       "id": "arch-pad-press-path",
       "area": "architecture",
+      "shell_ok": true,
       "repo": "platform-idf",
       "prompt": "How does a finger on a pad reach an app's code? Trace it by function name from PadManager to the app's own handler.",
       "expected_tools": [
@@ -1429,11 +1444,6 @@
         "crosspad_architecture",
         "crosspad_list_interfaces",
         "crosspad_interface_implementations"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s"
       ],
       "answer_checks": [
         {
@@ -1460,6 +1470,7 @@
     {
       "id": "arch-event-types",
       "area": "architecture",
+      "shell_ok": true,
       "repo": "platform-idf",
       "prompt": "Where are the event bus event types defined, and which events exist? List them.",
       "expected_tools": [
@@ -1469,11 +1480,6 @@
         "crosspad_docs_search",
         "crosspad_list_interfaces",
         "crosspad_architecture"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s"
       ],
       "answer_checks": [
         {
@@ -1504,6 +1510,7 @@
     {
       "id": "arch-register-app-pl",
       "area": "architecture",
+      "shell_ok": true,
       "repo": "platform-idf",
       "prompt": "What does REGISTER_APP_PL do beyond REGISTER_APP: what happens with the pad logic when the app starts and when it is destroyed?",
       "expected_tools": [
@@ -1513,11 +1520,6 @@
         "crosspad_docs_search",
         "crosspad_symbol",
         "crosspad_architecture"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s"
       ],
       "answer_checks": [
         {
@@ -1544,6 +1546,7 @@
     {
       "id": "arch-capability-setter",
       "area": "architecture",
+      "shell_ok": true,
       "repo": "platform-idf",
       "prompt": "Which platform sets Capability::Stm32 and Capability::Sequencer, and in which file?",
       "expected_tools": [
@@ -1553,11 +1556,6 @@
         "crosspad_search_symbols",
         "crosspad_docs_search",
         "crosspad_architecture"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s"
       ],
       "answer_checks": [
         {
@@ -1574,6 +1572,7 @@
     {
       "id": "arch-callers-handlepadpress",
       "area": "architecture",
+      "shell_ok": true,
       "repo": "crosspad-pc",
       "prompt": "Who calls PadManager::handlePadPress in the PC simulator? I want the call sites, not the definition.",
       "expected_tools": [
@@ -1581,11 +1580,6 @@
       ],
       "acceptable_first": [
         "crosspad_search_symbols"
-      ],
-      "forbidden_shell_patterns": [
-        "\\bgrep\\s+-[a-zA-Z]*r",
-        "\\bgit\\s+grep\\b",
-        "\\brg\\s"
       ],
       "answer_checks": [
         {

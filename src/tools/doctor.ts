@@ -18,7 +18,7 @@ import { resolveConfigValue } from "../utils/userConfig.js";
 import { knownUpdate } from "../update-check.js";
 import { resolvedPython } from "./trace-symbols.js";
 import { runArgvStream } from "../utils/exec.js";
-import { CROSSPAD_IDF_ROOT, CROSSPAD_PC_ROOT, IDF_PATH, BIN_EXE, IS_WINDOWS } from "../config.js";
+import { CROSSPAD_IDF_ROOT, CROSSPAD_PC_ROOT, IDF_PATH, BIN_EXE, IS_WINDOWS, getKnownRepos, type KnownRepo } from "../config.js";
 
 export const TOOL_NAME = "crosspad_doctor";
 
@@ -39,6 +39,10 @@ export interface DoctorProbe {
   newestSourceMtimeMs(root: string): number | null;
   simBinary(): string;
   clangdPath(): string | null;
+  /** Every CrossPad repo the server knows, cloned or not (config.getKnownRepos). */
+  knownRepos(): KnownRepo[];
+  /** A small text file's contents, or null when it cannot be read. */
+  readText(p: string): string | null;
 }
 
 export const O_Doctor = {
@@ -76,6 +80,58 @@ export function compareVersions(a: string, b: string): number {
 /** Same resolution as getHilDaemon(): config hil_python → $CROSSPAD_HIL_PYTHON → tracer venv python → python3. */
 export function resolveHilPython(): string {
   return resolveConfigValue("hil_python", "CROSSPAD_HIL_PYTHON", process.env.CROSSPAD_HIL_PYTHON, resolvedPython());
+}
+
+/** Submodule paths a repo's .gitmodules names. */
+function gitmodulePaths(p: DoctorProbe, root: string): string[] {
+  const text = p.readText(path.join(root, ".gitmodules"));
+  return text ? [...text.matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map((m) => m[1]) : [];
+}
+
+/**
+ * Which CrossPad repos exist on this machine: cloned on their own, checked out only as a
+ * submodule of a cloned one (crosspad-core and crosspad-gui usually are), or absent. Always ok:
+ * most people need only some of them; the fix names how to get a missing one.
+ */
+export function reposCheck(p: DoctorProbe): DoctorCheck | null {
+  const known = p.knownRepos();
+  if (known.length === 0) return null;
+  const cloned = known.filter((k) => p.exists(path.join(k.path, ".git")));
+  const asSub: string[] = [];
+  const missing: KnownRepo[] = [];
+  for (const k of known) {
+    if (cloned.includes(k)) continue;
+    const hosts = cloned
+      .filter((c) => gitmodulePaths(p, c.path).some((sp) => path.basename(sp) === k.name && p.exists(path.join(c.path, sp, ".git"))))
+      .map((c) => c.name);
+    if (hosts.length > 0) asSub.push(`${k.name} (in ${hosts.join(", ")})`);
+    else missing.push(k);
+  }
+  const parts = [
+    `${cloned.length} of ${known.length} CrossPad repos cloned: ${cloned.map((k) => (k.path_source === "env" ? `${k.name} (env path)` : k.name)).join(", ") || "none"}`,
+    ...(asSub.length > 0 ? [`as submodules only: ${asSub.join(", ")}`] : []),
+    ...(missing.length > 0 ? [`missing: ${missing.map((k) => `${k.name} (${k.role})`).join(", ")}`] : []),
+  ];
+  return {
+    name: "repos",
+    ok: true,
+    detail: parts.join("; "),
+    fix: missing.length > 0
+      ? `Only if you need them: clone ${missing.map((k) => k.name).join(", ")} next to the others, or set its CROSSPAD_*_ROOT.`
+      : "",
+  };
+}
+
+/** The board revision crosspad.local.json remembers (idf.py board --set), or null. */
+function rememberedBoard(p: DoctorProbe, idfRoot: string): string | null {
+  const text = p.readText(path.join(idfRoot, "crosspad.local.json"));
+  if (!text) return null;
+  try {
+    const board = (JSON.parse(text) as { board?: unknown }).board;
+    return typeof board === "string" && board ? board : null;
+  } catch {
+    return null;
+  }
 }
 
 function ageText(ms: number): string {
@@ -170,12 +226,18 @@ export async function runDoctorChecks(
     const m = p.exists(bin) ? p.mtimeMs(bin) : null;
     found.push(m === null ? `${dir} (no CrossPad.bin)` : `${dir} (CrossPad.bin ${ageText(Date.now() - m)} old)`);
   }
+  const board = idfOk ? rememberedBoard(p, idfRoot) : null;
+  const boardText = board ? `; board ${board} remembered (crosspad.local.json)` : "";
   checks.push({
     name: "build_dirs",
     ok: found.length > 0,
-    detail: found.length > 0 ? found.join("; ") : "no build_v1 / build_v2 / build directory",
+    detail: (found.length > 0 ? found.join("; ") : "no build_v1 / build_v2 / build directory") + boardText,
     fix: found.length > 0 ? "" : "crosspad_build platform=idf (per rev: idf.py -B build_v2 -DSDKCONFIG=sdkconfig.v2 build).",
   });
+
+  // 6a. which CrossPad repos are on this machine, and in what form
+  const repos = reposCheck(p);
+  if (repos) checks.push(repos);
 
   // 6b. clangd — crosspad_symbol is the only thing that needs it, and a missing
   // language server there looks like a broken tool rather than an absent binary.
@@ -312,6 +374,8 @@ export function realProbe(): DoctorProbe {
     newestSourceMtimeMs: (root) => newestMtimeUnder(path.join(root, "src")),
     simBinary: () => BIN_EXE,
     clangdPath: () => findClangd(),
+    knownRepos: () => getKnownRepos(),
+    readText: (p) => { try { return fs.readFileSync(p, "utf-8"); } catch { return null; } },
   };
 }
 
@@ -319,7 +383,7 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
   return server.registerTool(
     TOOL_NAME,
     {
-      description: "Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. Host checks cover the hil_python interpreter, the crosspad-hil version against what this server needs, the platform-idf and crosspad-pc roots, the ESP-IDF env, per-revision build dirs and firmware age, and simulator binary staleness. Daemon checks cover udev/dialout, port locks with holder PID and purpose, and rtmidi/ALSA/sounddevice; the daemon itself reports uptime, ops served, open handles, ALSA clients and fds. `ok` is false when any fails. Run it first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon, which is how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.",
+      description: "Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. Host checks cover the hil_python interpreter, the crosspad-hil version against what this server needs, the platform-idf and crosspad-pc roots, which CrossPad repos are cloned (or only checked out as submodules, or missing), the ESP-IDF env, per-revision build dirs, firmware age and the remembered board, and simulator binary staleness. Daemon checks cover udev/dialout, port locks with holder PID and purpose, and rtmidi/ALSA/sounddevice; the daemon itself reports uptime, ops served, open handles, ALSA clients and fds. `ok` is false when any fails. Run it first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon, which is how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.",
       inputSchema: InputShape,
       _meta: { "anthropic/alwaysLoad": true },
       outputSchema: O_Doctor,

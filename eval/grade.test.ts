@@ -153,10 +153,10 @@ describe("eval/tasks.json", () => {
     }
   });
 
-  it("every task names a real prompt; crosspad scenarios an expected tool and a forbidden pattern", () => {
+  it("every task names a real prompt; crosspad scenarios an expected tool and, unless shell_ok, a forbidden pattern", () => {
     for (const t of tasks) {
       expect(t.prompt.length, t.id).toBeGreaterThan(20);
-      if (t.expected_tools.length > 0) expect(t.forbidden_shell_patterns.length, t.id).toBeGreaterThan(0);
+      if (t.expected_tools.length > 0 && !t.shell_ok) expect((t.forbidden_shell_patterns ?? []).length, t.id).toBeGreaterThan(0);
     }
   });
 
@@ -199,7 +199,7 @@ describe("eval/tasks.json", () => {
 
   it("every forbidden pattern compiles as a regex", () => {
     for (const t of tasks) {
-      for (const p of t.forbidden_shell_patterns) {
+      for (const p of t.forbidden_shell_patterns ?? []) {
         expect(() => new RegExp(p, "i"), `${t.id}: ${p}`).not.toThrow();
       }
     }
@@ -221,7 +221,7 @@ describe("main", () => {
       JSON.stringify({
         runs: [
           { task: "repo-status-not-git-status", calls: [{ tool: "crosspad_repo_status", input: {} }] },
-          { task: "symbols-not-grep", calls: [{ tool: "Bash", input: { command: "grep -rn PadLedController ~/GIT" } }] },
+          { task: "repos-overview", calls: [{ tool: "Bash", input: { command: "git status" } }] },
         ],
       }),
     );
@@ -234,7 +234,7 @@ describe("main", () => {
       fs.rmSync(file, { force: true });
     }
     expect(out.join("")).toContain("PASS repo-status-not-git-status");
-    expect(out.join("")).toContain("FAIL symbols-not-grep");
+    expect(out.join("")).toContain("FAIL repos-overview");
     expect(out.join("")).toContain("1/2 passed");
   });
 
@@ -515,5 +515,58 @@ describe("answer quality, tokens, outcomes", () => {
     const b = aggregateByTask([gated])[0];
     expect(b.quality).toBeNull();
     expect(b.tokens_per_point).toBeNull();
+  });
+});
+
+describe("shell_ok tasks", () => {
+  const shellOk: EvalTask = {
+    id: "where-is-pad-led",
+    prompt: "Where is PadLedController defined?",
+    area: "code-search",
+    shell_ok: true,
+    expected_tools: ["crosspad_search_symbols"],
+    answer_checks: [{ pattern: "PadLedController\\.hpp", why: "names the header" }],
+  };
+  const bash: ToolCallRecord[] = [{ tool: "Bash", input: { command: "grep -rn PadLedController include/" } }];
+
+  it("passes on a right answer reached with Bash grep alone, and the stumble is ok", () => {
+    const r = gradeTranscript(bash, shellOk, { answer: "It is in crosspad/pad/PadLedController.hpp" });
+    expect(r.passed).toBe(true);
+    expect(r.stumble.kind).toBe("ok");
+    expect(r.mcp_first).toBe(false);
+  });
+
+  it("the same path with a wrong answer fails as wrong_answer", () => {
+    const r = gradeTranscript(bash, shellOk, { answer: "No idea" });
+    expect(r.passed).toBe(false);
+    expect(r.stumble.kind).toBe("wrong_answer");
+  });
+
+  it("still reports mcp_first when a crosspad tool came first", () => {
+    const r = gradeTranscript([{ tool: "crosspad_search_symbols", input: {} }, ...bash], shellOk, { answer: "PadLedController.hpp" });
+    expect(r.passed).toBe(true);
+    expect(r.mcp_first).toBe(true);
+  });
+
+  it("a task without shell_ok still fails shell_first", () => {
+    const strict: EvalTask = { ...shellOk, shell_ok: undefined, forbidden_shell_patterns: ["\\bgrep\\b"] };
+    const r = gradeTranscript(bash, strict, { answer: "PadLedController.hpp" });
+    expect(r.passed).toBe(false);
+    expect(r.stumble.kind).toBe("shell_first");
+  });
+
+  it("the shipped scenarios: repos-git, code-search and architecture are shell_ok with no shell patterns; the overview ones are not", () => {
+    const tasks = loadTasks();
+    for (const t of tasks.filter((x) => ["repos-git", "code-search", "architecture"].includes(x.area ?? ""))) {
+      if (t.id.startsWith("repos-overview")) {
+        expect(t.shell_ok, t.id).toBeUndefined();
+        expect(t.expected_tools).toEqual(["crosspad_doctor"]);
+        expect(t.forbidden_shell_patterns, t.id).toEqual(["\\bls\\s+(-\\S+\\s+)?\\S*GIT\\b"]); // listing the git folder only guesses
+      } else {
+        expect(t.shell_ok, t.id).toBe(true);
+        expect(t.forbidden_shell_patterns, t.id).toBeUndefined();
+      }
+    }
+    expect(tasks.map((t) => t.id)).toEqual(expect.arrayContaining(["repos-overview", "repos-overview-pl"]));
   });
 });

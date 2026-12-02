@@ -6,6 +6,23 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- `crosspad_doctor` has a `repos` check: which CrossPad repos are cloned, which
+  are only checked out as a submodule of a cloned one (crosspad-core,
+  crosspad-gui usually) and which are missing, with how to get them. It is
+  always ok: most people need only some of the repos. `build_dirs` also names
+  the board `crosspad.local.json` remembers. `crosspad_repo_status` stays git
+  state and points at this check.
+
+### Changed
+
+- Eval: scenarios in the repos-git, code-search and architecture areas are
+  `shell_ok`: git and grep are a fine way to answer, so they pass on their answer
+  checks and outcomes alone, lose their shell patterns, and their expected tools
+  only feed the crosspad-first metric. New scenarios `repos-overview` and
+  `repos-overview-pl` expect `crosspad_doctor`.
+
 ## [11.0.0] — 2026-12-02
 
 **Upgrading.** Plugin users get 11.0.0 when they update the plugin once it is

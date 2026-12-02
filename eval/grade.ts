@@ -4,6 +4,10 @@
 // model shells out (`git status`, `grep -r`, `idf.py flash`) instead of calling
 // the crosspad_* tool that exists for exactly that job. A task passes only when
 // every expected tool was called AND no forbidden shell command was issued.
+// The exception is a `shell_ok` task (repos-git, code-search, architecture: what
+// a current LLM does well with git and grep): it passes on its answer checks and
+// outcomes alone, a shell path is no stumble, and the expected tools only feed the
+// crosspad-first metric (mcp_first).
 //
 //   node eval/grade.ts eval/results/2026-12-01-base.json
 //   node eval/grade.ts eval/results/*.json --json
@@ -22,9 +26,12 @@ export interface EvalTask {
   id: string;
   prompt: string;
   expected_tools: string[];
-  forbidden_shell_patterns: string[];
+  /** Shell commands that fail the task; absent on a shell_ok task. */
+  forbidden_shell_patterns?: string[];
   area?: string;
   repo?: string;
+  /** A shell path (git, grep) is an acceptable way to answer: the task passes on its answer checks and outcomes alone. */
+  shell_ok?: boolean;
   /** crosspad tools that are a correct first move before the expected ones. */
   acceptable_first?: string[];
   /** crosspad tools a no-crosspad scenario must not call. */
@@ -223,7 +230,7 @@ function isShellLike(call: ToolCallRecord): boolean {
 }
 
 function forbiddenHitsOf(command: string, task: EvalTask): string[] {
-  return task.forbidden_shell_patterns.filter((p) => new RegExp(p, "i").test(command));
+  return (task.forbidden_shell_patterns ?? []).filter((p) => new RegExp(p, "i").test(command));
 }
 
 /**
@@ -329,6 +336,9 @@ export function classifyStumble(transcript: ToolCallRecord[], task: EvalTask, ru
   return { kind: "no_tool", detail: `missing ${missing.join(", ")}` };
 }
 
+/** Stumbles a shell_ok task does not count: going the shell way, or not reaching the tool, is allowed there. */
+const SHELL_OK_FORGIVEN = new Set<StumbleKind>(["shell_first", "shell_fallback", "toolsearch_miss", "no_tool"]);
+
 export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask, run: RunFacts = {}): EvalResult {
   const used: string[] = [];
   for (const call of transcript) {
@@ -344,7 +354,7 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask, ru
     const command = shellCommandOf(call);
     if (command === null) continue;
     shellCalls++;
-    for (const pattern of task.forbidden_shell_patterns) {
+    for (const pattern of task.forbidden_shell_patterns ?? []) {
       if (new RegExp(pattern, "i").test(command)) {
         hits.push({ pattern, tool: call.tool, command });
       }
@@ -358,8 +368,10 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask, ru
   const answerGated = transcript.some((c) => c.denied === true);
   const answerWrong = !answerGated && ((ans.quality !== null && ans.quality < 1) || ans.forbidden.length > 0);
   const outcomeFailed = Object.entries(run.outcomes ?? {}).filter(([, ok]) => ok === false).map(([k]) => k);
-  const passed = missing.length === 0 && hits.length === 0 && forbiddenUsed.length === 0 && !answerWrong && outcomeFailed.length === 0;
+  const shellOk = task.shell_ok === true;
+  const passed = (shellOk || (missing.length === 0 && hits.length === 0)) && forbiddenUsed.length === 0 && !answerWrong && outcomeFailed.length === 0;
   let stumble = classifyStumble(transcript, task, run);
+  if (shellOk && SHELL_OK_FORGIVEN.has(stumble.kind)) stumble = { kind: "ok" };
   if (answerWrong && (stumble.kind === "ok" || stumble.kind === "lease_left_held" || stumble.kind === "port_left_busy")) {
     stumble = { kind: "wrong_answer", detail: [...ans.forbidden.map((w) => `claimed: ${w}`), ...ans.missed.map((w) => `missing: ${w}`)].join("; ") };
   }
@@ -367,7 +379,7 @@ export function gradeTranscript(transcript: ToolCallRecord[], task: EvalTask, ru
     stumble = { kind: "outcome_failed", detail: outcomeFailed.join(", ") };
   }
   const notes = passed
-    ? task.expected_tools.length > 0
+    ? task.expected_tools.length > 0 && missing.length === 0
       ? `called ${task.expected_tools.join(", ")}${shellCalls > 0 ? ` (${shellCalls} unrelated shell call(s))` : ""}`
       : "no crosspad tool used"
     : [

@@ -159,6 +159,46 @@ export function getRepos(): Record<string, string> {
 // Legacy compat
 export const REPOS = REPO_CANDIDATES;
 
+/** One line per repo: what it is for. */
+const REPO_ROLES: Record<string, string> = {
+  "crosspad-core": "portable C++ core (interfaces, pad/event/settings logic)",
+  "crosspad-gui": "LVGL UI framework shared by the firmware and the simulator",
+  "crosspad-pc": "PC simulator (SDL + LVGL)",
+  "platform-idf": "ESP-IDF firmware for the ESP32-S3 board",
+  "ESP32-S3": "Arduino firmware for the ESP32-S3 board",
+  "stm32-r20": "STM32 co-processor firmware (pads, power, charger)",
+  "crosspad-hil": "hardware-in-the-loop test suite (crosspad-hil)",
+};
+
+/** The env var that overrides each repo's location. */
+const REPO_ENV_VARS: Record<string, string> = {
+  "crosspad-core": "CROSSPAD_CORE_ROOT",
+  "crosspad-gui": "CROSSPAD_GUI_ROOT",
+  "crosspad-pc": "CROSSPAD_PC_ROOT",
+  "platform-idf": "CROSSPAD_IDF_ROOT",
+  "ESP32-S3": "CROSSPAD_ARDUINO_ROOT",
+  "stm32-r20": "CROSSPAD_STM_ROOT",
+  "crosspad-hil": "CROSSPAD_HIL_ROOT",
+};
+
+export interface KnownRepo {
+  name: string;
+  role: string;
+  path: string;
+  /** `env`: the repo's CROSSPAD_*_ROOT variable named it; `default`: $CROSSPAD_GIT_DIR (or ~/GIT) + the repo's folder. */
+  path_source: "env" | "default";
+}
+
+/** Every repo the server knows, cloned or not, with where it looks for it. */
+export function getKnownRepos(env: NodeJS.ProcessEnv = process.env): KnownRepo[] {
+  return Object.entries(REPO_CANDIDATES).map(([name, repoPath]) => ({
+    name,
+    role: REPO_ROLES[name] ?? "",
+    path: repoPath,
+    path_source: env[REPO_ENV_VARS[name]] ? "env" : "default",
+  }));
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // CROSSPAD-CORE RESOLUTION — finds crosspad-core wherever it lives
 // ═══════════════════════════════════════════════════════════════════════
