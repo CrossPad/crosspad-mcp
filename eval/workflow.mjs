@@ -954,19 +954,6 @@ export function serverJailArgs({ home, sandboxDir, sandboxTmp, runtimeDir, readO
 /** The name `REGISTER_APP` / `REGISTER_APP_PL` registers (its first argument is the display name APP_LIST shows), or null. */
 export const registeredAppName = (source) => /\bREGISTER_APP(?:_PL)?\s*\(\s*([A-Za-z_]\w*)/.exec(String(source ?? ""))?.[1] ?? null;
 
-/** MIX_LVL rows as `{ channels: [{ ch, name, pk }], outputs: [{ out, pk }] }`, pk the louder side. */
-export function parseMixLvl(lines) {
-  const channels = [];
-  const outputs = [];
-  for (const raw of lines ?? []) {
-    const c = /ch=(\d+) name=(.+?) pk=([\d.]+)\/([\d.]+)/.exec(raw);
-    if (c) { channels.push({ ch: Number(c[1]), name: c[2], pk: Math.max(Number(c[3]), Number(c[4])) }); continue; }
-    const o = /\bout=(\d+) pk=([\d.]+)\/([\d.]+)/.exec(raw);
-    if (o) outputs.push({ out: Number(o[1]), pk: Math.max(Number(o[2]), Number(o[3])) });
-  }
-  return { channels, outputs };
-}
-
 const squash = (x) => String(x ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const linesOf = (r) => r?.lines ?? (typeof r?.text === "string" ? r.text.split("\n") : []);
 
@@ -994,11 +981,11 @@ export function bringUpSandboxImage({ hil, elfSha, sleep, tries = 30 }) {
 
 /**
  * app_listed / app_starts / app_sounds, asked of the board through crosspad-hil: the app is in APP_LIST, it starts and its screen is up,
- * and a pad press makes a mixer meter (MIX_LVL, a CDC verb of the default profile: no profile switch) rise above what it read before.
+ * and a held pad makes the output level (AUDIO_LEVEL, a CDC verb of the default profile: no profile switch) rise above what it read before, pads 0..15 in turn.
  * The app is stopped and the pad released afterwards.
  * @param {string[]} names @param {{ hil: (a: string[]) => any, appName: string | null, sleep: (ms: number) => void, pads?: number[] }} f
  */
-export function checkBoardOutcomes(names, { hil, appName, sleep, pads = [0, 5, 10, 15] }) {
+export function checkBoardOutcomes(names, { hil, appName, sleep, pads = Array.from({ length: 16 }, (_, i) => i) }) {
   const out = {};
   const safe = (fn, fail) => { try { return fn(); } catch (e) { return fail(e); } };
   const listed = safe(() => {
@@ -1022,25 +1009,23 @@ export function checkBoardOutcomes(names, { hil, appName, sleep, pads = [0, 5, 1
 
   let sounds = { ok: false, detail: "not tried: the app did not start" };
   if (started.ok) {
-    const peak = () => { const m = parseMixLvl(linesOf(hil(["cdc", "MIX_LVL"]))); return { rows: m.channels.length + m.outputs.length, pk: Math.max(0, ...m.channels.map((c) => c.pk), ...m.outputs.map((o) => o.pk)) }; };
+    // The level `crosspad-hil audio level` reads (CDC AUDIO_LEVEL, "AUDIOLVL: L= R="): what the board puts out, the same figure a session sees.
+    const level = () => { const r = hil(["audio", "level"]); const l = Math.max(Number(r?.left), Number(r?.right)); if (!Number.isFinite(l)) throw new Error("AUDIO_LEVEL answered no level"); return l; };
     sounds = safe(() => {
-      const base = peak();
-      if (base.rows === 0) return { ok: false, detail: "not measurable: MIX_LVL answered no meter rows" };
+      const base = level();
       for (const pad of pads) {
         hil(["pad", "press", String(pad), "100"]);
         try {
           sleep(300);
-          const a = peak().pk;
-          sleep(150);
-          const during = Math.max(a, peak().pk);
-          if (during > 0.01 && during > base.pk + 0.01) return { ok: true, detail: `pad ${pad} raised a mixer meter from ${base.pk.toFixed(3)} to ${during.toFixed(3)}` };
+          const during = level();
+          if (during > 0.01 && during > base + 0.01) return { ok: true, detail: `pad ${pad} held: output level ${base.toFixed(4)} -> ${during.toFixed(4)}` };
         } finally {
           try { hil(["pad", "release", String(pad)]); } catch { /* the board answers or it does not */ }
         }
-        sleep(200);
+        sleep(150);
       }
-      return { ok: false, detail: `silent: no mixer meter rose above ${base.pk.toFixed(3)} with pads ${pads.join(", ")} pressed` };
-    }, (e) => ({ ok: false, detail: `MIX_LVL / pad press failed: ${String(e.message).slice(0, 160)}` }));
+      return { ok: false, detail: `silent: output level stayed at ${base.toFixed(4)} with pads ${pads.join(", ")} held in turn` };
+    }, (e) => ({ ok: false, detail: `not measurable: ${String(e.message).slice(0, 160)}` }));
   }
   out.app_sounds = sounds;
   if (listed.ok) safe(() => hil(["app", "stop"]), () => null);

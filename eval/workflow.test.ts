@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   appIdFor, bashDecision, checkOutcomes, createSandbox, deleteEvalRepos, fillPrompt, hilPassed, insideSandbox, isEvalSlug, isEvalUrl,
-  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, gitHardeningEnv, originUrl, checkBoardOutcomes, bringUpSandboxImage, registeredAppName, parseMixLvl, serverJailArgs, JAIL_SECRET_DIR, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
+  needsGithub, tokenFileProblem, botIdentity, botProblem, botGitConfig, botSessionEnv, staleEvalRepos, gitHardeningEnv, originUrl, checkBoardOutcomes, bringUpSandboxImage, registeredAppName, serverJailArgs, JAIL_SECRET_DIR, NETWORK_ALLOW, sandboxProblems, sandboxSettings, ghNotFound, isSandboxPath, parseGitmodules, removeSandbox, repoNameFor, restoreBoard, splitCommand, workflowDecision, workflowToolDecision,
 } from "./workflow.mjs";
 
 const OWNER = "some-owner";
@@ -768,7 +768,6 @@ describe("the server's jail", () => {
 
 describe("the board outcomes (a fake crosspad-hil)", () => {
   const SHA = "a".repeat(64);
-  const mix = (ch: number, out: number) => ({ lines: [`MIXLVL: ch=0 name=Sampler pk=0.0000/0.0000 vol=1.00 trim=1.00 mute=0 route=11`, `MIXLVL: ch=5 name=EvalDemo pk=${ch.toFixed(4)}/${ch.toFixed(4)} vol=1.00 trim=1.00 mute=0 route=11`, `MIXLVL: out=0 pk=${out.toFixed(4)}/0.0000 vol=1.00 mute=0 lim=1.000 ceil=1.000`, "MIXLVL: end"] });
   /** A board whose app list, running app and mixer meters are what the test says. */
   function board(o: { apps?: string[]; startFails?: boolean; sounds?: boolean; soundOnPad?: number; noMix?: boolean; uiShows?: boolean } = {}) {
     const st = { running: null as string | null, pressed: new Set<number>(), log: [] as string[] };
@@ -781,10 +780,10 @@ describe("the board outcomes (a fake crosspad-hil)", () => {
       if (a === "ui" && b === "snapshot") return { apps: { list: ["Eval Demo"] }, ui: o.uiShows === false ? "Home" : `screen: ${st.running}` };
       if (a === "pad" && b === "press") { st.pressed.add(Number(c)); return { ok: true }; }
       if (a === "pad" && b === "release") { st.pressed.delete(Number(c)); return { ok: true }; }
-      if (a === "cdc" && b === "MIX_LVL") {
-        if (o.noMix) return { lines: [] };
+      if (a === "audio" && b === "level") {
+        if (o.noMix) throw new Error("AUDIO_LEVEL: no reply");
         const on = o.sounds !== false && [...st.pressed].some((p) => o.soundOnPad === undefined || p === o.soundOnPad);
-        return mix(on ? 0.4 : 0, on ? 0.3 : 0);
+        return { left: on ? 0.2665 : 0, right: on ? 0.2665 : 0, amp: true, allowed: true };
       }
       throw new Error(`unexpected ${args.join(" ")}`);
     };
@@ -796,13 +795,6 @@ describe("the board outcomes (a fake crosspad-hil)", () => {
     expect(registeredAppName("REGISTER_APP_PL(EvalDemo, nullptr, \"a.png\", c, d, nullptr, nullptr, nullptr, 0, \"EvalDemo\")")).toBe("EvalDemo");
     expect(registeredAppName("  REGISTER_APP(MyApp,\n nullptr)")).toBe("MyApp");
     expect(registeredAppName("// nothing")).toBeNull();
-  });
-  it("parses MIX_LVL rows", () => {
-    const p = parseMixLvl(mix(0.25, 0.1).lines);
-    expect(p.channels.map((c) => c.name)).toEqual(["Sampler", "EvalDemo"]);
-    expect(p.channels[1].pk).toBeCloseTo(0.25);
-    expect(p.outputs[0].pk).toBeCloseTo(0.1);
-    expect(parseMixLvl([]).channels).toEqual([]);
   });
   it("listed, started and sounding: all three pass, the app is stopped and the pad released after", () => {
     const b = board();
@@ -833,21 +825,23 @@ describe("the board outcomes (a fake crosspad-hil)", () => {
   it("running by APP_LIST but not on the screen is not started", () => {
     expect(run(board({ uiShows: false })).app_starts.ok).toBe(false);
   });
-  it("silent pads: app_sounds fails and says which pads were tried; a pad that sounds later in the list still passes", () => {
-    expect(run(board({ sounds: false })).app_sounds.detail).toMatch(/silent.*pads 0, 5, 10, 15/);
-    const b = board({ soundOnPad: 10 });
+  it("silent pads: app_sounds fails and says which pads were tried; the first pad that sounds ends the search (the pad and the level are reported)", () => {
+    expect(run(board({ sounds: false })).app_sounds.detail).toMatch(/silent.*pads 0, 1, 2.*15 held/);
+    const b = board({ soundOnPad: 4 });
     const r = run(b);
     expect(r.app_sounds.ok).toBe(true);
-    expect(r.app_sounds.detail).toMatch(/pad 10/);
+    expect(r.app_sounds.detail).toMatch(/pad 4 held: output level 0\.0000 -> 0\.2665/);
+    expect(b.st.log.filter((l) => l.startsWith("pad press")).length).toBe(5);
+    expect(b.st.pressed.size).toBe(0);
   });
-  it("no meter rows at all is 'not measurable', not a pass", () => {
+  it("the level verb answering nothing is 'not measurable', not a pass", () => {
     const r = run(board({ noMix: true }));
     expect(r.app_sounds.ok).toBe(false);
     expect(r.app_sounds.detail).toMatch(/not measurable/);
   });
   it("a meter that was already loud before the press proves nothing", () => {
     const b = board();
-    const hil = (args: string[]) => (args[0] === "cdc" && args[1] === "MIX_LVL" ? mix(0.5, 0.5) : b.hil(args));
+    const hil = (args: string[]) => (args[0] === "audio" ? { left: 0.5, right: 0.5 } : b.hil(args));
     expect(checkBoardOutcomes(["app_listed", "app_starts", "app_sounds"], { hil, appName: "Eval Demo", sleep: () => {} }).app_sounds.ok).toBe(false);
   });
 
