@@ -44,7 +44,7 @@ describe("release metadata", () => {
     const firstHeading = changelog
       .split("\n")
       .find((l) => l.startsWith("## [") && !l.startsWith("## [Unreleased]"));
-    expect(firstHeading).toBe("## [11.0.0] — 2026-11-30");
+    expect(firstHeading).toBe("## [11.0.0] — 2026-12-02");
     expect(changelog).toContain("crosspad-hil");
   });
 });
