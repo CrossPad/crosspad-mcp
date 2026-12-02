@@ -1,79 +1,31 @@
-# Tool cheat-sheet — grouped by task
+# Which tool for which task
 
-28 tools. All return `{ success, ...data, error? }`; failures also set `isError: true`.
-Read-only tools (status/search/list) skip client confirmation prompts; destructive
-ones (commit, flash, clean build, apps_install) trigger one.
+54 tools, all listed from the start (nothing to enable). Every tool, with what
+it needs and its safety tier, generated from the server itself:
+[the tool reference](../../../docs/USAGE.md#tools); each tool's parameters and a
+valid call: [the per-tool reference](../../../docs/TOOLS.md). This page only routes.
 
-## Shared bench — claim before touching the board
-| Tool | Use |
-|------|-----|
-| `crosspad_bench_claim` | `holder` (your session name), `purpose`, `ttl_min?` → `granted`, or the holder + ETA + your queue `position` |
-| `crosspad_bench_release` | `firmware_left` (what is on the board now) → next in queue gets it |
-| `crosspad_bench_status` | Holder, queue, firmware left on the board, history |
+| Task | Start with | Then |
+|---|---|---|
+| Is anything set up? | `crosspad_doctor` | each failed check carries its `fix` |
+| Which board, which USB mode? | `crosspad_devices` | `crosspad_usb_mode` to switch profile |
+| Touching a shared board | `crosspad_bench_claim` | `crosspad_bench_release` with `firmware_left` when done |
+| Firmware change on the board | `crosspad_workflow recipe=verify_change` (`dry_run=true` first) | one task: bench, build, OTA, trial boot + `APP_SHA`, smoke, release; by hand: `crosspad_build platform=idf`, `crosspad_flash target=esp`, wait for FW_SLOTS `confirmed`, `crosspad_hil_run scenario=smoke` |
+| A new app, or one from the registry | `crosspad_workflow recipe=new_app` / `install_app` | the result's `steps`; then flash and `crosspad_ui action=start_app` |
+| Which tool for this? | `crosspad_guide task="..."` | the entry's `use`, `avoid` and `not_possible` |
+| STM32 firmware | `crosspad_build platform=stm` | `crosspad_flash target=stm method=swd\|dfu`; `crosspad_trace` for live variables (the `swd-tracer` skill) |
+| State of the board at a glance | `crosspad_snapshot` | `crosspad_cdc` for one command, `crosspad_ui` to drive the screen |
+| Boot log, panic | `crosspad_console` | `crosspad_diagnose_crash` |
+| Does it sound right? | `crosspad_stimulus` / `crosspad_capture` | `crosspad_analyze` |
+| Simulator | `crosspad_check` → `crosspad_build platform=pc` → `crosspad_run` | `crosspad_screenshot`, `crosspad_input`, `crosspad_stats`; `crosspad_kill` when done |
+| Unit tests (crosspad-pc) | `crosspad_test_run` | |
+| Where is it in the code? | `crosspad_search_symbols`, `crosspad_docs_search` | `crosspad_symbol` (clangd), `crosspad_architecture` |
+| Repos and submodules | `crosspad_repo_status`, `crosspad_repo_diff` | `crosspad_submodule_update`, `crosspad_commit` (never pushes) |
+| Apps from the registry | `crosspad_apps action=list` | `action=install\|update\|remove\|sync` |
+| A long job | the task it returned | `crosspad_task action=wait\|status\|cancel` |
 
-Board-touching tools refuse with `BENCH_BUSY` while another session holds the
-board. CLI and scripts: `crosspad-hil bench claim|release|status --holder NAME`
-(or `CROSSPAD_BENCH_HOLDER`).
-
-## Build & flash
-| Tool | Use |
-|------|-----|
-| `crosspad_build` | Build `platform: pc\|idf` (`mode`, `build_type` for PC) |
-| `crosspad_run` | Launch built simulator (`platform: pc`) → PID + TCP readiness |
-| `crosspad_kill` | Stop running simulator (`platform: pc`) |
-| `crosspad_check` | Health check (`platform: pc`): stale exe, new sources, drift |
-| `crosspad_flash` | Flash firmware (`transport: uart\|ota`, `port?`, `firmware_path?`) |
-| `crosspad_log` | Capture logs (`target: pc\|idf`) |
-| `crosspad_devices` | List USB serial devices, flag CrossPads |
-| `crosspad_trace` | Real-time SWD variable trace (STM32) — see the `swd-tracer` skill |
-
-## Tests
-| Tool | Use |
-|------|-----|
-| `crosspad_test_run` | Build + run Catch2 suite (`filter`, `list_only`) |
-
-## Simulator interaction
-| Tool | Use |
-|------|-----|
-| `crosspad_screenshot` | PNG screenshot (`return_inline` for base64) |
-| `crosspad_input` | Input events (`action`: pad_press/release, encoder_*, click, key) |
-| `crosspad_midi` | MIDI events (`type`: note_on/off, cc, program_change) |
-| `crosspad_stats` | Runtime state: pads, capabilities, heap, apps |
-| `crosspad_settings_get` / `crosspad_settings_set` | Read/write settings |
-
-## Git / repos
-| Tool | Use |
-|------|-----|
-| `crosspad_repo_status` | git status across all detected repos |
-| `crosspad_repo_diff` | Submodule drift (crosspad-pc / platform-idf) |
-| `crosspad_submodule_update` | Update submodule to `origin/<branch>` + stage |
-| `crosspad_commit` | Commit staged changes (refuses on conflicts; never pushes) |
-
-## Code search
-| Tool | Use |
-|------|-----|
-| `crosspad_search_symbols` | Find class/function/macro/enum/typedef defs |
-| `crosspad_list_interfaces` | List crosspad-core interfaces |
-| `crosspad_interface_implementations` | Find implementations of an interface |
-| `crosspad_capabilities` | Capability flags + per-platform sets |
-| `crosspad_list_apps_source` | Apps registered via `REGISTER_APP()` |
-
-## App package manager
-| Tool | Use |
-|------|-----|
-| `crosspad_apps_list` | Apps from registry + where installed |
-| `crosspad_apps_install` | Install app as submodule (`platform`, `app_name`, `ref`, `force`) |
-| `crosspad_apps_remove` | Remove installed app submodule |
-| `crosspad_apps_update` | Update one (`app_name`) or all (`update_all`) |
-| `crosspad_apps_sync` | Rebuild manifest from disk |
-
-## Resources (loadable without a tool call)
-| URI | Use |
-|-----|-----|
-| `crosspad://workspace` | Detected repos, branches, HEADs, dirty counts, sim status |
-| `crosspad://apps/registry/<platform>` | Raw `app-registry.json` per platform |
-| `crosspad://apps/installed/<platform>` | Raw installed `apps.json` per platform |
-| `crosspad://symbols/{repo}/{symbol}` | Resolve one symbol in `<repo>` (or `all`) |
-
-> v8 note: platform/transport is an arg, not part of the tool name
-> (e.g. `crosspad_build platform=pc`, not `crosspad_build_pc`).
+A result's `next` names the usual follow-up call. A flash, a bootloader/DFU
+request or a trace write/call is confirmed first: by a form where the client
+shows one, otherwise the call answers `outcome: "confirmation_required"` and
+its token goes to `crosspad_confirm`. `CANCELLED_BY_USER` is a person's no: do
+not retry it.

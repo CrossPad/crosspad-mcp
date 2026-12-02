@@ -2,13 +2,11 @@
 // fallback for clients without the tasks capability (spec §3.1/§3.5). Same
 // registry, same handles, same states as the SDK task path.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { jsonResponse, errorResult, type ToolResult } from "../tool-result.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 
 const TOOL = "crosspad_task";
 
@@ -19,7 +17,7 @@ const TaskId = z.string().regex(/^task_\d+$/, "task handle looks like task_<n>")
 // bare discriminatedUnion here would list `crosspad_task` with no parameters at
 // all. The shape is advertised; the union below still does the real validation.
 const InputShape = {
-  action: z.enum(["status", "wait", "cancel", "list"]).describe("status: one task; wait: block until it finishes; cancel: stop it; list: every task this session"),
+  action: z.enum(["status", "wait", "cancel", "list"]).describe("status: one task; wait: block until it finishes; cancel: stop it; list: every task of this server process"),
   task: TaskId.optional().describe("Task handle (task_<n>). Required for status, wait and cancel; ignored by list"),
   timeout_ms: z.number().int().min(0).max(600_000).default(30_000).describe("wait only: how long to block before returning the current status (max 600000)"),
 };
@@ -51,6 +49,7 @@ const JobStatusOut = z.object({
 });
 
 const OutputSchema = z.object({
+  ...CONFIRMATION_OUTPUT,
   success: z.boolean(),
   task: JobStatusOut.optional(),
   tasks: z.array(JobStatusOut).optional(),
@@ -62,7 +61,7 @@ export function registerTaskTool(server: McpServer, ctx: ToolContext): Registere
   return server.registerTool(
     TOOL,
     {
-      description: "Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). Task handles are task_<n>; results are kept 1 h after completion. Use this when your client does not support the MCP tasks capability.",
+      description: "Poll, wait on, cancel or list long-running crosspad tasks (build, flash, hil_run, capture, stimulus, submodule_update). Handles are task_<n>; results are kept 1 h after completion. Tasks belong to the server process: over HTTP every caller with the token sees and can cancel every task. For clients without the MCP tasks capability, and for any handle another tool returned.",
       inputSchema: InputShape,
       outputSchema: OutputSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -84,15 +83,17 @@ export function registerTaskTool(server: McpServer, ctx: ToolContext): Registere
       if (decision === "confirm") {
         const c = await requireConfirmation(
           server,
-          extra as RequestHandlerExtra<ServerRequest, ServerNotification>,
+          extra as ServerContext,
           TOOL,
           argRec,
           `${TOOL} ${input.action}${input.action === "list" ? "" : " " + input.task}`,
         );
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") {
           return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: "confirmation declined" } });
         }
+        if (c.status !== "approved") return confirmationUnresolved(TOOL) as ToolResult;
       }
       try {
         switch (input.action) {

@@ -26,7 +26,7 @@ for a global install, or `<crosspad-mcp>/skills/crosspad/scripts/` in the repo/p
 
 ```
                         ┌─────────────────────────┐
-   you (LLM session) ── │   crosspad-mcp server   │ ── 28 tools + resources
+   you (LLM session) ── │   crosspad-mcp server   │ ── 54 tools + resources
                         └────────────┬────────────┘
                                      │ resolves repos from CROSSPAD_*_ROOT
         ┌──────────────┬─────────────┼─────────────┬───────────────┐
@@ -41,7 +41,7 @@ for a global install, or `<crosspad-mcp>/skills/crosspad/scripts/` in the repo/p
 
 | Goal | Open |
 |------|------|
-| Install / configure the crosspad-mcp server (Node, env vars, `.mcp.json`, Desktop) | `reference/install.md` — or run `scripts/setup.sh` for assisted install |
+| Install / configure the crosspad-mcp server for Claude Code, Codex, Antigravity or T3 Code (Node, `.mcp.json`, Desktop) | `reference/install.md`, or `scripts/setup.sh --client claude\|codex\|antigravity\|t3` for assisted install; every env var and flag: `docs/USAGE.md` in the crosspad-mcp package |
 | Understand the repos and what lives where | `reference/repos.md` |
 | Why the ecosystem is shaped this way — design principles, where code belongs | `reference/philosophy.md` |
 | I'm a **user** of the MCP/firmware (build sim, flash, manage apps, drive sim) | `reference/role-user.md` |
@@ -62,3 +62,10 @@ for a global install, or `<crosspad-mcp>/skills/crosspad/scripts/` in the repo/p
   they resolve repos dynamically and return structured errors. See `reference/tools.md`.
 - Only repos that exist on disk appear in tool results; missing repos are silent.
   If a tool says a repo is undetected, see `reference/install.md` env vars.
+- Every tool is listed from the start; there is nothing to enable. If one is missing
+  from your list, the server was started with `--toolsets` / `CROSSPAD_TOOLSETS` or
+  `--read-only` (or the client caps its tool list: see `reference/install.md`).
+- A flash, a bootloader/DFU request or a trace write/call is confirmed before it runs:
+  by a form where the client shows one, otherwise the call answers
+  `outcome: "confirmation_required"` and you pass its one-time token to
+  `crosspad_confirm`. A `CANCELLED_BY_USER` means the person said no: do not retry.

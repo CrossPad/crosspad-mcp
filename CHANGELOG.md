@@ -6,21 +6,81 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
-### Fixed
-- **The Claude Code plugin starts its server.** Its `.mcp.json` ran
-  `dist/index.js` from the plugin's checkout, which has no `dist/` (built
-  files are not in git), so the plugin brought skills and no tools.
-  `plugin/launch.mjs` now installs the plugin's version of
-  `crosspad-mcp-server` from npm into `~/.local/crosspad-mcp` on first start
-  (npm's output on stderr, stdout stays the MCP channel) and starts it. It
-  fills in `CROSSPAD_IDF_ROOT` from the project Claude was opened in when that
-  is a platform-idf checkout (or `idf_root` in the user config), `IDF_PATH`
-  from `idf_path`, and crosspad-hil's python from `<idf_root>/.venv` (the
-  configured checkout only: an opened project's `.venv` is never run). npm
-  runs from its own `npm-cli.js` without a shell, so an `npm.cmd` in the
-  project cannot stand in for it on Windows.
+## [11.0.0] — 2026-12-02
+
+**Upgrading.** Plugin users get 11.0.0 when they update the plugin once it is
+released: the plugin installs the server package of its own version from npm on
+first start. Nothing to configure, but Node >= 20 is needed. Manual installs
+(Claude Code `claude mcp add`, Codex, Antigravity, T3 Code): update the package
+or checkout and rebuild; the config entry stays the same. Anyone who started the
+server with `--toolsets` or told an agent to call `crosspad_toolsets`: see the
+first item below.
+
+### Breaking
+- **`crosspad_toolsets` is gone and every tool is listed from the start (54).**
+  There is nothing to enable. `--toolsets a,b` / `CROSSPAD_TOOLSETS` still
+  narrow the list, at startup only, and `--read-only` still hides every
+  non-read tool. Clients that load tool schemas on demand find every tool.
+  Drop any `crosspad_toolsets` call from your prompts
+  and scripts.
+- **The confirmation field in results is `outcome: "confirmation_required"`**
+  (was `resultType`, a name the MCP protocol now uses itself). Anything that
+  reads `resultType` must read `outcome`.
+- **Node >= 20** (was 18). Install Node 20 or newer; 18 is no longer supported
+  by the MCP SDK the server uses.
+- **An unknown tool name is answered with a protocol error** instead of an
+  `isError` result (behaviour of MCP SDK v2). A client or script that looked
+  for `isError` on a misspelled or filtered-out tool name must now handle a
+  protocol error (JSON-RPC error, "Tool ... not found"); a tool the startup
+  filter left out is reported the same way.
+- **The HTTP transport has no sessions any more** (no `Mcp-Session-Id`); every
+  request stands alone. A client must not expect or send `Mcp-Session-Id`; a
+  2025-era HTTP client that relied on server-initiated messages (a confirmation
+  form) gets the one-time token instead.
+- **`setup.sh` exits 1 when a `crosspad` server is already registered**, for
+  Claude Code too (it used to exit 0). It still changes nothing; remove the
+  entry yourself and re-run.
+- **`next` in results is always an array of strings.** `crosspad_apps` and the
+  legacy `crosspad_apps_install`, `crosspad_apps_remove`, `crosspad_apps_update`
+  and `crosspad_apps_sync` returned `next` as one string (the
+  `idf.py ... fullclean` reminder after an install, remove or update); it is
+  now `["..."]`, the same field the follow-up hints use. A consumer that read `next` as text must read `next[0]`.
 
 ### Changed
+- **MCP TypeScript SDK v2** (`@modelcontextprotocol/server`), MCP spec
+  2026-07-28. Clients that open with the 2025 handshake (Codex CLI today) are
+  still served, over stdio and over HTTP.
+- **Danger-tier confirmation** (flash, bootloader/DFU, trace write/call): on a
+  2026-07-28 connection the person gets a form through the protocol's
+  multi-round-trip mechanism where the client shows one, over HTTP too. Observed
+  on 2026-11-30: Claude Code (2.1.332) shows the form; Antigravity CLI (1.5.20)
+  and headless runs cancel it instantly and get the token. An approval is
+  bound to the exact arguments, single-use, and expires after 120 s. A decline
+  or cancel that arrives faster than a person can read is not taken as a
+  person's answer; the one-time token for `crosspad_confirm` is offered
+  instead. On the 2025 handshake the behaviour is as before. `CROSSPAD_MCP_CONFIRM=form|token` is
+  documented. The form leads with what is approved, in a first line of at most
+  100 characters (the action, the file or address, the board), and the details
+  follow; a client that cuts the text no longer cuts the part that says what is
+  flashed. The form defaults to "no": its field declares `default: false`, so a
+  client that pre-fills from the schema pre-selects the safe answer, and an
+  accept without the field is not an approval.
+- **Server instructions shortened to fit clients' limits.** Claude Code cuts a
+  server's instructions at 4,096 characters (its MCP documentation); 10.3.0's
+  were 4,553, so their end, the confirmation/safety paragraph, did not reach
+  the model. They are now under 2,000, and one paragraph names the tool to
+  reach for instead of each common shell command (idf.py, bench.py,
+  crosspad-hil, a serial port, git status, grep). Every tool description now
+  leads with what the tool does; `crosspad_devices`, `crosspad_doctor`,
+  `crosspad_repo_status`, `crosspad_search_symbols`, `crosspad_architecture` and
+  `crosspad_docs_search` ask Claude Code to load them upfront. Measured with the
+  tool-choice eval: a deferred tool cannot be called in a session's first turn,
+  so sessions ran grep or git beside the search that would have loaded it.
+- **Log lines of long-running tools are no longer sent as logging
+  notifications** (deprecated in the protocol): the tools send progress
+  notifications when the caller asked for progress, and the apps tools return
+  the last 40 lines of their log in the result (`log_tail`).
+- **List results carry cache hints.**
 - **License: GPL-3.0-or-later** (was MIT), like the rest of CrossPad.
   Releases up to 10.3.0 stay MIT.
 - **Simulator tools address one instance by its control port.** `crosspad_run`,
@@ -34,6 +94,27 @@ All notable changes to crosspad-mcp-server. Format follows
   bind exits instead of running un-drivable.
 
 ### Added
+- **`crosspad_workflow`: recipes the server executes, as one task.** `verify_change` claims the bench, builds, OTA flashes, waits out the trial boot (the running slot `confirmed` and `APP_SHA` equal to the sha256 of the built `CrossPad.elf`: the trap where a scenario resets the board inside the window and the old image comes back), runs the scenarios (default `smoke`; exit 2 is reported as a setup problem, not a verdict) and releases the bench whatever happened, with `firmware_left`. It asks once, at call time, through the same confirmation as `crosspad_flash` (danger tier; `dry_run` lists the steps and the preflight and is read-only). `new_app {id, name, visibility?}` (with `visibility` private or public it creates a GitHub repository and pushes the template there: danger tier, one confirmation naming owner, repo and visibility; local is the default) runs `idf.py app-new`, checks the registered name is at most 31 characters (`APP_START` reads `%31s`) and does fullclean + build; `install_app {app_name, ref?}` installs a registry app, checks `apps.json` and builds (mutate-host). `recipe=list` shows each recipe's steps and parameters; a parameter a recipe does not know is refused, never dropped. Each step is `{step, ok, evidence, ms}`; the first failed gate stops the run.
+- **`crosspad_guide {task}`**: which tool or recipe a task wants, which ones to avoid and why, and what is not possible, from a table in code (platforms, flash transports, the trial boot, deferred tool schemas, the 31-character app name, BLE has no OTA ...), English and Polish phrasings.
+- A good idf build now suggests `crosspad_workflow recipe=verify_change` first; an ESP flash points at the trial boot and the recipe. Both new tools load upfront (`anthropic/alwaysLoad`). The eval has `recipe-verify-change`, `recipe-new-app` and `recipe-install-app`; `multi-build-flash-verify` accepts the recipe, and the live-board hook allows `crosspad_workflow` only as `recipe=list` or `dry_run`.
+- **A link to the tool's documentation on every tool and every result.** Each tool in `tools/list` carries `_meta["crosspad.app/docs"]` and the server names the reference page as its `websiteUrl`. An ordinary result carries the link in `_meta` only (no tokens spent); an error or a confirmation also carries it as a `docs` field (the text stays pure JSON), the confirmation form ends with a `Docs:` line, and the update notice links the release notes.
+- **A per-tool reference**, `docs/TOOLS.md`: each tool's parameters, what it asks first, what it returns and one valid call, generated from the server's own tool list and linked from the catalog.
+- **A daily update check.** The server asks npm once a day, in the background,
+  whether a newer `crosspad-mcp-server` exists (one GET for the latest version
+  number, nothing about you or your project; silent offline). `crosspad_doctor`
+  shows `update`, and the first successful tool result of a run carries a
+  `notice` telling the agent to tell you, with the command for how this copy was
+  installed (plugin, npm prefix or global, git checkout). It never installs
+  anything. `CROSSPAD_MCP_UPDATE_CHECK=0` turns it off.
+- **`--http-allowed-host <name>` / `CROSSPAD_MCP_ALLOWED_HOSTS`** let the HTTP
+  transport sit behind a TLS-terminating proxy or tunnel. Requests with a
+  foreign `Origin` are refused. README has a "Transport" section.
+- **Install paths for Codex CLI, Antigravity and T3 Code:**
+  `setup.sh --client claude|codex|antigravity|t3 [--skills-only]`, skills
+  linked into `~/.agents/skills`, and `doctor.sh` reports a server configured
+  twice. `skills/crosspad/reference/install.md` has a section per client.
+- **`eval/run.mjs`**, a headless runner for the tool-choice eval (every tool
+  call is denied by construction).
 - **`crosspad-trace`** — the SWD tracer without an MCP client. Runs the trace
   doctor, starts the trace and its dashboard on :7373 and opens the browser;
   Ctrl+C stops the daemon and frees the probe. When a tracer dashboard already
@@ -56,11 +137,51 @@ All notable changes to crosspad-mcp-server. Format follows
   to claim before any hardware call.
 - `crosspad_input action=drag` (x1,y1,x2,y2, space, ms, steps, rest_ms) and
   `crosspad_stats view=top_bar` expose the simulator's `drag` and `top_bar` verbs.
+- **Results suggest the next call (`next`).** A successful result can now carry
+  `next`: at most two one-line suggestions for what to call after it, in the
+  structured content and the text block alike. A board in the audio USB profile
+  gets the call that brings back the CDC profile, a finished build the flash
+  or run that follows it, an ESP flash the smoke run, a running trace
+  `crosspad_trace action=read`. They are suggestions, never run for you; errors
+  and confirmations carry none. Every tool's output schema declares `next` (and
+  a `notice` field later releases use), which adds about 6 kB to `tools/list`.
 
 ### Fixed
-- **Danger-tier confirmations work in Claude Code.** Claude Code declares MCP
-  elicitation and answers every form with `decline` at once, without showing
-  it: `crosspad_flash` and `crosspad_trace write` came back "declined by the
+- **A session that ends mid-run no longer leaves the board busy.** When the server's stdin closes, or it gets SIGTERM/SIGINT or its HTTP server closes, it cancels every job still working (a HIL scenario is stopped through the daemon's `task.cancel`) and releases the bench lease it claimed (`firmware_left: "unchanged (session ended)"`), bounded to 5 s; the eval's board check waits up to 5 min for a busy port.
+- **Smaller truths.** The flash confirmation lists its details one fact a line (Version, File, the full SHA-256, Device or Probe, Transport, each warning), so a client that cuts a long line no longer hides the version; an STM32 approval is bound to the ST-Link it named; a `next` hint never names a tool the server does not list; a raw `crosspad_cdc` line with a CR or LF is refused; `crosspad_trace` declines read `CANCELLED_BY_USER`; a trailing `--http-allowed-host` with no value is a start-up error; the `crosspad_test_run` example names a tag that exists; the Codex HTTP example is valid TOML.
+- **A confirmation request from `crosspad_flash`, `crosspad_hil_run`, `crosspad_doctor` and `crosspad_apps` is no longer an `isError` result.** It is a
+  question, as `crosspad_cdc` already answered it; a model read the flagged one as a failed flash.
+- **A `confirm: true` policy rule on a tool that does not ask was silently ignored.** The docs now name the eleven tools that act on one
+  (`crosspad_flash`, `crosspad_cdc`, `crosspad_trace`, `crosspad_hil_run`, `crosspad_console`, `crosspad_ui`, `crosspad_midi`,
+  `crosspad_usb_mode`, `crosspad_audio_route`, `crosspad_apps`, `crosspad_task`), and start-up prints one stderr line for each such rule that
+  matches none of them. `crosspad_task` declares the confirmation fields in its output schema, so a validating client no longer refuses its token result.
+- **`crosspad_repo_status` and six other tools no longer return fields missing from their output
+  schema, which validating clients refused** (Claude Code, the MCP client library: error -32602, the
+  whole result lost). The schemas of `crosspad_repo_status` (`crosspad_pc_mode`, `submodule_sync`),
+  `crosspad_repo_diff` (`parent_repo`), `crosspad_search_symbols` (`query`, `kind_filter`, `results`,
+  `total_matches`), `crosspad_interface_implementations` (`interface`, `defined_in`),
+  `crosspad_capabilities` (`flags`), `crosspad_check` (`needs_reconfigure`, `exe_age_seconds`,
+  `submodule_changes`, `new_source_files`) and `crosspad_trace` (`results` for write, `r0` and `decoded` for call) now declare
+  what the code returns; a trace call no longer returns the tracer's protocol fields `type` and `id`. A result with a field its schema lacks now loses that field from
+  `structuredContent` (the JSON text keeps it, stderr names it once) instead of being refused; the test
+  suite sets `CROSSPAD_MCP_STRICT_OUTPUT=1`, where such a result fails the test that produced it.
+- **`crosspad_console action=open` with `reset` is a stimulus**, so `--read-only` no longer allows a board reboot; `open` without `reset` stays a read. The same holds for `crosspad_log` with `reset_to_boot` (a stimulus; the passive capture stays a read) and `crosspad_doctor action=restart_daemon` (mutate-host: refused, with or without a confirmation token).
+- **The Claude Code plugin starts its server.** Its `.mcp.json` ran
+  `dist/index.js` from the plugin's checkout, which has no `dist/` (built
+  files are not in git), so the plugin brought skills and no tools.
+  `plugin/launch.mjs` now installs the plugin's version of
+  `crosspad-mcp-server` from npm into `~/.local/crosspad-mcp` on first start
+  (npm's output on stderr, stdout stays the MCP channel) and starts it. It
+  fills in `CROSSPAD_IDF_ROOT` from the project Claude was opened in when that
+  is a platform-idf checkout (or `idf_root` in the user config), `IDF_PATH`
+  from `idf_path`, and crosspad-hil's python from `<idf_root>/.venv` (the
+  configured checkout only: an opened project's `.venv` is never run). npm
+  runs from its own `npm-cli.js` without a shell, so an `npm.cmd` in the
+  project cannot stand in for it on Windows.
+- **Danger-tier confirmations work in clients that cancel the form unseen.** Older
+  Claude Code releases and the 2025 handshake (Claude Code 2.1.332 shows the form on
+  the 2026-07-28 one), and today Antigravity CLI and headless runs, declare MCP
+  elicitation and answer every form with `decline` at once, without showing it: `crosspad_flash` and `crosspad_trace write` came back "declined by the
   user" although nobody had seen a thing. A decline faster than a person can
   read (500 ms, `CROSSPAD_MCP_ELICIT_MIN_MS`) is no longer an answer: the call
   returns `confirmation_required` with a one-time token, and the new
@@ -84,6 +205,23 @@ All notable changes to crosspad-mcp-server. Format follows
   them on a verb the catalog does not mark `continuation`; it is sent only when
   given, because a daemon older than crosspad-hil#20 does not know it. Against
   such a daemon the reply simply has no `more_lines`.
+- The HTTP transport validates the `Host` header itself (the SDK option it
+  relied on is deprecated), and its responses carry no CORS headers (pinned by
+  a test).
+- **The npm package ships `docs/` and `CHANGELOG.md`.** The bundled skills
+  link to `docs/USAGE.md`, which an npm install (the plugin's, or the one
+  `setup.sh` makes) did not contain, so an agent following the link found
+  nothing. The tool reference there is now generated from the server's own
+  tool list (`npm run docs:tools`), and a test fails when it drifts or when a
+  shipped page links to a file the package does not ship.
+
+### Not in this release
+- Remote testing itself: file results (captures, CSV, logs) are still paths on
+  the server's machine, there is no per-caller identity and no OAuth, and who
+  confirms a danger-tier call made from another machine is undecided.
+- The MCP tasks extension; the server's own `crosspad_task` is unchanged.
+- T3 Code's own `mcpServers` forwarding was not observed working on 0.1.13;
+  configure the agent it runs.
 
 ## [10.3.0] — 2026-09-23
 
@@ -276,3 +414,21 @@ daemon (`hilVersion` 1.0.0, spawned as `python -m crosspad_hil.serve`).
 - `crosspad-hil` ≥ 1.0.0 on the interpreter named by the `hil_python` config
   key / `CROSSPAD_HIL_PYTHON` (falls back to the tracer's python, then
   `python3`). `crosspad_doctor` reports the version mismatch.
+
+## Before 10.0.0
+
+Tool renames in the majors before this changelog started, for a prompt or
+script written against one of them.
+
+- **v7 → v8**: platform and transport became arguments. `crosspad_build_pc` /
+  `crosspad_build_idf` → `crosspad_build platform=pc|idf`; `crosspad_run_pc`,
+  `crosspad_kill_pc`, `crosspad_check_pc` → `crosspad_run`, `crosspad_kill`,
+  `crosspad_check` with `platform=pc`; `crosspad_flash_uart` /
+  `crosspad_flash_ota` → `crosspad_flash transport=uart|ota`.
+- **v6 → v7**: one tool per kind of event. `crosspad_pad_press`,
+  `crosspad_pad_release`, `crosspad_encoder_rotate`, `crosspad_encoder_press`,
+  `crosspad_encoder_release`, `crosspad_click`, `crosspad_key` →
+  `crosspad_input action=…`; `crosspad_midi_note_on`, `crosspad_midi_note_off`,
+  `crosspad_midi_cc`, `crosspad_midi_program_change` → `crosspad_midi type=…`;
+  `crosspad_log_pc`, `crosspad_log_idf` → `crosspad_log target=…`.
+  `crosspad_scaffold_app` and `crosspad_test_scaffold` were removed.

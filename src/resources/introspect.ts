@@ -8,7 +8,7 @@
 // without restarting the server. Spec §3.3.
 import fs from "node:fs";
 import path from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { CROSSPAD_IDF_ROOT } from "../config.js";
 

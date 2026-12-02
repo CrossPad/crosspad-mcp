@@ -8,16 +8,20 @@
 // The v10 tool modules land across several plan tasks, so they are looked up by
 // specifier at startup rather than statically imported: a module that has not
 // been written yet is skipped, and the server still starts with everything else.
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult, McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { ToolsetManager, toolsetOf, toolsetOrder, toolOrder } from "./toolsets.js";
 import type { ToolContext } from "./tool-context.js";
-import { registerToolsetsTool } from "./tools/toolsets-tool.js";
 import { registerTaskTool } from "./tools/task.js";
 import { registerConfirmTool } from "./tools/confirm-tool.js";
 import { registerKnowledgeResources } from "./resources/knowledge.js";
 import { registerPrompts } from "./prompts.js";
 import { registerIntrospectionResources } from "./resources/introspect.js";
 import { registerSkillResources } from "./resources/skills.js";
+import { extendOutputSchema, withExtras } from "./result-extras.js";
+import { nextFor } from "./next-steps.js";
+import { pendingUpdateNotice, markNoticeSent } from "./update-check.js";
+import { DOCS_META_KEY, toolDocsUrl } from "./docs-links.js";
+import { advertisedOutputSchema, conformResult } from "./output-conformance.js";
 
 /** A v10 tool module's registration entry point, plus where the tool belongs. */
 export interface ToolRegistrar {
@@ -53,6 +57,8 @@ export const V10_MODULES: ModuleSpec[] = [
   { name: "crosspad_doctor", toolset: "core", module: "./tools/doctor.js", export: "registerDoctorTool" },
   { name: "crosspad_snapshot", toolset: "core", module: "./tools/snapshot.js", export: "registerSnapshotTool" },
   { name: "crosspad_flash", toolset: "core", module: "./tools/flash.js", export: "registerFlashTool" },
+  { name: "crosspad_guide", toolset: "core", module: "./tools/guide.js", export: "registerGuideTool" },
+  { name: "crosspad_workflow", toolset: "core", module: "./tools/workflow.js", export: "registerWorkflowTool" },
   { name: "crosspad_bench_claim", toolset: "core", module: "./tools/bench.js", export: "registerBenchClaimTool" },
   { name: "crosspad_bench_release", toolset: "core", module: "./tools/bench.js", export: "registerBenchReleaseTool" },
   { name: "crosspad_bench_status", toolset: "core", module: "./tools/bench.js", export: "registerBenchStatusTool" },
@@ -135,50 +141,100 @@ export async function loadV10Modules(): Promise<V10Modules> {
   return { tools, resources };
 }
 
+/**
+ * The one place results get their server-side extras, for every tool: its output
+ * schema learns `docs` (and `next` / `notice` unless it declares those itself), and
+ * its callback is wrapped so every result carries the tool's reference link in `_meta`
+ * (an error or a confirmation also in `docs`) and a successful result the hints its rule
+ * writes (src/next-steps.ts), where the tool has not claimed `next`/`notice`; then the result is
+ * compared with the advertised output schema (src/output-conformance.ts). Whatever the
+ * tool throws passes through untouched.
+ */
+/**
+ * Tools Claude Code loads up front (`anthropic/alwaysLoad`), besides crosspad_devices and
+ * crosspad_doctor which set it themselves. A deferred tool cannot be called in a session's
+ * first turn, and the eval showed sessions firing grep/git in parallel with the ToolSearch
+ * that would have loaded these.
+ */
+export const ALWAYS_LOAD = new Set(["crosspad_repo_status", "crosspad_search_symbols", "crosspad_architecture", "crosspad_docs_search", "crosspad_guide", "crosspad_workflow"]);
+
+function addResultExtras(name: string, tool: RegisteredTool, available: (tool: string) => boolean): void {
+  // tools/list carries the tool's reference link in `_meta`, beside whatever the tool set (alwaysLoad).
+  const docs = toolDocsUrl(name);
+  tool.update({ _meta: { ...tool._meta, [DOCS_META_KEY]: tool._meta?.[DOCS_META_KEY] ?? docs, ...(ALWAYS_LOAD.has(name) ? { "anthropic/alwaysLoad": true } : {}) } });
+  const ext = extendOutputSchema(tool);
+  const inner = tool.handler as unknown as (...a: unknown[]) => unknown;
+  const finish = async (pending: unknown, args: Record<string, unknown>) => {
+    const result = (await pending) as CallToolResult;
+    // A confirmation form (`input_required`) is a protocol result, not a tool result: withExtras leaves it alone.
+    const sc = result?.structuredContent as Record<string, unknown> | undefined;
+    // The update notice rides on the first result that can carry it (never an error, a
+    // confirmation or a form): it counts as sent only when withExtras actually added it.
+    const notice = pendingUpdateNotice() ?? undefined;
+    const hints = ext.hints;
+    const out = withExtras(result, {
+      next: hints && sc ? nextFor(name, args, sc, available) : undefined,
+      notice: hints ? notice : undefined,
+      docs,
+      docsField: ext.docs,
+    });
+    if (hints && notice && (out.structuredContent as Record<string, unknown> | undefined)?.notice === notice) markNoticeSent();
+    // Last: the result as it is about to be sent, against the schema tools/list advertises for it.
+    return conformResult(name, advertisedOutputSchema(tool.outputSchema), out);
+  };
+  const wrapped = tool.inputSchema
+    ? (args: unknown, ctx: unknown) => finish(inner(args, ctx), (args ?? {}) as Record<string, unknown>)
+    : (ctx: unknown) => finish(inner(ctx), {});
+  tool.update({ ...(ext.schema ? { outputSchema: ext.schema as never } : {}), callback: wrapped as never });
+}
+
 /** TOOLSETS key order, then the tool's position inside its toolset array. */
 function byToolsetOrder(a: ToolRegistrar, b: ToolRegistrar): number {
   return toolsetOrder(a.toolset) - toolsetOrder(b.toolset) || toolOrder(a.name) - toolOrder(b.name);
 }
 
+/** A v9 tool whose registration was deferred: creates it on the server when called. */
+export type LegacyRegistrar = (server: McpServer) => RegisteredTool;
+
 export function registerAll(
   server: McpServer,
   ctx: ToolContext,
   manager: ToolsetManager,
-  legacy?: Map<string, RegisteredTool>,
+  legacy?: Map<string, LegacyRegistrar>,
   extra: Partial<V10Modules> = {},
 ): void {
   const extras = extra.tools ?? [];
-  const registered = new Set<string>();
 
-  // ── new-style tools, in TOOLSETS order ──
+  // ── new-style tools ──
   const builtIn: ToolRegistrar[] = [
-    { name: "crosspad_toolsets", toolset: "core", register: (s, c) => registerToolsetsTool(s, c, manager) },
     { name: "crosspad_task", toolset: "core", register: registerTaskTool },
     { name: "crosspad_confirm", toolset: "core",
       register: (s, c) => registerConfirmTool(s, c, (n) => manager.toolFor(n)) },
   ];
-  const newStyle = [...builtIn, ...extras].sort(byToolsetOrder);
+  const newStyle = [...builtIn, ...extras];
+  const provided = new Set(newStyle.map((r) => r.name));
 
-  for (const r of newStyle) {
-    if (registered.has(r.name)) continue;
-    // A v9 tool of the same name still holds the slot; the SDK refuses a
-    // duplicate registration, so retire the old one before the new one lands.
-    legacy?.get(r.name)?.remove();
-    manager.register(r.name, r.register(server, ctx), r.toolset);
-    registered.add(r.name);
+  // ── legacy v9 tools: one that a new-style tool also provides is never
+  // registered, and one with no toolset goes nowhere ──
+  const all: ToolRegistrar[] = [...newStyle];
+  for (const [name, create] of legacy ?? []) {
+    const toolset = toolsetOf(name);
+    if (provided.has(name) || !toolset) continue;
+    all.push({ name, toolset, register: (s) => create(s) });
   }
 
-  // ── legacy v9 tools registered inline by index.ts ──
-  for (const [name, tool] of legacy ?? []) {
-    // Already retired above, before its v10 replacement took the slot.
-    // Calling remove() again would delete the *new* tool: the SDK's remove()
-    // is `update({name: null})`, which deletes whatever currently holds the
-    // name, not the object it was called on.
-    if (registered.has(name)) continue;
-    const toolset = toolsetOf(name);
-    if (!toolset) { tool.remove(); continue; }
-    manager.register(name, tool, toolset);
-    registered.add(name);
+  // One pass in TOOLSETS order (stable: a tool with no slot in its toolset's
+  // array, like crosspad_log, follows the ones that have one). tools/list serves
+  // registration order, and a stable list is what prompt caching needs.
+  const seen = new Set<string>();
+  for (const r of all.sort(byToolsetOrder)) {
+    if (seen.has(r.name)) continue;
+    seen.add(r.name);
+    manager.register(r.name, r.toolset, () => {
+      const tool = r.register(server, ctx);
+      addResultExtras(r.name, tool, (n) => manager.toolFor(n) !== undefined || n === r.name);
+      return tool;
+    });
   }
 
   // ── resources (not toolset-gated: a resource costs no tool-schema context) ──

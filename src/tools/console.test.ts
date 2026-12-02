@@ -45,6 +45,25 @@ describe("crosspad_console open", () => {
   });
 });
 
+describe("crosspad_console under --read-only", () => {
+  function readonly(handlers: Record<string, (a: Record<string, unknown>) => unknown>) {
+    const daemon = fakeDaemon(handlers);
+    const ctx: ToolContext = { daemon: () => daemon, policy: { mode: "readonly", rules: [] }, jobs: new JobRegistry(), handles: new HandleRegistry() };
+    const fs = fakeServer();
+    registerConsoleTool(fs.server, ctx);
+    const tool = fs.tools.get("crosspad_console")!;
+    return { daemon, call: (args: any) => tool.cb(args, fakeExtra()) };
+  }
+  it("refuses open with reset (it reboots the board) and still opens without", async () => {
+    const t = readonly({ "console.open": OPEN });
+    const refused = await t.call({ action: "open", device: "dev_a001", reset: true });
+    expect(refused.structuredContent).toMatchObject({ success: false, error: { code: "HIDDEN" } });
+    expect(t.daemon.calls).toHaveLength(0);
+    const ok = await t.call({ action: "open", device: "dev_a001" });
+    expect(ok.structuredContent).toMatchObject({ success: true, handle: "con_1" });
+  });
+});
+
 describe("crosspad_console read", () => {
   it("passes since_seq/wait_ms/match, clamps limit, touches the handle", async () => {
     const t = mk({

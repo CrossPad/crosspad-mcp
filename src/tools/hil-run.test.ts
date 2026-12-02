@@ -1,12 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { normalizeObjectSchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv-provider.js";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
 import { registerHilRunTool, scenarioIsDanger } from "./hil-run.js";
-import { fakeServer, fakeExtra } from "../testing/fake-server.js";
+import { normalizeObjectSchema, fakeServer, fakeExtra, modernExtra } from "../testing/fake-server.js";
 import { fakeDaemon } from "../testing/fake-daemon.js";
 import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
+import { setServerEra } from "../policy/confirm.js";
 import { loadPolicy, type Policy } from "../policy/policy.js";
 import type { ToolContext } from "../tool-context.js";
 
@@ -131,7 +131,7 @@ describe("crosspad_hil_run policy", () => {
   it("honours a confirm rule on an ordinary run, not just on a flashing one", async () => {
     const t = mk({ "scenario.run": () => ({ task: "task_9" }) }, confirmAll);
     const res = await t.call({ action: "run", scenario: "smoke" });
-    expect(res.structuredContent.resultType).toBe("confirmation_required");
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
     // Nothing was started.
     expect(t.daemon.calls).toEqual([]);
   });
@@ -147,10 +147,25 @@ describe("crosspad_hil_run policy", () => {
 
   it("refuses outright when policy hides the tool", async () => {
     const t = mk({ "scenario.list": () => ({ scenarios: [] }) }, { mode: "readonly", rules: [] });
-    const res = await t.call({ action: "list" });
+    const res = await t.call({ action: "run", scenario: "smoke" });
     expect(res.structuredContent.success).toBe(false);
     expect((res.structuredContent.error as { code: string }).code).toBe("HIDDEN");
     expect(t.daemon.calls).toEqual([]);
+  });
+});
+
+describe("crosspad_hil_run policy rules", () => {
+  it("a confirm:true rule on the tool asks before a scenario run that does not flash", async () => {
+    const t = mk({ "scenario.run": () => ({ task: "task_9" }) }, { mode: "strict", rules: [{ tool: "crosspad_hil_run", confirm: true }] });
+    const res = await t.call({ action: "run", scenario: "fw_switch" });
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
+    expect(t.daemon.calls).toEqual([]);
+  });
+  it("action=list is a read, so a read-only policy lets the callback answer it", async () => {
+    const t = mk({ "scenario.list": () => ({ scenarios: [] }) }, { mode: "readonly", rules: [] });
+    expect((await t.call({ action: "list" })).structuredContent.success).toBe(true);
+    const run = await t.call({ action: "run", scenario: "smoke" });
+    expect((run.structuredContent.error as { code: string }).code).toBe("HIDDEN");
   });
 });
 
@@ -166,5 +181,33 @@ describe("crosspad_hil_run annotations", () => {
   it("says in the description which variant that is", () => {
     const t = mk({});
     expect(String(t.fs.tools.get("crosspad_hil_run")!.config.description)).toContain("params.flash");
+  });
+});
+
+describe("crosspad_hil_run on a modern connection", () => {
+  it("(k) a flashing run answers with the form itself, and nothing is started", async () => {
+    const t = mk({ "scenario.run": () => ({ task: "task_9" }) });
+    setServerEra(t.fs.server, "modern");
+    const res = await (t.fs.tools.get("crosspad_hil_run")!.cb as (a: unknown, e: unknown) => Promise<any>)(
+      { action: "run", scenario: "smoke", params: { flash: true } }, modernExtra());
+    expect(res.resultType).toBe("input_required");
+    expect(res.inputRequests.confirm.params.message).toContain("overwrites the running firmware");
+    expect(t.daemon.calls.some((c: { op: string }) => c.op === "scenario.run")).toBe(false);
+  });
+});
+
+describe("a token result is a question, not a failure (crosspad_hil_run)", () => {
+  it.each(["legacy", "modern"] as const)("%s era in token mode: no isError, passes the schema, carries the docs field", async (era) => {
+    vi.stubEnv("CROSSPAD_MCP_CONFIRM", "token");
+    try {
+      const t = mk({}, { mode: "strict", rules: [] });
+      const fs = t.fs;
+      if (era === "modern") setServerEra(fs.server, "modern");
+      const res = await fs.tools.get("crosspad_hil_run")!.cb({ action: "run", scenario: "smoke", params: { flash: true } }, era === "modern" ? modernExtra() : fakeExtra());
+      expect(res.structuredContent.outcome).toBe("confirmation_required");
+      expect(res.isError).not.toBe(true);
+      expect(String(res.structuredContent.docs)).toContain("crosspad_hil_run");
+      expect(res.content[0].text).toContain("crosspad_hil_run");
+    } finally { vi.unstubAllEnvs(); }
   });
 });

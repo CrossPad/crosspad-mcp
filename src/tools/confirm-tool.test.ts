@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { fakeServer, fakeExtra } from "../testing/fake-server.js";
 import { requireConfirmation, resetPending, resetSpentTokens, CONFIRM_TTL_S, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
 import { registerConfirmTool, TOOL_NAME } from "./confirm-tool.js";
@@ -21,10 +21,10 @@ function ctx(): ToolContext {
 function registerDanger(server: McpServer, ran: Array<Record<string, unknown>>): RegisteredTool {
   return server.registerTool("crosspad_fake_flash", {
     description: "fake",
-    inputSchema: { file: z.string(), confirm_token: z.string().optional() },
-    outputSchema: { success: z.boolean(), flashed: z.string().optional(), ...CONFIRMATION_OUTPUT },
-  }, async (args: any, extra: any) => {
-    const c = await requireConfirmation(server, extra, "crosspad_fake_flash", args,
+    inputSchema: z.object({ file: z.string(), confirm_token: z.string().optional() }),
+    outputSchema: z.object({ success: z.boolean(), flashed: z.string().optional(), ...CONFIRMATION_OUTPUT }),
+  }, async (args: any, ctx: any) => {
+    const c = await requireConfirmation(server, ctx, "crosspad_fake_flash", args,
       `Flash ${args.file} to dev_a002`, "dev_a002");
     if (c.status === "token") return c.result as any;
     if (c.status === "declined") return { content: [], structuredContent: { success: false } } as any;
@@ -59,7 +59,7 @@ describe("crosspad_confirm", () => {
     const { fs, ran } = setup();
     const r = await fs.tools.get("crosspad_fake_flash")!.cb({ file: "a.bin" }, fakeExtra());
     const sc = r.structuredContent as any;
-    expect(sc.resultType).toBe("confirmation_required");
+    expect(sc.outcome).toBe("confirmation_required");
     expect(sc.confirmation.summary).toBe("Flash a.bin to dev_a002");
     expect(sc.hint).toMatch(/crosspad_confirm/);
     expect(sc.elicitation).toMatchObject({ declared: false });
@@ -101,7 +101,7 @@ describe("crosspad_confirm", () => {
     const r = await fs.tools.get("crosspad_fake_flash")!.cb({ file: "a.bin" }, fakeExtra());
     const token = (r.structuredContent as any).confirmation.token;
     const other = await fs.tools.get("crosspad_fake_flash")!.cb({ file: "evil.bin", confirm_token: token }, fakeExtra());
-    expect((other.structuredContent as any).resultType).toBe("confirmation_required");
+    expect((other.structuredContent as any).outcome).toBe("confirmation_required");
     expect(ran).toEqual([]);
   });
 
@@ -109,7 +109,7 @@ describe("crosspad_confirm", () => {
     const { fs, ran } = setup({ elicitation: {} }, async () => ({ action: "decline" }));
     const r = await fs.tools.get("crosspad_fake_flash")!.cb({ file: "a.bin" }, fakeExtra());
     const sc = r.structuredContent as any;
-    expect(sc.resultType).toBe("confirmation_required");
+    expect(sc.outcome).toBe("confirmation_required");
     expect(sc.elicitation).toMatchObject({ declared: true, action: "decline" });
     expect(sc.elicitation.why_token).toMatch(/nobody saw the form/);
     await fs.tools.get(TOOL_NAME)!.cb(
@@ -135,7 +135,7 @@ describe("crosspad_confirm", () => {
     try {
       const { fs, ran } = setup({ elicitation: {} }, async () => ({ action: "decline" }));
       const r = await fs.tools.get("crosspad_fake_flash")!.cb({ file: "a.bin" }, fakeExtra());
-      expect((r.structuredContent as any).resultType).toBeUndefined();
+      expect((r.structuredContent as any).outcome).toBeUndefined();
       expect(ran).toEqual([]);
     } finally {
       delete process.env.CROSSPAD_MCP_CONFIRM;
@@ -147,7 +147,7 @@ describe("crosspad_confirm", () => {
     const { fs, ran } = setup({ elicitation: {} }, async () => ({ action: "decline" }));
     const r = await fs.tools.get("crosspad_fake_flash")!.cb({ file: "a.bin" }, fakeExtra());
     expect((r.structuredContent as any).success).toBe(false);
-    expect((r.structuredContent as any).resultType).toBeUndefined();
+    expect((r.structuredContent as any).outcome).toBeUndefined();
     expect(ran).toEqual([]);
   });
 

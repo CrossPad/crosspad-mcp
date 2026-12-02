@@ -10,9 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { CROSSPAD_HIL_ROOT as HIL_ROOT } from "../config.js";
 import { jsonResponse, errorResult, type ToolResult, ErrorSchema } from "../tool-result.js";
@@ -254,14 +252,12 @@ export function registerHilTriageTool(server: McpServer, ctx: ToolContext): Regi
     TOOL,
     {
       title: "Triage a HIL report (advisory, via TypeSafe)",
-      description:
-        "Advisory second opinion on a finished HIL report: classifies the cause as firmware_regression / bench_environment / known_baseline / inconclusive with a probability distribution, and says whether the exit code's attribution agrees with the evidence and whether the board reset unexpectedly. The exit code stays the verdict; this only reads the free text a human would otherwise interpret. Takes the report.json path or a finished crosspad_hil_run task. " +
-        "Sends the report's summary, error, data and the console tail to api.typesafe.ai (needs TYPESAFE_API_KEY in the server's environment). Nothing on the board or the host is touched.",
+      description: "Advisory second opinion on a finished HIL report: classifies the cause as firmware_regression, bench_environment, known_baseline or inconclusive. The class comes with a probability distribution, and the reply says whether the exit code's attribution agrees with the evidence and whether the board reset unexpectedly. The exit code stays the verdict. Takes the report.json path or a finished crosspad_hil_run task. Sends the report's summary, error, data and the console tail to api.typesafe.ai (needs TYPESAFE_API_KEY in the server's environment); touches nothing on the board or the host.",
       inputSchema: InputShape,
       outputSchema: O_HilTriage,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    async (rawArgs: unknown, extra: RequestHandlerExtra<ServerRequest, ServerNotification>): Promise<ToolResult> => {
+    async (rawArgs: unknown, extra: ServerContext): Promise<ToolResult> => {
       const parsed = InputSchema.safeParse(rawArgs);
       if (!parsed.success) {
         return jsonResponse({
@@ -319,7 +315,7 @@ export function registerHilTriageTool(server: McpServer, ctx: ToolContext): Regi
         const raw = await callTypeSafe(
           { state: buildState(doc, reportPath, args.console_lines), model: args.model, questions: buildQuestions() },
           apiKey,
-          extra.signal,
+          extra.mcpReq.signal,
         );
         const res = ResponseSchema.safeParse(raw);
         if (!res.success) {

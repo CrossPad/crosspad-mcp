@@ -14,7 +14,7 @@ npm test             # vitest run
 npm run test:watch   # vitest watch
 ```
 
-Node ≥ 18; use Node 22 if tooling complains about missing `node:` exports.
+Node ≥ 20; use Node 22 if tooling complains about missing `node:` exports.
 
 ## Layout
 

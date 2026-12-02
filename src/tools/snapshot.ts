@@ -3,7 +3,7 @@
 // remote `stats` command mapped onto the same Snapshot shape (ui is null there
 // until the sim grows ENC_GROUP — spec §11).
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { SnapshotSchema, type Snapshot } from "../hil/schemas.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
@@ -172,8 +172,7 @@ export function registerSnapshotTool(server: McpServer, ctx: ToolContext): Regis
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW | PC sim] One-call state snapshot (~300 tokens): apps {running, available}, ui {focus {ref,label}, group [{ref,label}], drawer, theme, app}, kit, leds, pads, mem, ble, console counters. Refs `e<i>` are ENC_GROUP indices for crosspad_ui focus — any UI action invalidates them and the next snapshot re-mints them. diff_from=<snapshot_id> adds `changed`. target=sim maps the simulator's stats onto the same shape (ui null).",
+      description: "[ESP HW | PC sim] One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory (mem), BLE (ble) and console counters. The apps field is {running, available}; ui is {focus {ref,label}, group [{ref,label}], drawer, theme, app}. Refs `e<i>` are ENC_GROUP indices for crosspad_ui focus; any UI action invalidates them and the next snapshot re-mints them. diff_from=<snapshot_id> adds `changed`. target=sim maps the simulator's stats onto the same shape (ui is null).",
       inputSchema: SnapshotInputShape,
       outputSchema: O_Snapshot,
       annotations: annotationsFor(tierOf(TOOL_NAME, {})),
@@ -193,7 +192,7 @@ export function registerSnapshotTool(server: McpServer, ctx: ToolContext): Regis
       try {
         const snap = args.target === "sim"
           ? await takeSimSnapshot(ctx, args.diff_from)
-          : await takeDeviceSnapshot(ctx, args.device, args.include, args.diff_from, extra.signal);
+          : await takeDeviceSnapshot(ctx, args.device, args.include, args.diff_from, extra.mcpReq.signal);
         return jsonResponse({ success: true, ...snap });
       } catch (e) {
         return codedError(e);

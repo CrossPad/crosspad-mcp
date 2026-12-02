@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { TOOLSETS } from "./toolsets.js";
+import { TOOLSETS, LEGACY_TOOLSET_OF } from "./toolsets.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf-8");
@@ -11,11 +11,12 @@ const plugin = JSON.parse(read(".claude-plugin/plugin.json")) as Record<string, 
 const reference = read("docs/USAGE.md");
 const changelog = read("CHANGELOG.md");
 
-const ALL_TOOLS = [...new Set(Object.values(TOOLSETS).flat())];
+// Every tool the server lists: the toolset map plus the v9 tool index.ts still registers.
+const ALL_TOOLS = [...new Set([...Object.values(TOOLSETS).flat(), ...Object.keys(LEGACY_TOOLSET_OF)])];
 
 describe("release metadata", () => {
-  it("package.json is 10.3.0", () => {
-    expect(pkg.version).toBe("10.3.0");
+  it("package.json is 11.0.0", () => {
+    expect(pkg.version).toBe("11.0.0");
   });
 
   it("declares the crosspad-hil version it requires", () => {
@@ -39,26 +40,16 @@ describe("release metadata", () => {
     expect(read("src/trace-cli.ts").startsWith("#!/usr/bin/env node\n")).toBe(true);
   });
 
-  it("CHANGELOG's newest released entry is 10.3.0", () => {
+  it("CHANGELOG's newest released entry is 11.0.0", () => {
     const firstHeading = changelog
       .split("\n")
       .find((l) => l.startsWith("## [") && !l.startsWith("## [Unreleased]"));
-    expect(firstHeading).toBe("## [10.3.0] — 2026-09-23");
+    expect(firstHeading).toBe("## [11.0.0] — 2026-12-02");
     expect(changelog).toContain("crosspad-hil");
   });
 });
 
 describe("docs/USAGE.md documents what the server actually does", () => {
-  it("has the v9 → v10 migration table", () => {
-    expect(reference).toContain("<b>v9 → v10</b>");
-    expect(reference).toContain("`crosspad_log` with `target: idf`");
-    expect(reference).toContain("`crosspad_architecture`");
-    expect(reference).toContain("`crosspad_apps`");
-    // The merges have landed, so every row is "shipped" — what still has to be
-    // true is that the v9 names they replaced are documented as still callable.
-    expect(reference).toContain("the five v9 names stay registered (toolset `apps`)");
-  });
-
   it("documents every toolset name", () => {
     for (const name of Object.keys(TOOLSETS)) {
       expect(reference, `toolset ${name} missing from docs/USAGE.md`).toContain(`\`${name}\``);
@@ -84,5 +75,14 @@ describe("docs/USAGE.md documents what the server actually does", () => {
     const toolsetCount = Number(banner!.match(/in (\d+) toolsets/)![1]);
     expect(toolCount).toBe(ALL_TOOLS.length);
     expect(toolsetCount).toBe(Object.keys(TOOLSETS).length);
+  });
+
+  it("the README and the hero image state the same counts", () => {
+    for (const f of ["README.md", "docs/img/hero.svg"]) {
+      const m = read(f).match(/(\d+) tools,? (?:in )?(\d+) toolsets/);
+      expect(m, `${f}: no "<n> tools in <m> toolsets"`).not.toBeNull();
+      expect(Number(m![1]), f).toBe(ALL_TOOLS.length);
+      expect(Number(m![2]), f).toBe(Object.keys(TOOLSETS).length);
+    }
   });
 });

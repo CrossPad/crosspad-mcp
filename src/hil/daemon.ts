@@ -159,6 +159,9 @@ export class HilDaemon {
     return this.stderrLines.slice(-n).join("\n");
   }
 
+  /** True when start() would spawn a real process (no test spawnFn was injected). */
+  get spawnsRealProcess(): boolean { return this.opts.spawnFn === undefined; }
+
   /** Spawn `<python> -m crosspad_hil.serve` and wait for `serve.ping`.
    *  Idempotent: a second call while starting/alive shares the same promise. */
   start(): Promise<void> {
@@ -422,6 +425,16 @@ export function getHilDaemon(): HilDaemon {
     });
   }
   return singleton;
+}
+
+/** The daemon this process already has, or null: never creates one. */
+export function peekHilDaemon(): HilDaemon | null {
+  return singleton;
+}
+
+/** @internal test-only — the daemon getHilDaemon() hands out (null: a lazy real one again). */
+export function _setHilDaemonForTest(d: HilDaemon | null): void {
+  singleton = d;
 }
 
 /** @internal test-only */

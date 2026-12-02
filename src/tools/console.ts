@@ -2,16 +2,14 @@
 // open/read/expect/reset/snapshot/close map 1:1 onto console.* ops; the log file is
 // never inlined — results carry a resource_link to crosspad://device/{id}/console/log.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import { ReadResultSchema, ExpectResultSchema, DeviceSchema } from "../hil/schemas.js";
 import { HilError } from "../hil/daemon.js";
 import { consoleLogs } from "../hil/console-logs.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 
 export const TOOL_NAME = "crosspad_console";
@@ -146,8 +144,7 @@ export function registerConsoleTool(server: McpServer, ctx: ToolContext): Regist
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW] STM32-bridge console (boot log, panics, PerfMon) through the crosspad-hil daemon. open → con_N handle (DTR/RTS deasserted so opening never reboots the board; reset=true pulses reset explicitly); read {since_seq, wait_ms, match, limit} → {lines: [[seq, line]], next_seq, lines_lost}; expect {patterns, reject, timeout_ms} → which pattern hit first (or which reject), with 20 lines of context; reset; snapshot (parsed fatals/reboots/markers/heap/cdc_drops); close. Handles expire after 30 min idle. The log file is persisted to hil_logs/ and linked as crosspad://device/{id}/console/log — never inlined.",
+      description: "[ESP HW] Read the STM32-bridge console of a CrossPad (boot log, panics, PerfMon) through the crosspad-hil daemon. open returns a con_N handle (DTR/RTS stay deasserted so opening never reboots the board; reset=true pulses reset on purpose); read {since_seq, wait_ms, match, limit} returns {lines: [[seq, line]], next_seq, lines_lost}; expect {patterns, reject, timeout_ms} returns which pattern hit first (or which reject) with 20 lines of context; reset; snapshot (parsed fatals, reboots, markers, heap, cdc_drops); close. Handles expire after 30 min idle. The full log is persisted to hil_logs/ and linked as crosspad://device/{id}/console/log, never inlined.",
       inputSchema: ConsoleInputShape,
       outputSchema: O_Console,
       annotations: annotationsFor(tierOf(TOOL_NAME, { action: "reset" })),
@@ -173,16 +170,18 @@ export function registerConsoleTool(server: McpServer, ctx: ToolContext): Regist
       if (decision === "confirm") {
         const c = await requireConfirmation(
           server,
-          extra as RequestHandlerExtra<ServerRequest, ServerNotification>,
+          extra as ServerContext,
           TOOL_NAME,
           argsRec,
           `crosspad_console ${args.action} on ${"handle" in args ? args.handle : args.device ?? "auto"}`,
         );
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: "declined" } });
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       const daemon = ctx.daemon();
-      const signal = extra.signal;
+      const signal = extra.mcpReq.signal;
 
       try {
         if (args.action === "open") {

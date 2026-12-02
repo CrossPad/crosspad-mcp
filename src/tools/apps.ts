@@ -13,13 +13,14 @@
 // policy, the "never run over local work" guard and the backups all live inside
 // AppManager, not in the CLI wrapper, so they apply either way.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
+import { requireConfirmation, confirmationWith, confirmationUnresolved, CONFIRMATION_OUTPUT, headline, withHeadline } from "../policy/confirm.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import type { OnLine } from "../utils/exec.js";
+import { streamLines, withLogTail } from "../tool-stream.js";
 import {
   appGuard,
   crosspadAppInstall,
@@ -111,8 +112,8 @@ export const O_Apps = {
   app_name: z.string().optional(),
   /** The app-manager payload verbatim: apps/counts for list, output for the rest. */
   result: z.record(z.string(), z.unknown()).optional(),
-  /** What the caller must still do for the change to reach the firmware. */
-  next: z.string().optional(),
+  /** The last 40 lines the app manager printed. */
+  log_tail: z.array(z.string()).optional(),
   ts: z.number().optional(),
   error: ErrorSchema.optional(),
 };
@@ -217,7 +218,7 @@ function fromAction(r: AppActionResult): Payload {
     ts: Date.now(),
   };
   if (r.app_name !== undefined) payload.app_name = r.app_name;
-  if (r.next !== undefined) payload.next = r.next;
+  if (r.next !== undefined) payload.next = [r.next];
   if (!r.success) payload.error = { code: "APP_MANAGER", message: r.error ?? r.output ?? "app manager failed" };
   return payload;
 }
@@ -293,6 +294,21 @@ export async function runApps(
 
 /** What a confirmation prompt says this call would do. */
 function summarizeApps(args: AppsArgs): string {
+  const details = summarizeAppsDetails(args);
+  const platform = (args as { platform?: string }).platform ?? "idf";
+  const app = (args as { app_name?: string }).app_name ?? "";
+  switch (args.action) {
+    case "list": return details;
+    case "sync": return withHeadline(headline("Rebuild ", platform, "'s app manifest from disk?"), details);
+    case "update":
+      return withHeadline((args as { update_all?: boolean }).update_all
+        ? headline("Update every app installed on ", platform, "?")
+        : headline("Update the ", app, ` app on ${platform}?`), details);
+    default: return withHeadline(headline(`${args.action[0].toUpperCase()}${args.action.slice(1)} the `, app, ` app on ${platform}?`), details);
+  }
+}
+
+function summarizeAppsDetails(args: AppsArgs): string {
   const platform = (args as { platform?: string }).platform ?? "idf";
   const app = (args as { app_name?: string }).app_name;
   switch (args.action) {
@@ -306,29 +322,12 @@ function summarizeApps(args: AppsArgs): string {
   }
 }
 
-/** Mirror the app manager's stdout onto the client's logging channel. */
-function streamLogger(server: McpServer): OnLine {
-  return (stream, line) => {
-    if (!line.trim()) return;
-    server.server
-      .sendLoggingMessage({ level: stream === "stderr" ? "warning" : "info", logger: TOOL_NAME, data: line })
-      .catch(() => {});
-  };
-}
-
 export function registerAppsTool(server: McpServer, ctx: ToolContext): RegisteredTool {
   return server.registerTool(
     TOOL_NAME,
     {
       title: "CrossPad app package manager",
-      description:
-        "Manage CrossPad apps from the crosspad-apps registry (git submodules under components/). " +
-        "action=list reads app-registry.json + apps.json across every detected repo and needs no Python; " +
-        "action=install {app_name, ref?, force?}, action=remove {app_name}, action=update {app_name | update_all}, " +
-        "action=sync rebuild the manifest from disk — all four delegate to <repo>/{tools|scripts}/app_manager.py and need the 'gh' CLI authenticated. " +
-        "`platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work — update_all included, which checks every installed app before it starts. " +
-        "Different from crosspad_list_apps_source, which scans REGISTER_APP() in source code. " +
-        "SAFETY: annotations are static per tool, so this one is advertised at its worst case. Only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json and changes nothing.",
+      description: "Manage CrossPad apps from the crosspad-apps registry (git submodules under components/). action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to <repo>/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.",
       inputSchema: AppsInputShape,
       outputSchema: O_Apps,
       // Deliberately the worst action this tool has, not a representative one:
@@ -358,9 +357,8 @@ export function registerAppsTool(server: McpServer, ctx: ToolContext): Registere
       // `confirm` on this tool installed or removed a submodule anyway.
       if (decision === "confirm") {
         const outcome = await requireConfirmation(server, extra, TOOL_NAME, argsRec, summarizeApps(args));
-        if (outcome.status === "token") {
-          return jsonResponse(outcome.result.structuredContent as Record<string, unknown>);
-        }
+        if (outcome.status === "input_required") return outcome.result as ToolResult;
+        if (outcome.status === "token") return confirmationWith(outcome.result) as ToolResult;
         if (outcome.status === "declined") {
           return jsonResponse(fail(
             args.action,
@@ -370,9 +368,11 @@ export function registerAppsTool(server: McpServer, ctx: ToolContext): Registere
             "Do not retry automatically; ask before issuing this call again.",
           ));
         }
+        if (outcome.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       try {
-        return jsonResponse(await runApps(args, defaultDeps, streamLogger(server), extra.signal));
+        const lines = streamLines(extra);
+        return withLogTail(jsonResponse(await runApps(args, defaultDeps, lines.onLine, extra.mcpReq.signal)), lines);
       } catch (e) {
         return toolError(e);
       }

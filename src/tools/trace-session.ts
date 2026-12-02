@@ -368,6 +368,17 @@ export async function traceWrite(writes: string[]): Promise<{ ok: boolean; resul
 export async function traceCall(
   func: string, args: number[], confirm: boolean, retType: string, timeout: number,
 ): Promise<{ ok: boolean; r0?: number; decoded?: any; error?: string }> {
+  return callResult(await traceCallFrame(func, args, confirm, retType, timeout));
+}
+
+/** The tracer's `call_result` frame also carries its protocol fields (`type`, `id`); a caller gets only the result. */
+export function callResult(f: { ok: boolean; r0?: number; decoded?: any; error?: string }): { ok: boolean; r0?: number; decoded?: any; error?: string } {
+  return { ok: f.ok, ...(f.r0 !== undefined ? { r0: f.r0 } : {}), ...(f.decoded !== undefined ? { decoded: f.decoded } : {}), ...(f.error !== undefined ? { error: f.error } : {}) };
+}
+
+async function traceCallFrame(
+  func: string, args: number[], confirm: boolean, retType: string, timeout: number,
+): Promise<{ ok: boolean; r0?: number; decoded?: any; error?: string }> {
   const session = active;
   const stdin = session?.isRunning() ? (session as any).proc?.stdin as NodeJS.WritableStream | undefined : undefined;
   if (stdin) {

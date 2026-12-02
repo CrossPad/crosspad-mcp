@@ -51,7 +51,9 @@ const traceTier: TierFn = (args) => {
   return "stimulus";
 };
 
-const consoleTier: TierFn = (args) => (str(args, "action") === "reset" ? "stimulus" : "read");
+// `open` with `reset` pulses the board's reset line, so it is not a read.
+const consoleTier: TierFn = (args) =>
+  str(args, "action") === "reset" || (str(args, "action") === "open" && args.reset === true) ? "stimulus" : "read";
 const taskTier: TierFn = (args) => (str(args, "action") === "cancel" ? "stimulus" : "read");
 const audioRouteTier: TierFn = (args) => (str(args, "action") === "query" ? "read" : "stimulus");
 // action='get' is a devices.list read — it must stay reachable under --read-only.
@@ -60,15 +62,30 @@ const usbModeTier: TierFn = (args) => (str(args, "action") === "get" ? "read" : 
 // submodule, so they keep the tier the five v9 tools carried.
 const appsTier: TierFn = (args) => (str(args, "action") === "list" ? "read" : "mutate-host");
 
+// A verify_change run flashes and a private/public new_app creates a GitHub repo; dry_run, the recipe list and the guide only read; the other app recipes write files.
+const workflowTier: TierFn = (args) => {
+  const recipe = str(args, "recipe");
+  if (recipe === "list" || args.dry_run === true) return "read";
+  // A private or public new_app creates a GitHub repository (public = publishing): the server's own outward action.
+  if (recipe === "new_app") {
+    const visibility = (args.params as { visibility?: unknown } | undefined)?.visibility;
+    return visibility === "private" || visibility === "public" ? "danger" : "mutate-host";
+  }
+  if (recipe === "install_app") return "mutate-host";
+  return "danger";
+};
+
 export const TOOL_TIERS: Record<string, Tier | TierFn> = {
   // core
   crosspad_devices: "read",
-  crosspad_doctor: "read",
+  // restart_daemon bounces the crosspad-hil daemon (and drops its open handles); the default check only reads.
+  crosspad_doctor: (args) => (str(args, "action") === "restart_daemon" ? "mutate-host" : "read"),
   crosspad_snapshot: "read",
   crosspad_build: buildTier,
   crosspad_flash: "danger",
+  crosspad_workflow: workflowTier,
+  crosspad_guide: "read",
   crosspad_repo_status: "read",
-  crosspad_toolsets: "read",
   crosspad_task: taskTier,
   // The token it carries is the confirmation; its own gate is the client's
   // permission prompt (annotations: destructiveHint). Hidden under --read-only.
@@ -87,8 +104,10 @@ export const TOOL_TIERS: Record<string, Tier | TierFn> = {
   // Reading a crash out of a log changes nothing on the board.
   crosspad_diagnose_crash: "read",
   crosspad_analyze: "read",
+  // action=list only reads the catalog; a run is a stimulus unless it flashes.
   crosspad_hil_run: (args) =>
-    (args as { params?: { flash?: unknown } } | undefined)?.params?.flash ? "danger" : "stimulus",
+    str(args, "action") === "list" ? "read"
+      : (args as { params?: { flash?: unknown } } | undefined)?.params?.flash ? "danger" : "stimulus",
   // Reads a report off disk and asks an external service about it; the board is never touched.
   crosspad_hil_triage: "read",
   crosspad_cdc: cdcTier,
@@ -107,7 +126,8 @@ export const TOOL_TIERS: Record<string, Tier | TierFn> = {
   crosspad_settings_get: "read",
   crosspad_settings_set: "mutate-host",
   crosspad_test_run: "stimulus",
-  crosspad_log: "read",
+  // target=idf with reset_to_boot pulses the board's reset line; every other capture is passive.
+  crosspad_log: (args) => (args.reset_to_boot === true ? "stimulus" : "read"),
   // code
   crosspad_search_symbols: "read",
   crosspad_architecture: "read",

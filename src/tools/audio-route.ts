@@ -14,13 +14,13 @@
  */
 
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { HilError } from "../hil/daemon.js";
 import { listHilDevices, pickDevice, type DaemonRequester } from "../hil/select.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 import { jsonResponse, type ToolResult, ErrorSchema } from "../tool-result.js";
 
 export type { DaemonRequester };
@@ -198,7 +198,7 @@ export const O_AudioRoute = {
     z.string(),
     ErrorSchema,
   ]).optional(),
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
   confirmation: z.record(z.string(), z.unknown()).optional(),
 };
 
@@ -206,15 +206,7 @@ export function registerAudioRouteTool(server: McpServer, ctx: ToolContext): Reg
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW] Runtime audio routing on a connected CrossPad, over USB MIDI SysEx " +
-        "(CROSSPAD_CMD_AUDIO_ROUTE 0x1D) through the crosspad-hil daemon. Works in both USB profiles.\n" +
-        "  • action='query' → read back the full routing state (mic_src, ADC inputs, DAC outputs, volumes, mutes).\n" +
-        "  • action='set'   → apply any subset of: adc_input ('diff'|'line1'|'line2'), mic_src (0|1), " +
-        "dac_output ('line1'|'line2'|'all'), volume (0-100), mute. Per-codec fields need `codec` (0|1).\n" +
-        "Notes: codec0 LINE2 is the built-in mics; every other input is the DAC→ADC loop, and codec1 LINE1 is the " +
-        "near-unity path with the better SNR (compresses above ~0.2 FS input). Routing reverts to firmware defaults " +
-        "on device reset — only the named preset is persisted, by the firmware, not by this tool.",
+      description: "[ESP HW] Read or set the runtime audio routing of a CrossPad (the ES8388 codecs' ADC inputs, DAC outputs, volumes and mutes) over USB MIDI SysEx. It is sent as CROSSPAD_CMD_AUDIO_ROUTE 0x1D through the crosspad-hil daemon and works in both USB profiles. action='query' reads the full state; action='set' applies any subset of adc_input, mic_src, dac_output, volume, mute (per-codec fields need `codec` 0|1). Codec 0 LINE2 is the built-in mics; every other input is the DAC-to-ADC loop, and codec 1 LINE1 is the near-unity path with the better SNR (compresses above ~0.2 FS input). Routing reverts to firmware defaults on device reset; only the named preset is persisted, by the firmware.",
       inputSchema: AudioRouteInput.shape,
       outputSchema: O_AudioRoute,
       annotations: annotationsFor(tierOf(TOOL_NAME, { action: "set" })),
@@ -231,14 +223,16 @@ export function registerAudioRouteTool(server: McpServer, ctx: ToolContext): Reg
           ? `read the audio routing of ${args.device ?? "the only CrossPad"}`
           : `change the audio routing of ${args.device ?? "the only CrossPad"}`;
         const c = await requireConfirmation(server, extra, TOOL_NAME, argsRec, summary);
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") {
           return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: `${TOOL_NAME} was declined by the user.` } });
         }
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       const daemon = ctx.daemon();
       if (args.action === "query") {
-        return jsonResponse({ ...(await crosspadAudioRouteQuery(daemon, args.device, extra.signal)) });
+        return jsonResponse({ ...(await crosspadAudioRouteQuery(daemon, args.device, extra.mcpReq.signal)) });
       }
       return jsonResponse({
         ...(await crosspadAudioRouteSet(daemon, args.device, {
@@ -248,7 +242,7 @@ export function registerAudioRouteTool(server: McpServer, ctx: ToolContext): Reg
           dac_output: args.dac_output,
           volume: args.volume,
           mute: args.mute,
-        }, extra.signal)),
+        }, extra.mcpReq.signal)),
       });
     },
   );

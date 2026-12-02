@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 
 import { installClangdShutdownHook } from "./utils/clangd.js";
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "http";
-import { randomBytes, randomUUID, timingSafeEqual } from "crypto";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { hostHeaderValidation, originValidation, toNodeHandler } from "@modelcontextprotocol/node";
+import { McpServer, ResourceTemplate, createMcpHandler } from "@modelcontextprotocol/server";
+import type { RegisteredTool, CallToolResult, ToolAnnotations, ServerContext } from "@modelcontextprotocol/server";
+import { createServer as createHttpServer, type Server as HttpServer } from "http";
+import { randomBytes, timingSafeEqual } from "crypto";
 import { z } from "zod";
 
 // v10: response helpers, policy, toolsets and the tool registry. The 30 tools
@@ -12,17 +14,25 @@ import { z } from "zod";
 // release unreviewable); registerLegacy() captures them so registerAll() can
 // file each into its toolset.
 import { jsonResponse, ok, err } from "./response.js";
-import type { RegisteredTool, ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { AnySchema, ZodRawShapeCompat } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
-import { decide, loadPolicy } from "./policy/policy.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "./policy/confirm.js";
-import { ToolsetManager, initialToolsets, hasReadOnlyFlag } from "./toolsets.js";
-import { registerAll, loadV10Modules } from "./registry.js";
+import { DOCS_TOOLS_URL } from "./docs-links.js";
+import { decide, loadPolicy, unsupportedConfirmRules } from "./policy/policy.js";
+import { CONFIRMATION_OUTPUT, confirmStateCodec, confirmationUnresolved, requireConfirmation, setServerEra, headline, withHeadline, clip, type ServerEra } from "./policy/confirm.js";
+import { streamLines, withLogTail, CACHE_HINT } from "./tool-stream.js";
+import type { LegacyRegistrar } from "./registry.js";
+import { ToolsetManager, parseToolsets, hasReadOnlyFlag } from "./toolsets.js";
+import { registerAll, loadV10Modules, type V10Modules } from "./registry.js";
+import { isSimulatorRunning as _isSimRunning } from "./utils/remote-client.js";
+import { getRepos as _getRepos } from "./config.js";
+import { getHead as _getHead } from "./utils/git.js";
+import { mapLimit as _mapLimit, DEFAULT_CONCURRENCY as _DEFAULT_CONCURRENCY } from "./utils/async.js";
+import fs from "fs";
+import path from "path";
 import type { ToolContext } from "./tool-context.js";
-import { getHilDaemon, HilError } from "./hil/daemon.js";
+import { getHilDaemon, peekHilDaemon, HilError } from "./hil/daemon.js";
+import { endSessionWork } from "./session-end.js";
 import { benchGate } from "./tools/bench.js";
 import { jobs } from "./tasks.js";
+import { startUpdateCheck } from "./update-check.js";
 import { handles } from "./handles.js";
 
 import { createRequire } from "module";
@@ -63,52 +73,79 @@ import { getDashboard, openInBrowser, buildUiUrl } from "./tools/trace-webui.js"
 import { writeCsv } from "./tools/trace-export.js";
 
 import type { OnLine } from "./utils/exec.js";
-import type { LoggingLevel } from "@modelcontextprotocol/sdk/types.js";
-
 // Server instructions — MCP clients prepend these to the LLM system prompt.
 // This is the *primary* mechanism by which a Claude session "knows" to pick
 // crosspad_* tools when working inside any CrossPad repo. CLAUDE.md and memory
 // alone proved insufficient; these instructions are loaded by the protocol
 // itself before the user's first message and survive context compaction.
-const SERVER_INSTRUCTIONS = `
-You have access to the CrossPad MCP server, which exposes purpose-built tools for the CrossPad embedded music controller monorepo (repos: crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui, plus app submodules).
+export const SERVER_INSTRUCTIONS = `
+CrossPad MCP server: build, flash, test and inspect the CrossPad ESP32-S3 pad controller and its STM32 co-processor, and drive its PC simulator. For a session with no shell on the bench machine these tools are the only way to reach the board. Start with crosspad_devices (what is connected) and crosspad_doctor (what is wrong). New to a CrossPad repo? Use the crosspad skill first: install, roles, cheat-sheet.
 
-NEW TO A CROSSPAD REPO OR SETTING UP? Use the \`crosspad\` skill first — it maps the ecosystem (repos, MCP tools, roles), walks install/config, and routes to per-role guides + an FAQ. Run \`bash scripts/doctor.sh\` from that skill to check your environment.
+Covers: devices and hardware-in-the-loop tests, the PC simulator, firmware build and flash, SWD trace, code and repos, the apps registry. For a whole procedure call crosspad_workflow (verify a firmware change on the board in one task, make or install an app); unsure which tool fits a task, ask crosspad_guide.
 
-TOOL TAGS — a tool description starting with a bracket tag has a platform/hardware precondition. Atomic tokens: \`[PC]\` = the crosspad-pc repo + host toolchain (build/test/inspect — no running sim); \`[PC sim]\` = a RUNNING simulator instance (launch it with crosspad_run first); \`[ESP HW]\` = a connected ESP32-S3 device; \`[STM HW]\` = an ST-Link + STM32 board. Tokens combine: \`+\` = both contexts at once (e.g. \`[PC + ESP]\`); \`|\` = either, depending on a param (e.g. \`[PC | ESP HW]\`). Untagged tools (code search, repo/git, apps registry) need no hardware.
+Reach for these before the matching shell commands: crosspad_build and crosspad_flash rather than idf.py, bench.py or ota_flash.py; crosspad_hil_run rather than crosspad-hil or bench.py test (a firmware change is proven by a scenario passing on the board, smoke at least); crosspad_cdc, crosspad_console and crosspad_ui rather than a serial port; crosspad_repo_status and crosspad_search_symbols rather than git status and grep.
 
-WHEN TO USE THESE TOOLS — in any conversation that touches a CrossPad repo, prefer the crosspad_* tools over raw shell equivalents:
+Tags at the start of a description: \`[PC]\` the crosspad-pc repo and host toolchain, \`[PC sim]\` a running simulator (crosspad_run first), \`[ESP HW]\` a connected ESP32-S3, \`[STM HW]\` an ST-Link and STM32 board; \`+\` means both at once, \`|\` either depending on a parameter. Untagged tools need none.
 
-- Inspecting code  → crosspad_search_symbols (NOT \`grep -r\`); crosspad_list_interfaces; crosspad_interface_implementations.
-- Repo state       → crosspad_repo_status (NOT \`git status\` across N repos); crosspad_repo_diff for submodule drift.
-- Building PC sim  → crosspad_check platform=pc → crosspad_build platform=pc (NOT raw cmake/ninja). Then crosspad_run; crosspad_kill when done.
-- Building ESP fw  → crosspad_build platform=idf (NOT raw \`idf.py build\`); crosspad_flash target=esp transport=uart|ota.
-- Building STM fw   → crosspad_build platform=stm (NOT raw cmake/STM32_Programmer_CLI for CrossPad_STM32_r20); crosspad_flash target=stm method=swd|dfu.
-- Tests            → crosspad_test_run (NOT raw catch2 binary).
-- Sim interaction  → crosspad_screenshot, crosspad_input, crosspad_midi, crosspad_stats, crosspad_settings_get/set.
-- Apps (registry)  → crosspad_apps_list / install / remove / update / sync (NOT manual submodule git ops).
-- Commits          → crosspad_commit (NOT raw \`git commit\`) — handles multi-repo paths and refuses on merge conflicts.
-- SWD tracing    → crosspad_trace (STM32 firmware variable RT trace over ST-Link). Run action=doctor first; resolve issues; then action=symbols → start → read.
+Shared bench: several sessions use one board. Call crosspad_bench_claim before any hardware call and crosspad_bench_release when done (crosspad_bench_status shows the holder); while someone else holds it, hardware tools answer BENCH_BUSY.
 
-WHY: these tools resolve repos dynamically from env vars, parse build output into structured errors[], stream progress, and refuse unsafe operations. Manual shell equivalents will work but lose this scaffolding and frequently break across the 5 repos.
-
-DISCOVERY: if unsure whether a repo is detected, check the \`crosspad://workspace\` resource — it lists detected repos, current branches, dirty counts, and sim status.
-
-TOOLSETS: only the \`core\` toolset (devices, doctor, snapshot, build, flash, repo_status, toolsets, task, confirm, bench_claim/bench_release/bench_status) is visible at start. Other tools live in toolsets — device (cdc/console/ui/midi/usb_mode/audio_route), sim (run/kill/check/screenshot/input/stats/settings/test_run), code (search_symbols/list_interfaces/…), git (repo_diff/submodule_update/commit), apps (apps_*), trace (crosspad_trace), hil. If a tool you need is not listed, call crosspad_toolsets action=enable toolset=<name> and re-list tools; do NOT fall back to the shell. The server also accepts --toolsets a,b / CROSSPAD_TOOLSETS at startup and --read-only (hides every non-read tool).
-
-SHARED BENCH: several sessions share one CrossPad, and opening its CDC port or flashing it breaks whoever is mid-test. Before ANY hardware call (flash, cdc, console, midi device, snapshot device, hil_run, capture, stimulus, usb_mode, trace start/write/call) call crosspad_bench_claim with your session name and purpose. granted=false means another session holds the board: do not touch it — hardware tools answer BENCH_BUSY naming the holder and ETA; claim again later. When done, crosspad_bench_release with firmware_left (what is on the board now). crosspad_bench_status shows holder, queue and what firmware was left.
-
-SAFETY: flash, bootloader/DFU requests, trace write/call are "danger" tier. In the default strict policy the tool returns resultType="confirmation_required" with a confirm_token instead of acting; re-issue the identical call with confirm_token to proceed (120 s), or the client is asked directly when it supports elicitation. A declined confirmation returns error code CANCELLED_BY_USER — do not retry it on your own.
+Confirmation: flash, bootloader/DFU requests and trace write/call ask a person to confirm: a form where the client shows one, otherwise a result with outcome="confirmation_required" and a one-time token for crosspad_confirm. A declined confirmation is CANCELLED_BY_USER; do not retry it.
 `.trim();
 
-export const server = new McpServer(
-  { name: "crosspad", version },
-  { capabilities: { logging: {}, resources: {}, prompts: {} }, instructions: SERVER_INSTRUCTIONS }
+let traceBrowserOpener: (url: string) => boolean = openInBrowser;
+export function setTraceBrowserOpener(fn: (url: string) => boolean): void { traceBrowserOpener = fn; }
+
+/**
+ * What outlives one server instance: the tool context (policy, jobs, handles,
+ * the HIL daemon accessor — each a process-wide singleton behind it), the
+ * v10 modules found in this tree and the startup toolset choice.
+ */
+export interface SharedState {
+  ctx: ToolContext;
+  modules: V10Modules;
+  enabledToolsets: string[];
+}
+
+/** The one-time work: policy, toolset and read-only parsing, the v10 modules. */
+export async function loadShared(
+  argv: string[] = process.argv.slice(2),
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<SharedState> {
+  const readOnly = hasReadOnlyFlag(argv);
+  const policy = loadPolicy({ env, readOnlyFlag: readOnly });
+  for (const line of unsupportedConfirmRules(policy)) console.error(line);
+  const ctx: ToolContext = { daemon: getHilDaemon, policy, jobs, handles };
+  return { ctx, modules: await loadV10Modules(), enabledToolsets: parseToolsets(argv, env) };
+}
+
+/** A fresh McpServer with every tool, resource and prompt registered on it. */
+export function createServer(shared: SharedState, era: ServerEra = "modern"): McpServer {
+  return buildServer(shared, era).server;
+}
+
+/** createServer plus the one-line startup summary, which main() prints once per process. */
+function buildServer(shared: SharedState, era: ServerEra): { server: McpServer; startupLine: string } {
+const toolContext = shared.ctx;
+const policy = toolContext.policy;
+const server = new McpServer(
+  { name: "crosspad", version, websiteUrl: DOCS_TOOLS_URL },
+  {
+    capabilities: { tools: { listChanged: false }, resources: {}, prompts: {} },
+    instructions: SERVER_INSTRUCTIONS,
+    // The confirmation form's requestState comes back from the client: verified before any handler sees it.
+    requestState: { verify: confirmStateCodec.verify },
+    // Every list is fixed for the life of the process, so a 2026-07-28 client may cache it.
+    cacheHints: Object.fromEntries(
+      ["tools/list", "prompts/list", "resources/list", "resources/templates/list"].map((m) => [m, CACHE_HINT]),
+    ),
+  }
 );
+// Confirmation reads the era from here: elicitInput exists on a 2025 connection only.
+setServerEra(server, era);
 
 // Which client this is and what it says it can do: the confirmation path depends
-// on it (Claude Code declares elicitation and declines every form unseen; Codex
-// shows it), so it is logged once per connection for the diagnosis.
+// on it (older Claude Code releases and Antigravity CLI declare elicitation and decline every form
+// unseen; Claude Code 2.1.332 and Codex show it), so it is logged once per connection for the diagnosis.
 server.server.oninitialized = () => {
   try {
     const info = server.server.getClientVersion();
@@ -117,14 +154,14 @@ server.server.oninitialized = () => {
   } catch { /* diagnosis only */ }
 };
 
-// v9 tools are still registered inline below. Capturing them here lets
+// v9 tools are still declared inline below. Capturing them here lets
 // registerAll() file each one into its toolset (spec §3.1) without moving
-// 1 200 lines; the SDK's tools/list order is this file's order — stable,
-// which is what prompt caching needs.
-export const legacyTools = new Map<string, RegisteredTool>();
+// 1 200 lines, and register them in TOOLSETS order.
+const legacyTools = new Map<string, LegacyRegistrar>();
+type ZodRawShape = Record<string, z.ZodType>;
 function registerLegacy<
-  OutputArgs extends ZodRawShapeCompat | AnySchema,
-  InputArgs extends undefined | ZodRawShapeCompat | AnySchema = undefined,
+  InputArgs extends ZodRawShape,
+  OutputArgs extends ZodRawShape,
 >(
   name: string,
   config: {
@@ -135,44 +172,18 @@ function registerLegacy<
     annotations?: ToolAnnotations;
     _meta?: Record<string, unknown>;
   },
-  cb: ToolCallback<InputArgs>,
-): RegisteredTool {
-  const tool = server.registerTool<OutputArgs, InputArgs>(name, config, cb);
-  legacyTools.set(name, tool);
-  return tool;
+  cb: (args: z.infer<z.ZodObject<InputArgs>>, ctx: ServerContext) => CallToolResult | Promise<CallToolResult>,
+): { update: RegisteredTool["update"] } {
+  // Deferred: registerAll() registers every tool in one pass, in TOOLSETS order.
+  let tool: RegisteredTool | undefined;
+  legacyTools.set(name, (srv) => (tool = srv.registerTool<InputArgs, OutputArgs>(name, config, cb as never /* SDK overload type mismatch (LegacyToolCallback is unexported); no runtime effect */)));
+  // update() only means something once the tool exists (handlers run after that).
+  return { update: (u) => tool?.update(u) };
 }
 
-function makeStreamLogger(logger: string): OnLine {
-  return (stream, line) => {
-    if (!line.trim()) return;
-    const level: LoggingLevel = stream === "stderr" ? "warning" : "info";
-    server.server.sendLoggingMessage({ level, logger, data: line }).catch(() => {});
-  };
-}
-
-/**
- * Compose a stream logger that ALSO emits notifications/progress when the
- * client supplied a progress token. Build/test/flash callers see a moving
- * counter (lines processed) and the latest log line as the message.
- *
- * Lines remain on the logging channel for diagnostics; progress is the
- * spec-compliant signal for "still working."
- */
-function makeProgressLogger(logger: string, extra: any): OnLine {
-  const stream = makeStreamLogger(logger);
-  const token = extra?._meta?.progressToken as string | number | undefined;
-  if (token === undefined || token === null) return stream;
-  let counter = 0;
-  return (s, line) => {
-    stream(s, line);
-    counter++;
-    extra
-      .sendNotification({
-        method: "notifications/progress",
-        params: { progressToken: token, progress: counter, message: line.slice(0, 200) },
-      })
-      .catch(() => {});
-  };
+/** Progress notifications when the request carries a token; no log channel (deprecated in 2026-07-28). */
+function makeProgressLogger(_logger: string, extra: ServerContext): OnLine {
+  return streamLines(extra).onLine;
 }
 
 /**
@@ -262,7 +273,7 @@ const ErrorField = { error: z.string().optional() };
 // (warnings[] + tail[] + auto_reconfigured) and the early-exit error envelope
 // ({success:false, error}). Only `success` is required; everything else is
 // optional so the MCP outputSchema validator accepts every code path.
-export const O_Build = {
+const O_Build = {
   success: z.boolean(),
   duration_seconds: z.number().optional(),
   errors: z.array(z.string()).optional(),
@@ -308,6 +319,14 @@ const O_BuildCheck = {
   reasons: z.array(z.string()),
   exe_exists: z.boolean(),
   exe_path: z.string(),
+  needs_reconfigure: z.boolean().describe("CMake must run again (new source files, or a submodule pin moved)."),
+  exe_age_seconds: z.number().nullable().describe("Seconds since the simulator binary was built; null when there is none."),
+  submodule_changes: z.record(z.string(), z.object({
+    pinned: z.string().nullable(),
+    current: z.string().nullable(),
+    changed: z.boolean(),
+  })).describe("crosspad-core / crosspad-gui: the pinned commit against the checked-out one."),
+  new_source_files: z.array(z.string()).describe("Source files the CMake cache does not know yet."),
   ...ErrorField,
 };
 
@@ -360,6 +379,9 @@ const O_Trace = {
   file_path: z.string().optional(),
   ui_url: z.string().optional(),
   key: z.string().optional(),
+  results: z.array(z.unknown()).optional().describe("write: one entry per target=value written."),
+  r0: z.number().optional().describe("call: the function's return register."),
+  decoded: z.unknown().optional().describe("call: r0 decoded as ret_type, when that is not u32."),
   // §11.6: last few daemon stderr lines, surfaced when device_state is an
   // error / probe_lost / exited so the caller sees *why* without a re-run.
   stderr_tail: z.string().optional(),
@@ -421,16 +443,24 @@ const O_SettingsSet = {
 };
 
 // Repo-status & repo-diff are loose aggregate structures — only the top
-// `success` is guaranteed; everything else passes through.
+// `success` is guaranteed; every repo and diff entry passes through, but every key of the
+// result itself is declared: the advertised schema is closed, and a client refuses an extra one.
 const O_RepoStatus = {
   success: z.boolean(),
   repos: z.array(z.record(z.string(), z.unknown())).optional(),
+  crosspad_pc_mode: z.enum(["dev-mode", "submodule-mode", "unknown"]).optional()
+    .describe("How crosspad-pc holds crosspad-core: dev-mode (a symlink to the sibling checkout), submodule-mode (a real submodule), or unknown (no crosspad-pc, or no such submodule)."),
+  submodule_sync: z.record(z.string(), z.object({
+    pinned: z.string().nullable().describe("The commit the parent repo pins."),
+    local_head: z.string().nullable().describe("HEAD of the local checkout; null when it is not there."),
+    in_sync: z.boolean().describe("The local HEAD is the pinned commit."),
+  })).optional().describe("Keyed '<parent>/<submodule>' (crosspad-pc and platform-idf, crosspad-core and crosspad-gui)."),
   ...ErrorField,
 };
 
 const O_RepoDiff = {
   success: z.boolean(),
-  parent: z.string().optional(),
+  parent_repo: z.string().optional().describe("The parent repo that was inspected."),
   submodules: z.array(z.record(z.string(), z.unknown())).optional(),
   ...ErrorField,
 };
@@ -458,18 +488,22 @@ const O_Commit = {
 
 const O_SearchSymbols = {
   success: z.boolean(),
-  matches: z.array(z.record(z.string(), z.unknown())).optional(),
-  total: z.number().int().optional(),
-  truncated: z.boolean().optional(),
+  query: z.string().optional().describe("The search text, as given."),
+  kind_filter: z.string().optional().describe("The kind filter, when one was given."),
+  results: z.array(z.record(z.string(), z.unknown())).optional().describe("The matches, up to max_results."),
+  total_matches: z.number().int().optional().describe("How many matches were found before the cut at max_results."),
+  truncated: z.boolean().optional().describe("The list stops at max_results."),
   ...ErrorField,
 };
 
 const O_Architecture = {
   success: z.boolean(),
-  // any of: interfaces[], implementations[], capabilities, etc.
+  // which of these arrives depends on the query: list, implementations <name>, capabilities
   interfaces: z.array(z.unknown()).optional(),
+  interface: z.string().optional().describe("implementations: the interface asked about."),
+  defined_in: z.string().optional().describe("implementations: the header that declares it, or 'not found'."),
   implementations: z.array(z.unknown()).optional(),
-  capabilities: z.array(z.unknown()).optional(),
+  flags: z.array(z.string()).optional().describe("capabilities: the Capability enum flags."),
   platforms: z.record(z.string(), z.unknown()).optional(),
   ...ErrorField,
 };
@@ -494,6 +528,7 @@ const O_AppAction = {
   platform: z.string(),
   app_name: z.string().optional(),
   output: z.string(),
+  log_tail: z.array(z.string()).optional(),
   ...ErrorField,
 };
 
@@ -508,16 +543,7 @@ const PlatformPcOnly = z.enum(["pc"]).default("pc").describe("Platform — curre
 registerLegacy(
   "crosspad_build",
   {
-    description:
-      "[PC | ESP | STM HW] Build CrossPad for the given platform.\n" +
-      "  • platform='pc'  → CMake + Ninja host simulator. PREFER THIS over `cmake --build build` (picks right MSVC env on Windows, parses errors/warnings, streams progress).\n" +
-      "  • platform='idf' → idf.py build for ESP32-S3 firmware. PREFER THIS over raw `idf.py build` (sources IDF env, auto-fullcleans when new apps detected, parses errors/warnings). Follows the board revision resolved by tools/crosspad_board.py — passes -B build_<rev> -DSDKCONFIG=sdkconfig.<rev>; refuses if no revision is known.\n" +
-      "  • platform='stm' → CMake + Ninja + arm-none-eabi for STM32G0 firmware (CrossPad r20). Uses CMakePresets (Debug/Release); output is build/<preset>/CrossPad_STM32_r20.elf.\n" +
-      "Mode×platform compatibility:\n" +
-      "  • incremental → all (default)\n" +
-      "  • clean       → all (wipes build dir, then builds)\n" +
-      "  • reconfigure → PC & STM (re-runs cmake without wiping cache)\n" +
-      "  • fullclean   → IDF only (runs idf.py fullclean, then builds)",
+    description: "[PC | ESP | STM HW] Build CrossPad firmware or the simulator for one platform ('pc', 'idf' or 'stm'), streaming progress and returning parsed errors and warnings. 'pc' = CMake + Ninja host simulator (picks the MSVC env on Windows); 'idf' = idf.py build of the ESP32-S3 firmware (sources the IDF env, auto-fullcleans when new apps appear, passes -B build_<rev> -DSDKCONFIG=sdkconfig.<rev> for the board revision from tools/crosspad_board.py, refuses if no revision is known); 'stm' = CMake + Ninja + arm-none-eabi for the STM32G0 (CrossPad r20) via CMakePresets, output build/<preset>/CrossPad_STM32_r20.elf. Mode support: incremental and clean = all platforms; reconfigure = PC and STM; fullclean = IDF only.",
     inputSchema: {
       platform: BuildPlatform,
       mode: z.enum(["incremental", "clean", "fullclean", "reconfigure"])
@@ -535,29 +561,29 @@ registerLegacy(
     outputSchema: O_Build,
     annotations: ANN_DESTRUCTIVE,
   },
-  async ({ platform, mode, build_type, board }, extra: any) => {
+  async ({ platform, mode, build_type, board }, extra: ServerContext) => {
     if (platform === "pc") {
       if (mode === "fullclean") return err("mode='fullclean' is IDF-only. PC supports: incremental, clean, reconfigure.");
       const onLine = makeProgressLogger("build-pc", extra);
-      return jsonResponse(await crosspadBuild(mode as "incremental" | "clean" | "reconfigure", onLine, build_type, extra.signal));
+      return jsonResponse(await crosspadBuild(mode as "incremental" | "clean" | "reconfigure", onLine, build_type, extra.mcpReq.signal));
     }
     if (platform === "stm") {
       if (mode === "fullclean") return err("mode='fullclean' is IDF-only. STM supports: incremental, clean, reconfigure.");
       const onLine = makeProgressLogger("build-stm", extra);
-      return jsonResponse(await crosspadStmBuild(mode as "incremental" | "clean" | "reconfigure", onLine, build_type, extra.signal));
+      return jsonResponse(await crosspadStmBuild(mode as "incremental" | "clean" | "reconfigure", onLine, build_type, extra.mcpReq.signal));
     }
     // idf
     if (mode === "reconfigure") return err("mode='reconfigure' is PC/STM-only. IDF supports: incremental, clean, fullclean.");
     const idfMode = mode === "incremental" ? "build" : mode;
     const onLine = makeProgressLogger("build-idf", extra);
-    return jsonResponse(await crosspadIdfBuild(idfMode as "build" | "fullclean" | "clean", onLine, extra.signal, board));
+    return jsonResponse(await crosspadIdfBuild(idfMode as "build" | "fullclean" | "clean", onLine, extra.mcpReq.signal, board));
   }
 );
 
 registerLegacy(
   "crosspad_run",
   {
-    description: "[PC] Launch the built simulator binary in the background. Returns pid + exe_path + port. Refuses to spawn a duplicate if one is already responding on the control port; a second instance needs its own `port` (the simulator exits with code 3 when it cannot bind, and the reply carries its log tail). Fails if binary not built — call crosspad_build first. The simulator manipulates the desktop's audio sinks on start; do not launch one beside a user's session without need. Currently PC-only (IDF firmware doesn't run on the host).",
+    description: "[PC] Launch the built PC simulator (crosspad-pc) in the background. Returns pid, exe_path and port. Refuses to start a duplicate when one already answers on the control port; a second instance needs its own `port` (the simulator exits with code 3 when it cannot bind, and the reply carries its log tail). Fails if the binary is not built: call crosspad_build first. The simulator manipulates the desktop's audio sinks on start, so do not launch one beside a user's session without need.",
     inputSchema: {
       platform: PlatformPcOnly,
       force: z.boolean().default(false)
@@ -602,7 +628,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_kill",
   {
-    description: "[PC sim] Stop ONE PC simulator: the process that listens on the control port (`port`, default 19840 / CROSSPAD_REMOTE_PORT), or the exact `pid`. Never matches by name; a process holding the port that is not a CrossPad binary is reported and left alone, so another instance (the user's own) survives. `all=true` is the explicit sweep over every process running the built binary. SIGTERM, waits up to 3s, then SIGKILL stragglers. Returns killed PIDs and whether anything still answers on the port. Currently PC-only.",
+    description: "[PC sim] Stop one PC simulator: the process listening on the control port (`port`, default 19840 / CROSSPAD_REMOTE_PORT) or the exact `pid`. Never matches by name; a process holding the port that is not a CrossPad binary is reported and left alone, so another instance (the user's own) survives. `all=true` is the explicit sweep over every process running the built binary. SIGTERM, waits up to 3 s, then SIGKILL. Returns the killed PIDs and whether anything still answers on the port.",
     inputSchema: {
       platform: PlatformPcOnly,
       port: SimPort,
@@ -620,25 +646,20 @@ registerLegacy(
 registerLegacy(
   "crosspad_check",
   {
-    description: "[PC] Health check for a build — detects stale exe, new sources missing from build system, dirty submodules. Use before crosspad_build to decide if rebuild needed. Currently PC-only.",
+    description: "[PC] Check whether the PC simulator build is current: detects a stale exe, new sources missing from the build system and dirty submodules. Use before crosspad_build to decide whether a rebuild is needed.",
     inputSchema: {
       platform: PlatformPcOnly,
     },
     outputSchema: O_BuildCheck,
     annotations: ANN_READ_ONLY,
   },
-  async (_args: unknown, extra: any) => jsonResponse({ success: true, exe_path: _BIN_EXE, ...(await crosspadBuildCheck({ signal: extra?.signal })) })
+  async (_args: unknown, extra: ServerContext) => jsonResponse({ success: true, exe_path: _BIN_EXE, ...(await crosspadBuildCheck({ signal: extra.mcpReq.signal })) })
 );
 
 registerLegacy(
   "crosspad_log",
   {
-    description:
-      "[PC | ESP HW] Capture logs (consolidated; replaces crosspad_log_pc and crosspad_log_idf in v6).\n" +
-      "  • target='pc'  → spawn the built sim binary, capture stdout/stderr, then kill it. " +
-      "Fields used: timeout_seconds (default 5), max_lines (default 200). `port` and `filter` MUST be omitted.\n" +
-      "  • target='idf' → read serial from a connected ESP32-S3 via pyserial (no TTY needed). " +
-      "Fields used: port (auto-detected if omitted), timeout_seconds (default 10), max_lines (default 500), filter (substring, case-insensitive).",
+    description: "[PC | ESP HW] Capture a log from the PC simulator (target='pc') or from a connected ESP32-S3's serial output (target='idf'), and return the captured lines. target='pc' spawns the built simulator, captures its stdout/stderr and kills it (uses timeout_seconds, max_lines; `port` and `filter` must be omitted); target='idf' reads the serial output of a connected ESP32-S3 via pyserial, no TTY needed (uses port, auto-detected when omitted, timeout_seconds, max_lines, filter as a case-insensitive substring, reset_to_boot). Defaults are on the parameters.",
     inputSchema: {
       target: z.enum(["pc", "idf"]).describe("'pc' = run+capture sim binary (uses timeout_seconds?,max_lines? — port/filter MUST be omitted); 'idf' = read serial from connected ESP device (uses port?,timeout_seconds?,max_lines?,filter?,reset_to_boot?)."),
       port: Port.optional().describe("idf only. Serial port path. Auto-detected if omitted; required when multiple devices connected. MUST be omitted for target=pc."),
@@ -652,19 +673,22 @@ registerLegacy(
     outputSchema: O_Log,
     annotations: ANN_READ_ONLY,
   },
-  async ({ target, port, timeout_seconds, max_lines, filter, reset_to_boot }, extra: any) => {
+  async ({ target, port, timeout_seconds, max_lines, filter, reset_to_boot }, extra: ServerContext) => {
     if (target === "pc") {
       if (port) return err("Field 'port' is not used when target='pc'.");
       if (filter) return err("Field 'filter' is not used when target='pc'.");
       const onLine = makeProgressLogger("log-pc", extra);
       return jsonResponse({
-        ...(await crosspadLog(timeout_seconds ?? 5, max_lines ?? 200, onLine, extra.signal)),
+        ...(await crosspadLog(timeout_seconds ?? 5, max_lines ?? 200, onLine, extra.mcpReq.signal)),
       });
     }
     // target === "idf"
+    if (decide(toolContext.policy, "crosspad_log", { target, reset_to_boot }) === "hidden") {
+      return jsonResponse({ success: false, error: { code: "HIDDEN", message: "crosspad_log reset_to_boot is hidden by policy" } });
+    }
     const onLine = makeProgressLogger("log-idf", extra);
     return jsonResponse({
-      ...(await crosspadIdfMonitor(port, timeout_seconds ?? 10, max_lines ?? 500, filter, onLine, extra.signal, reset_to_boot ?? false)),
+      ...(await crosspadIdfMonitor(port, timeout_seconds ?? 10, max_lines ?? 500, filter, onLine, extra.mcpReq.signal, reset_to_boot ?? false)),
     });
   }
 );
@@ -687,8 +711,6 @@ registerLegacy(
 // §12.4 injectable browser opener — defaults to the real platform opener but is
 // overridable (setTraceBrowserOpener) so a unit test can assert auto-open is
 // called/skipped without launching a real browser. Returns true if it spawned.
-let traceBrowserOpener: (url: string) => boolean = openInBrowser;
-export function setTraceBrowserOpener(fn: (url: string) => boolean): void { traceBrowserOpener = fn; }
 
 const TraceAction = z.enum([
   "doctor", "config_set", "symbols", "start", "stop",
@@ -708,13 +730,20 @@ function traceProbe(): string | null {
 /** What the human approving a `write`/`call` needs to read to judge it. */
 function summarizeTrace(a: Record<string, unknown>): string {
   const action = String(a.action);
+  const probe = traceProbe();
+  const where = ` on the STM32 over SWD${probe ? ` (probe ${clip(probe, 24)})` : ""}?`;
   if (action === "write") {
-    return `Poke the STM32 through SWD: ${(a.writes as string[] | undefined)?.join(", ") ?? "(none)"}. ` +
-      "These are raw memory writes to live SRAM or peripheral registers on a running board.";
+    const writes = (a.writes as string[] | undefined) ?? [];
+    const count = writes.length > 1 ? ` (${writes.length} writes)` : "";
+    return withHeadline(headline("Write ", writes.length === 0 ? "(none)" : writes.join(", "), count + where),
+      "Raw memory writes to live SRAM or peripheral registers on a running board.\n" +
+      `Writes: ${writes.join(", ") || "(none)"}`);
   }
   if (action === "call") {
-    return `HALT the STM32 core and call ${String(a.func)}(${((a.args as number[] | undefined) ?? []).join(", ")}) in firmware, ` +
-      "then resume. Anything the function touches happens for real, and the halt itself stops pad scanning and charging.";
+    const call = `${String(a.func)}(${((a.args as number[] | undefined) ?? []).join(", ")})`;
+    return withHeadline(headline("Call ", call, where),
+      `HALTS the STM32 core, calls ${call} in firmware, then resumes.\n` +
+      "Anything the function touches happens for real, and the halt itself stops pad scanning and charging.");
   }
   return `crosspad_trace ${action}`;
 }
@@ -728,7 +757,7 @@ function summarizeTrace(a: Record<string, unknown>): string {
 /** crosspad_trace actions that attach to the board over SWD. */
 const TRACE_BOARD_ACTIONS = new Set(["start", "write", "call", "device_state"]);
 
-async function gateTrace(rawArgs: Record<string, unknown>, extra: any): Promise<CallToolResult | null> {
+async function gateTrace(rawArgs: Record<string, unknown>, extra: ServerContext): Promise<CallToolResult | null> {
   const action = String(rawArgs.action);
   const decision = decide(policy, "crosspad_trace", rawArgs);
   if (decision === "allow") return null;
@@ -740,28 +769,16 @@ async function gateTrace(rawArgs: Record<string, unknown>, extra: any): Promise<
   );
   if (c.status === "approved") return null;
   if (c.status === "declined") {
-    return err(`crosspad_trace ${action} was declined by the user — do not retry without asking again.`, { action });
+    return err(`CANCELLED_BY_USER: crosspad_trace ${action} was declined by the user — do not retry without asking again.`, { action });
   }
-  return c.result;
+  if (c.status === "token" || c.status === "input_required") return c.result;
+  return confirmationUnresolved("crosspad_trace");
 }
 
 registerLegacy(
   "crosspad_trace",
   {
-    description:
-      "[STM HW] Real-time SWD tracer for the STM32G0B1 firmware (ST-Link). Non-halting RAM polling of firmware variables resolved from the Debug ELF (like ST-Studio/CubeMonitor). Pick an `action`:\n" +
-      "  • doctor       → environment precheck → issues[] (run this FIRST; resolve issues, then config_set).\n" +
-      "  • config_set   → persist a resolved path/serial to ~/.config/crosspad-mcp/config.json (key,value).\n" +
-      "  • symbols      → list/search traceable variables from the ELF (query optional).\n" +
-      "  • start        → begin a background trace (signals[], rate_hz).\n" +
-      "  • stop         → end the active trace.\n" +
-      "  • add/remove   → mutate the live poll set of the active trace (signals[]); returns the current signal set.\n" +
-      "  • status       → device_state (running/stop_suspected/exited), sample_count, actual_fs, signals.\n" +
-      "  • read         → recent samples downsampled + per-signal stats (cheap; safe for the LLM).\n" +
-      "  • save         → export the in-memory buffer to CSV (returns file_path).\n" +
-      "  • device_state → deep low-power/STOP register dump.\n" +
-      "  • ui           → returns the localhost dashboard URL.\n" +
-      "Signal names accept array indexing, e.g. 's_inputs[0]', 's_adc_raw[3]'.",
+    description: "[STM HW] Real-time SWD trace of STM32G0B1 firmware variables over ST-Link: non-halting RAM polling of variables resolved from the Debug ELF (like ST-Studio/CubeMonitor). Pick an `action`: doctor (environment precheck -> issues[]; run first, resolve them, then config_set), config_set (persist a path/serial to ~/.config/crosspad-mcp/config.json), symbols (list/search traceable variables, `query` optional), start (begin a background trace: signals[], rate_hz), stop, add/remove (change the live signal set of the active trace), status (device_state running/stop_suspected/exited, sample_count, actual_fs, signals), read (recent samples downsampled with per-signal stats; cheap), save (export the buffer to CSV, returns file_path), device_state (deep low-power/STOP register dump), ui (the localhost dashboard URL), plus write and call, which are danger tier and need confirmation. Signal names accept array indexing, e.g. 's_inputs[0]', 's_adc_raw[3]'.",
     inputSchema: {
       action: TraceAction.describe(
         "Required params per action — doctor/stop/status/device_state/ui: (none); " +
@@ -794,14 +811,14 @@ registerLegacy(
     // see that, even though most actions here only read.
     annotations: ANN_DESTRUCTIVE_OPEN,
   },
-  async (rawTraceArgs: any, extra: any) => {
+  async (rawTraceArgs: any, extra: ServerContext) => {
     const blocked = await gateTrace(rawTraceArgs as Record<string, unknown>, extra);
     if (blocked) return blocked;
     if (TRACE_BOARD_ACTIONS.has(String(rawTraceArgs.action))) {
       // The ST-Link session is outside the crosspad-hil daemon, so it asks the
       // bench lease itself: another session may be mid-test or mid-DFU.
       try {
-        await benchGate(getHilDaemon(), `crosspad_trace ${rawTraceArgs.action}`, undefined, extra?.signal);
+        await benchGate(getHilDaemon(), `crosspad_trace ${rawTraceArgs.action}`, undefined, extra.mcpReq.signal);
       } catch (e) {
         if (!(e instanceof HilError)) throw e;
         return err(`${e.code}: ${e.message}${e.hint ? ` — ${e.hint}` : ""}`, { action: rawTraceArgs.action });
@@ -822,7 +839,7 @@ registerLegacy(
         return ok({ action, key, file_path: "~/.config/crosspad-mcp/config.json" });
       }
       case "symbols": {
-        const r = await listSymbols(query, undefined, extra.signal);
+        const r = await listSymbols(query, undefined, extra.mcpReq.signal);
         if (!r.success) return err(r.error ?? "symbol resolution failed", { action });
         return ok({ action, symbols: r.symbols });
       }
@@ -952,7 +969,7 @@ registerLegacy(
         return ok({ action, file_path: csvPath });
       }
       case "device_state": {
-        const r = await getDeviceState(extra.signal);
+        const r = await getDeviceState(extra.mcpReq.signal);
         if (!r.success) return err(r.error ?? "device_state read failed", { action });
         // Pack regs/decoded into `stats` (a schema field) so they survive
         // outputSchema validation — O_Trace has no top-level regs/decoded keys.
@@ -1011,7 +1028,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_test_run",
   {
-    description: "[PC] Build and run the Catch2 test suite for crosspad-pc. PREFER THIS over invoking the test binary directly — configures cmake with BUILD_TESTING=ON, parses Catch2 output into passed/failed counts and errors, supports filter and list_only. Pass `labels` to run the GUI harness instead: those cases live in a second executable that only CTest knows how to launch.",
+    description: "[PC] Build and run the Catch2 test suite of crosspad-pc: configures cmake with BUILD_TESTING=ON, parses the output into passed/failed counts and errors, supports filter and list_only. Pass `labels` to run the GUI harness instead; those cases live in a second executable that only CTest knows how to launch.",
     inputSchema: {
       filter: z.string().default("")
         .describe("Catch2 test filter (e.g. '[core]', 'PadManager*'). Default '' (empty) runs ALL tests — there is no opt-out for 'no tests'. With `labels` it becomes a regex over CTest entry names instead."),
@@ -1023,9 +1040,9 @@ registerLegacy(
     outputSchema: O_Test,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   },
-  async ({ filter, list_only, labels }, extra: any) => {
+  async ({ filter, list_only, labels }, extra: ServerContext) => {
     const onLine = makeProgressLogger("test", extra);
-    return jsonResponse((await crosspadTest(filter, list_only, onLine, extra.signal, labels)));
+    return jsonResponse((await crosspadTest(filter, list_only, onLine, extra.mcpReq.signal, labels)));
   }
 );
 
@@ -1036,16 +1053,12 @@ registerLegacy(
 registerLegacy(
   "crosspad_screenshot",
   {
-    description:
-      "[PC sim] Capture a PNG screenshot from the running PC simulator. " +
-      "Default behavior (return_inline=false): saves to <crosspad-pc>/screenshots/ and returns metadata + file_path (cheap, no token cost). " +
-      "Set return_inline=true ONLY when the LLM needs to actually see the image — that returns base64 inline and burns ~50-150k tokens. " +
-      "The reply carries `lcd_origin` [x, y] and `scale`: where the 320x240 panel sits in the returned image. A pixel (px, py) of a region='full' capture is LCD coordinate ((px - x) / scale, (py - y) / scale) — what crosspad_input action=click takes by default; a region='lcd' capture is already in LCD space (origin [0, 0]).",
+    description: "[PC sim] Screenshot of the running PC simulator as a PNG, of the whole window or the 320x240 LCD, saved to disk or returned inline as an image block. By default it is saved under <crosspad-pc>/screenshots/ and the reply carries metadata and file_path; set `return_inline` to get the image block instead. The reply carries `lcd_origin` [x, y] and `scale`, where the 320x240 panel sits in the image: a pixel (px, py) of a region='full' capture is LCD coordinate ((px - x) / scale, (py - y) / scale), what crosspad_input action=click takes by default; a region='lcd' capture is already in LCD space (origin [0, 0]).",
     inputSchema: {
       filename: z.string().optional()
         .describe("Custom filename (saved under <crosspad-pc>/screenshots/). Default: screenshot_<timestamp>.png. Ignored when return_inline=true."),
       return_inline: z.boolean().default(false)
-        .describe("false (default) = save to disk, return file_path (token-cheap). true = return base64 image content for the LLM to view (token-expensive — only when the image must be analyzed)."),
+        .describe("false (default) = save to disk and return file_path. true = return the PNG as an image block you can see, with the metadata as compact JSON beside it; no file is written."),
       region: z.enum(["full", "lcd"]).default("full")
         .describe("'full' (default) = the whole emulator window. 'lcd' = only the 320x240 screen, cropped by this server (the simulator's own lcd crop is 18 px stale)."),
       port: SimPort,
@@ -1066,7 +1079,7 @@ registerLegacy(
         return {
           content: [
             { type: "image" as const, data: result.data_base64, mimeType: "image/png" },
-            { type: "text" as const, text: JSON.stringify(meta, null, 2) },
+            { type: "text" as const, text: JSON.stringify(meta) },
           ],
           structuredContent: meta,
         };
@@ -1095,22 +1108,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_input",
   {
-    description:
-      "[PC sim] Send one input event to the running PC simulator (consolidated; replaces 7 v5 tools). " +
-      "Pick an `action`, then supply ONLY the fields it needs — extras are ignored. " +
-      "Required fields per action:\n" +
-      "  • pad_press            → pad (velocity optional, default 127)\n" +
-      "  • pad_release          → pad\n" +
-      "  • encoder_rotate       → delta (positive=CW, negative=CCW)\n" +
-      "  • encoder_press        → (none)\n" +
-      "  • encoder_release      → (none)\n" +
-      "  • click                → x, y (space optional, default 'lcd'; hold_ms optional, default 120)\n" +
-      "  • drag                 → x1, y1, x2, y2 (space optional, default 'lcd'; ms = time to travel, steps, rest_ms = held still at the end before release — longer than LVGL's momentum window lets go without a flick). The reply comes at once; the drag then takes ms+rest_ms. Swipes (the top bar, the drawer) are drags; read the result with crosspad_stats view=top_bar.\n" +
-      "  • key                  → keycode (SDL keycode int)\n" +
-      "click coordinates are in LCD space by default — the 320x240 panel, i.e. what crosspad_screenshot region='lcd' shows and what ENC_GROUP labels use. " +
-      "Pass space='window' for pixels of a region='full' capture. The reply's `response` reports where the click landed in both spaces (`window`, `lcd`, `in_lcd`) " +
-      "and `hit` — the LVGL object class and LCD-space rect the press is delivered to (null = nothing under the pointer), so a click on empty background is not mistaken for one on a widget. " +
-      "Requires the simulator to be running (crosspad_run first).",
+    description: "[PC sim] Send one input event to the running PC simulator (crosspad_run first): pad_press / pad_release, encoder_rotate / encoder_press / encoder_release, click, drag, key. `action` picks the event; fields it does not use are ignored. x, y (click) and x1..y2 (drag) are in LCD space by default (the 320x240 panel, as in a region='lcd' screenshot and the ENC_GROUP labels); space='window' means pixels of a region='full' capture. A click's reply reports where it landed in both spaces (`window`, `lcd`, `in_lcd`) and `hit`, the LVGL object class and LCD-space rect the press is delivered to (null = nothing under the pointer), so a click on empty background is not mistaken for one on a widget. A drag's reply comes at once, before the drag finishes (it takes ms + rest_ms); swipes (the top bar, the drawer) are drags, read the result with crosspad_stats view=top_bar.",
     inputSchema: {
       action: z.enum([
         "pad_press", "pad_release",
@@ -1132,7 +1130,7 @@ registerLegacy(
       y2: z.number().int().min(0).optional().describe("Required for action=drag. End Y in `space`."),
       ms: z.number().int().min(0).max(10000).optional().describe("For action=drag: how long the pointer takes from start to end (simulator default applies when omitted)."),
       steps: z.number().int().min(1).max(200).optional().describe("For action=drag: how many intermediate moves."),
-      rest_ms: z.number().int().min(0).max(10000).optional().describe("For action=drag: how long the pointer rests at the end before release."),
+      rest_ms: z.number().int().min(0).max(10000).optional().describe("For action=drag: how long the pointer rests at the end before release. Longer than LVGL's momentum window, it lets go without a flick."),
       port: SimPort,
       keycode: z.number().int().optional().describe("Required for action=key. SDL keycode (e.g. 27=ESC, 32=SPACE, 13=RETURN)."),
     },
@@ -1186,7 +1184,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_stats",
   {
-    description: "[PC sim] Read runtime state from the running PC simulator. view='stats' (default): pad state, capabilities, heap, registered apps, active pad logic. view='top_bar': which of the transport/status bars is the page, the row's scroll, the drawer, where the encoder's focus is and the last screen-wide swipe — the read-back for crosspad_input action=drag.",
+    description: "[PC sim] Read runtime state from the running PC simulator: pad state, capabilities, heap, apps and active pad logic (view='stats', default), or the top bar (view='top_bar'). view='top_bar' reports which of the transport/status bars is the page, the row's scroll, the drawer, where the encoder's focus is and the last screen-wide swipe; the read-back for crosspad_input action=drag.",
     inputSchema: {
       view: z.enum(["stats", "top_bar"]).default("stats")
         .describe("Which state to read."),
@@ -1221,7 +1219,7 @@ let publishedSettingsCategories = settingsCategories();
 const settingsGetTool = registerLegacy(
   "crosspad_settings_get",
   {
-    description: "[PC sim] Read settings from the running simulator.",
+    description: "[PC sim] Read settings from the running PC simulator (all, or one category).",
     inputSchema: settingsCategoryParams(publishedSettingsCategories),
     outputSchema: O_SettingsGet,
     annotations: ANN_READ_ONLY,
@@ -1230,7 +1228,7 @@ const settingsGetTool = registerLegacy(
     const live = settingsCategories();
     if (live.join(" ") !== publishedSettingsCategories.join(" ")) {
       publishedSettingsCategories = live;
-      settingsGetTool.update({ paramsSchema: settingsCategoryParams(live) });
+      settingsGetTool.update({ paramsSchema: z.object(settingsCategoryParams(live)) });
     }
     return jsonResponse(await crosspadSettingsGet(category, port));
   }
@@ -1239,7 +1237,7 @@ const settingsGetTool = registerLegacy(
 registerLegacy(
   "crosspad_settings_set",
   {
-    description: "[PC sim] Write a single setting on the running simulator.",
+    description: "[PC sim] Write one setting on the running PC simulator by key and return the key and the value it now holds. The key is a flat name or a dotted category.field; use crosspad_settings_get to discover valid keys. It fails when the simulator is not running.",
     inputSchema: {
       key: z.string().min(1)
         .describe("Setting key. Either a flat name ('lcd_brightness') or dotted category.field ('keypad.eco_mode', 'vibration.enable'). Use crosspad_settings_get to discover valid keys."),
@@ -1260,18 +1258,18 @@ registerLegacy(
 registerLegacy(
   "crosspad_repo_status",
   {
-    description: "Git status across ALL detected CrossPad repos in one call: branch, HEAD, dirty files, submodule sync state. PREFER THIS over running `git status` per repo — handles the 5-repo monorepo layout in one shot.",
+    description: "Git status across all detected CrossPad repos in one call, returning each repo's branch, HEAD, dirty files and submodule sync state. It covers crosspad-pc, platform-idf, ESP32-S3, crosspad-core, crosspad-gui and the app submodules.",
     inputSchema: {},
     outputSchema: O_RepoStatus,
     annotations: ANN_READ_ONLY,
   },
-  async (_args: unknown, extra: any) => jsonResponse({ success: true, ...(await crosspadReposStatus({ signal: extra?.signal })) })
+  async (_args: unknown, extra: ServerContext) => jsonResponse({ success: true, ...(await crosspadReposStatus({ signal: extra.mcpReq.signal })) })
 );
 
 registerLegacy(
   "crosspad_repo_diff",
   {
-    description: "Show submodule drift in a parent repo (crosspad-pc or platform-idf): commits ahead/behind pinned, changed files, uncommitted work. Use to inspect dev-mode work before pinning.",
+    description: "Show submodule drift in a parent repo (crosspad-pc or platform-idf): commits ahead/behind the pinned one, changed files, uncommitted work. Use to inspect dev-mode work before pinning.",
     inputSchema: {
       submodule: z.enum(["crosspad-core", "crosspad-gui", "both"]).default("both")
         .describe("Which submodule to inspect."),
@@ -1281,8 +1279,8 @@ registerLegacy(
     outputSchema: O_RepoDiff,
     annotations: ANN_READ_ONLY,
   },
-  async ({ submodule, parent }, extra: any) =>
-    jsonResponse({ success: true, ...(await crosspadDiffCore(submodule, parent, { signal: extra?.signal })) })
+  async ({ submodule, parent }, extra: ServerContext) =>
+    jsonResponse({ success: true, ...(await crosspadDiffCore(submodule, parent, { signal: extra.mcpReq.signal })) })
 );
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1292,7 +1290,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_submodule_update",
   {
-    description: "Update a submodule in a parent repo to the latest commit on a tracking branch (git fetch + checkout origin/<branch> + stage). Destructive: discards local commits in the submodule that aren't on the remote branch.",
+    description: "Update a submodule in a parent repo to the latest commit on a tracking branch (git fetch + checkout origin/<branch> + stage). Destructive: discards local commits in the submodule that are not on the remote branch.",
     inputSchema: {
       submodule: Submodule,
       repo: RepoAlias.describe("Parent repo containing the submodule (idf, pc, arduino, or full name)"),
@@ -1301,14 +1299,14 @@ registerLegacy(
     outputSchema: O_SubmoduleUpdate,
     annotations: ANN_DESTRUCTIVE_OPEN,
   },
-  async ({ submodule, repo, branch }, extra: any) =>
-    jsonResponse(await crosspadSubmoduleUpdate(submodule, repo, branch, { signal: extra?.signal }))
+  async ({ submodule, repo, branch }, extra: ServerContext) =>
+    jsonResponse(await crosspadSubmoduleUpdate(submodule, repo, branch, { signal: extra.mcpReq.signal }))
 );
 
 registerLegacy(
   "crosspad_commit",
   {
-    description: "Commit staged changes in a specific CrossPad repo. PREFER THIS over raw `git commit` — handles repo aliases (idf/pc/arduino/core/gui), refuses on merge conflicts, uses 0600 tempfiles for messages (no shell-quoting issues with quotes/newlines/backticks), and never pushes. Stages files[] first if supplied.",
+    description: "Commit staged changes in one CrossPad repo; repo aliases idf/pc/arduino/core/gui work. Refuses on merge conflicts, writes the message through a 0600 tempfile (quotes, newlines and backticks are safe) and never pushes. Stages files[] first if supplied.",
     inputSchema: {
       repo: RepoAlias,
       message: z.string().min(1).describe("Commit message. Newlines/quotes/backticks are safe — passed via 0600 tempfile, not shell-quoted."),
@@ -1318,8 +1316,8 @@ registerLegacy(
     outputSchema: O_Commit,
     annotations: ANN_DESTRUCTIVE,
   },
-  async ({ repo, message, files }, extra: any) =>
-    jsonResponse(await crosspadCommit(repo, message, files, { signal: extra?.signal }))
+  async ({ repo, message, files }, extra: ServerContext) =>
+    jsonResponse(await crosspadCommit(repo, message, files, { signal: extra.mcpReq.signal }))
 );
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1329,7 +1327,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_search_symbols",
   {
-    description: "Search for symbol DEFINITIONS (classes, functions, macros, enums, typedefs) across CrossPad repos via git grep. PREFER THIS over raw `grep -r` or `git grep` — it filters to definitions only (skips call sites/declarations), classifies kind, and aggregates across all repos automatically. Substring match: 'Foo' matches FooBar, MyFoo. Vendored/generated trees (lvgl, managed_components, thorvg, TFT_eSPI, STM Drivers/Middlewares/CMSIS, build, …) are skipped by default — pass include_vendored=true to scan them.",
+    description: "Search symbol DEFINITIONS (classes, functions, macros, enums, typedefs) across the CrossPad repos via git grep. Filters to definitions only (skips call sites and declarations), classifies the kind and aggregates all repos. Substring match: 'Foo' matches FooBar and MyFoo. Vendored and generated trees (lvgl, managed_components, thorvg, TFT_eSPI, STM Drivers/Middlewares/CMSIS, build, ...) are skipped; pass include_vendored=true to scan them.",
     inputSchema: {
       query: z.string().min(1).describe("Symbol name (substring match, case-insensitive on filter)"),
       kind: z.enum(["class", "function", "macro", "enum", "typedef", "all"]).default("all"),
@@ -1344,25 +1342,25 @@ registerLegacy(
     outputSchema: O_SearchSymbols,
     annotations: ANN_READ_ONLY,
   },
-  async ({ query, kind, repos, max_results, context_lines, include_vendored }, extra: any) =>
-    jsonResponse({ success: true, ...(await crosspadSearchSymbols(query, kind, repos, max_results, context_lines, include_vendored, { signal: extra?.signal })) })
+  async ({ query, kind, repos, max_results, context_lines, include_vendored }, extra: ServerContext) =>
+    jsonResponse({ success: true, ...(await crosspadSearchSymbols(query, kind, repos, max_results, context_lines, include_vendored, { signal: extra.mcpReq.signal })) })
 );
 
 registerLegacy(
   "crosspad_list_interfaces",
   {
-    description: "List all crosspad-core interfaces (I*-prefixed classes in crosspad-core/include/crosspad/).",
+    description: "List the crosspad-core interfaces (I*-prefixed classes in crosspad-core/include/crosspad/).",
     inputSchema: {},
     outputSchema: O_Architecture,
     annotations: ANN_READ_ONLY,
   },
-  async (_args: unknown, extra: any) => jsonResponse({ success: true, ...(await crosspadInterfaces("list", { signal: extra?.signal })) })
+  async (_args: unknown, extra: ServerContext) => jsonResponse({ success: true, ...(await crosspadInterfaces("list", { signal: extra.mcpReq.signal })) })
 );
 
 registerLegacy(
   "crosspad_interface_implementations",
   {
-    description: "Find all classes implementing a given interface across CrossPad repos. Returns className, file path, platform. Use crosspad_list_interfaces first if you don't know exact names.",
+    description: "Find the classes implementing a crosspad-core interface across the CrossPad repos: className, file path, platform. Use crosspad_list_interfaces first if you do not know the exact name.",
     inputSchema: {
       interface_name: z.string().min(1)
         .regex(/^I[A-Z][A-Za-z0-9_]*$/, "Interface name must start with 'I' followed by an uppercase letter (e.g. 'IDisplay').")
@@ -1378,26 +1376,26 @@ registerLegacy(
 registerLegacy(
   "crosspad_capabilities",
   {
-    description: "List platform capability flags (Capability enum) and which capabilities each platform sets.",
+    description: "List the platform capability flags (Capability enum) and which capabilities each platform sets.",
     inputSchema: {},
     outputSchema: O_Architecture,
     annotations: ANN_READ_ONLY,
   },
-  async (_args: unknown, extra: any) => jsonResponse({ success: true, ...(await crosspadInterfaces("capabilities", { signal: extra?.signal })) })
+  async (_args: unknown, extra: ServerContext) => jsonResponse({ success: true, ...(await crosspadInterfaces("capabilities", { signal: extra.mcpReq.signal })) })
 );
 
 registerLegacy(
   "crosspad_list_apps_source",
   {
-    description: "List apps registered via REGISTER_APP() macro by scanning source files. Different from crosspad_apps_list (which reads the package registry).",
+    description: "List the apps registered in source with the REGISTER_APP() macro, found by scanning the repos. Not the package registry: for that use crosspad_apps_list.",
     inputSchema: {
       platform: z.enum(["pc", "idf", "arduino", "all"]).default("all"),
     },
     outputSchema: O_AppsSource,
     annotations: ANN_READ_ONLY,
   },
-  async ({ platform }, extra: any) =>
-    jsonResponse({ success: true, apps: await crosspadApps(platform, { signal: extra?.signal }) })
+  async ({ platform }, extra: ServerContext) =>
+    jsonResponse({ success: true, apps: await crosspadApps(platform, { signal: extra.mcpReq.signal }) })
 );
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1407,7 +1405,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_apps_list",
   {
-    description: "List apps from the crosspad-apps registry, aggregating installation status across all detected platform repos. Reads JSON; no Python required. Different from crosspad_list_apps_source (which scans REGISTER_APP() in source code).",
+    description: "List apps from the crosspad-apps registry with their installation status across all detected platform repos. Reads JSON, no Python required. Not crosspad_list_apps_source, which scans REGISTER_APP() in source.",
     inputSchema: {
       show_all: z.boolean().default(false)
         .describe("Include apps incompatible with detected platforms."),
@@ -1422,7 +1420,7 @@ registerLegacy(
 registerLegacy(
   "crosspad_apps_install",
   {
-    description: "Install an app from the crosspad-apps registry as a git submodule. Requires gh CLI authenticated. Delegates to <repo>/{tools|scripts}/app_manager.py.",
+    description: "Install an app from the crosspad-apps registry as a git submodule. Needs the gh CLI authenticated. Delegates to <repo>/{tools|scripts}/app_manager.py.",
     inputSchema: {
       platform: Platform,
       app_name: AppName.describe("App ID from registry (e.g. 'metronome')"),
@@ -1432,16 +1430,16 @@ registerLegacy(
     outputSchema: O_AppAction,
     annotations: ANN_DESTRUCTIVE_OPEN,
   },
-  async ({ platform, app_name, ref, force }, extra: any) => {
-    const onLine = makeProgressLogger("apps-install", extra);
-    return jsonResponse((await crosspadAppInstall(app_name, platform, ref, force, onLine, extra.signal)));
+  async ({ platform, app_name, ref, force }, extra: ServerContext) => {
+    const lines = streamLines(extra);
+    return withLogTail(jsonResponse(await crosspadAppInstall(app_name, platform, ref, force, lines.onLine, extra.mcpReq.signal)), lines);
   }
 );
 
 registerLegacy(
   "crosspad_apps_remove",
   {
-    description: "Remove an installed app submodule from a platform repo. Delegates to app_manager.py.",
+    description: "Remove an installed app submodule from a platform repo and return the app manager's output, with a reminder to fullclean before the next build. Delegates to app_manager.py.",
     inputSchema: {
       platform: Platform,
       app_name: AppName,
@@ -1449,19 +1447,16 @@ registerLegacy(
     outputSchema: O_AppAction,
     annotations: ANN_DESTRUCTIVE,
   },
-  async ({ platform, app_name }, extra: any) => {
-    const onLine = makeProgressLogger("apps-remove", extra);
-    return jsonResponse((await crosspadAppRemove(app_name, platform, onLine, extra.signal)));
+  async ({ platform, app_name }, extra: ServerContext) => {
+    const lines = streamLines(extra);
+    return withLogTail(jsonResponse(await crosspadAppRemove(app_name, platform, lines.onLine, extra.mcpReq.signal)), lines);
   }
 );
 
 registerLegacy(
   "crosspad_apps_update",
   {
-    description:
-      "Update one or all installed apps on a platform. EXACTLY ONE of these must be supplied: " +
-      "set `app_name` to update a single app, OR set `update_all=true` to update every installed app on the platform. " +
-      "Supplying both, or neither, is an error.",
+    description: "Update one installed app, or all installed apps, on a platform and return the app manager's output. Supply exactly one of `app_name` (a single app) or `update_all=true` (every installed app); both or neither is an error.",
     inputSchema: {
       platform: Platform,
       app_name: AppName.optional().describe("App ID (e.g. 'metronome') to update one app. Mutually exclusive with update_all=true."),
@@ -1470,29 +1465,29 @@ registerLegacy(
     outputSchema: O_AppAction,
     annotations: ANN_DESTRUCTIVE_OPEN,
   },
-  async ({ platform, app_name, update_all }, extra: any) => {
+  async ({ platform, app_name, update_all }, extra: ServerContext) => {
     if (!app_name && !update_all) {
       return err("Specify `app_name` to update a single app, OR set `update_all=true` to update every installed app.");
     }
     if (app_name && update_all) {
       return err("`app_name` and `update_all=true` are mutually exclusive — pick one.");
     }
-    const onLine = makeProgressLogger("apps-update", extra);
-    return jsonResponse((await crosspadAppUpdate(platform, app_name, update_all, onLine, extra.signal)));
+    const lines = streamLines(extra);
+    return withLogTail(jsonResponse(await crosspadAppUpdate(platform, app_name, update_all, lines.onLine, extra.mcpReq.signal)), lines);
   }
 );
 
 registerLegacy(
   "crosspad_apps_sync",
   {
-    description: "Sync a platform's apps.json manifest with existing submodules (rebuild manifest from disk state).",
+    description: "Sync a platform's apps.json manifest with the existing submodules (rebuilds the manifest from disk state).",
     inputSchema: { platform: Platform },
     outputSchema: O_AppAction,
     annotations: ANN_DESTRUCTIVE,
   },
-  async ({ platform }, extra: any) => {
-    const onLine = makeProgressLogger("apps-sync", extra);
-    return jsonResponse((await crosspadAppSync(platform, onLine, extra.signal)));
+  async ({ platform }, extra: ServerContext) => {
+    const lines = streamLines(extra);
+    return withLogTail(jsonResponse(await crosspadAppSync(platform, lines.onLine, extra.mcpReq.signal)), lines);
   }
 );
 
@@ -1503,12 +1498,8 @@ registerLegacy(
 // początek sesji bez tool call, dając LLM tani sygnał kontekstowy.
 // ═══════════════════════════════════════════════════════════════════════
 
-import { isSimulatorRunning as _isSimRunning } from "./utils/remote-client.js";
-import { getRepos as _getRepos } from "./config.js";
-import { getHead as _getHead } from "./utils/git.js";
-import { mapLimit as _mapLimit, DEFAULT_CONCURRENCY as _DEFAULT_CONCURRENCY } from "./utils/async.js";
 
-server.resource(
+server.registerResource(
   "crosspad-workspace",
   "crosspad://workspace",
   {
@@ -1570,7 +1561,7 @@ server.resource(
 // device state, achieved Fs, signals, and the dashboard URL.
 // ═══════════════════════════════════════════════════════════════════════
 
-server.resource(
+server.registerResource(
   "crosspad-trace",
   "crosspad://trace",
   {
@@ -1614,9 +1605,6 @@ server.resource(
 // at server start (registries don't appear/disappear mid-session).
 // ═══════════════════════════════════════════════════════════════════════
 
-import fs from "fs";
-import path from "path";
-
 (() => {
   const repos = _getRepos();
   // Map repo name -> platform label for stable URIs.
@@ -1632,7 +1620,7 @@ import path from "path";
     const registryPath = path.join(root, "app-registry.json");
     if (fs.existsSync(registryPath)) {
       const uri = `crosspad://apps/registry/${platform}`;
-      server.resource(
+      server.registerResource(
         `crosspad-apps-registry-${platform}`,
         uri,
         {
@@ -1654,7 +1642,7 @@ import path from "path";
     const manifestPath = path.join(root, "apps.json");
     if (fs.existsSync(manifestPath)) {
       const uri = `crosspad://apps/installed/${platform}`;
-      server.resource(
+      server.registerResource(
         `crosspad-apps-installed-${platform}`,
         uri,
         {
@@ -1715,22 +1703,19 @@ server.registerResource(
 // than taking the server down with it.
 // ═══════════════════════════════════════════════════════════════════════
 
-const startupArgv = process.argv.slice(2);
-export const policy = loadPolicy({ env: process.env, readOnlyFlag: hasReadOnlyFlag(startupArgv) });
-export const toolContext: ToolContext = { daemon: getHilDaemon, policy, jobs, handles };
-export const toolsetManager = new ToolsetManager(server, policy);
-registerAll(server, toolContext, toolsetManager, legacyTools, await loadV10Modules());
-for (const ts of initialToolsets(startupArgv, process.env)) toolsetManager.enable(ts);
-console.error(
+const toolsetManager = new ToolsetManager(policy, shared.enabledToolsets);
+registerAll(server, toolContext, toolsetManager, legacyTools, shared.modules);
+const startupLine =
   `crosspad-mcp v${version}: policy=${policy.mode} toolsets=${toolsetManager.enabled().join(",")}` +
-    (toolsetManager.hiddenTools().length ? ` hidden=${toolsetManager.hiddenTools().length}` : ""),
-);
+  (toolsetManager.hiddenTools().length ? ` hidden=${toolsetManager.hiddenTools().length}` : "");
+return { server, startupLine };
+}
 
 // ═══════════════════════════════════════════════════════════════════════
 // START — stdio (default) or HTTP (--http <port>)
 // HTTP transport is opt-in via CLI flag for remote dev boxes / browsers.
-// Stateful sessions: each initialize gets a session ID; subsequent requests
-// must echo it. Single shared transport multiplexes sessions internally.
+// Stateless: every request is served by a fresh server instance (SDK v2's
+// per-request handler), in either protocol era; no session id is ever issued.
 //
 // Everything below is spec §3.6/§4.3: loopback bind, a bearer token, and the
 // transport's Host allowlist. This server hands out crosspad_flash,
@@ -1740,11 +1725,6 @@ console.error(
 
 /** Never 0.0.0.0. There is no configuration knob for this on purpose. */
 export const HTTP_BIND_HOST = "127.0.0.1";
-
-/** Host headers the transport accepts — the loopback names of our own port. */
-export function httpAllowedHosts(port: number): string[] {
-  return [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`];
-}
 
 /**
  * The bearer token for `--http`. Taken from CROSSPAD_MCP_TOKEN; generated and
@@ -1768,20 +1748,91 @@ export function bearerMatches(header: string | string[] | undefined, token: stri
 }
 
 /**
- * The /mcp listener. No CORS headers anywhere: a browser page on another origin
- * must not be able to reach this, and silence is how that is said.
+ * `host`, `host:port`, `[::1]:port` or a URL -> lower-case hostname without the
+ * port; "" for anything that cannot be a host name (it would never match).
  */
-export function createMcpHttpServer(
+function bareHostname(value: string): string {
+  let v = value.trim().toLowerCase();
+  if (v.includes("://")) {
+    try { v = new URL(v).host; } catch { return ""; }
+  }
+  const bracketed = /^(\[[0-9a-f:.]+\])(?::\d+)?$/.exec(v);
+  if (bracketed) return bracketed[1];
+  v = v.replace(/:\d+$/, "");
+  return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(v) ? v : "";
+}
+
+/**
+ * Host names accepted on /mcp, without a port (what hostHeaderValidation
+ * compares): the loopback names plus `extra`, for a reverse proxy or tunnel
+ * that forwards its public name in Host. An entry that is not a host name is
+ * dropped with a warning on stderr.
+ */
+export function httpAllowedHosts(extra: string[]): string[] {
+  const out = ["127.0.0.1", "localhost", "[::1]"];
+  for (const e of extra) {
+    if (e.trim() === "") continue;
+    const h = bareHostname(e);
+    if (!h) console.error(`crosspad-mcp: ignoring allowed host ${JSON.stringify(e)}: not a host name`);
+    else if (!out.includes(h)) out.push(h);
+  }
+  return out;
+}
+
+/** Repeatable `--http-allowed-host <name>` / `=<name>` and comma-separated CROSSPAD_MCP_ALLOWED_HOSTS. A flag with no value throws. */
+export function parseAllowedHosts(argv: string[], env: NodeJS.ProcessEnv): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--http-allowed-host") {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith("--")) throw new Error("--http-allowed-host needs a host name");
+      out.push(next);
+      i++;
+    } else if (a.startsWith("--http-allowed-host=")) {
+      const value = a.slice("--http-allowed-host=".length);
+      if (value.trim() === "") throw new Error("--http-allowed-host needs a host name");
+      out.push(value);
+    }
+  }
+  out.push(...(env.CROSSPAD_MCP_ALLOWED_HOSTS ?? "").split(","));
+  return out.map((h) => h.trim()).filter((h) => h.length > 0);
+}
+
+/**
+ * The /mcp listener: path, then Host, then Origin, then the bearer token, and
+ * only then the MCP handler -- which does no checking of its own. No CORS
+ * headers anywhere: a browser page on another origin must not be able to reach
+ * this, and silence is how that is said.
+ *
+ * `allowedHosts` are bare hostnames (see httpAllowedHosts). A page on another
+ * origin can resolve a name to 127.0.0.1 and POST here; Host tells that apart
+ * from a real call. MCP clients send no Origin; a browser always does, so a
+ * present Origin must be one of the allowed names too (the SDK's validator
+ * compares hostnames, scheme and port are not part of it).
+ */
+export async function startHttpServer(
+  port: number,
+  shared: SharedState,
   token: string,
-  handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
-): HttpServer {
-  return createHttpServer((req, res) => {
+  allowedHosts: string[],
+): Promise<HttpServer> {
+  const validateHost = hostHeaderValidation(allowedHosts);
+  const validateOrigin = originValidation(allowedHosts);
+  const handler = createMcpHandler((ctx) => buildServer(shared, ctx.era).server, {
+    legacy: "stateless",
+    onerror: (e) => console.error("crosspad-mcp: transport error:", e),
+  });
+  const mcp = toNodeHandler(handler);
+  const httpServer = createHttpServer((req, res) => {
     const pathname = (req.url ?? "/").split("?")[0];
     if (pathname !== "/mcp") {
       res.writeHead(404, { "Content-Type": "text/plain" });
-      res.end("Not Found — MCP endpoint is at /mcp");
+      res.end("Not Found -- MCP endpoint is at /mcp");
       return;
     }
+    if (!validateHost(req, res)) return;
+    if (!validateOrigin(req, res)) return;
     if (!bearerMatches(req.headers.authorization, token)) {
       res.writeHead(401, { "Content-Type": "application/json", "WWW-Authenticate": 'Bearer realm="crosspad-mcp"' });
       res.end(JSON.stringify({
@@ -1790,7 +1841,7 @@ export function createMcpHttpServer(
       }));
       return;
     }
-    handle(req, res).catch((e) => {
+    mcp(req, res).catch((e) => {
       console.error("MCP HTTP request failed:", e);
       if (!res.headersSent) {
         res.writeHead(500, { "Content-Type": "text/plain" });
@@ -1798,14 +1849,7 @@ export function createMcpHttpServer(
       }
     });
   });
-}
-
-export function startHttpServer(
-  port: number,
-  token: string,
-  handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
-): Promise<HttpServer> {
-  const httpServer = createMcpHttpServer(token, handle);
+  httpServer.once("close", () => { void handler.close(); });
   return new Promise((resolve, reject) => {
     httpServer.once("error", reject);
     httpServer.listen(port, HTTP_BIND_HOST, () => resolve(httpServer));
@@ -1834,26 +1878,31 @@ async function main() {
   // translation units; it must not outlive the server that spawned it.
   installClangdShutdownHook();
 
+  const shared = await loadShared(process.argv.slice(2), process.env);
+  startUpdateCheck(process.env); // detached: never awaited, never throws
   const httpPort = parseHttpPort(process.argv.slice(2));
   if (httpPort !== null) {
     if (Number.isNaN(httpPort)) {
       console.error("Invalid --http port (must be 1..65535)");
       process.exit(1);
     }
-    const { StreamableHTTPServerTransport } = await import("@modelcontextprotocol/sdk/server/streamableHttp.js");
-
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: () => randomUUID(),
-      // A page on some other origin can resolve a name to 127.0.0.1 and POST
-      // here; the Host header is what tells that apart from a real local call.
-      enableDnsRebindingProtection: true,
-      allowedHosts: httpAllowedHosts(httpPort),
-    });
-    await server.connect(transport);
-
+    const argv = process.argv.slice(2);
+    let extraHosts: string[];
+    try {
+      extraHosts = parseAllowedHosts(argv, process.env);
+    } catch (e) {
+      console.error(`crosspad-mcp: ${e instanceof Error ? e.message : String(e)}`);
+      process.exit(1);
+    }
+    const allowed = httpAllowedHosts(extraHosts);
     const { token, generated } = resolveHttpToken();
-    await startHttpServer(httpPort, token, (req, res) => transport.handleRequest(req, res));
-    console.error(`crosspad-mcp HTTP transport listening on http://${HTTP_BIND_HOST}:${httpPort}/mcp (loopback only, bearer token required)`);
+    const probe = buildServer(shared, "modern"); // only for the startup line; requests build their own
+    console.error(probe.startupLine);
+    const httpServer = await startHttpServer(httpPort, shared, token, allowed);
+    httpServer.once("close", () => void endSession(async () => {}));
+    exitOnSignals(() => new Promise<void>((resolve) => { httpServer.close(() => resolve()); httpServer.closeAllConnections?.(); }));
+    console.error(`crosspad-mcp HTTP transport listening on http://${HTTP_BIND_HOST}:${httpPort}/mcp (loopback only, bearer token required, stateless)`);
+    if (allowed.length > 3) console.error(`crosspad-mcp: extra allowed Host names: ${allowed.slice(3).join(", ")}`);
     if (generated) {
       console.error(
         `crosspad-mcp: CROSSPAD_MCP_TOKEN was not set — generated one for this run.\n` +
@@ -1863,9 +1912,21 @@ async function main() {
     return;
   }
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
-  exitWhenStdinEnds(process.stdin, () => void shutdownStdioServer(server));
+  // serveStdio calls the factory lazily and more than once (a discarded discover probe, then the connection).
+  let startupPrinted = false;
+  const stdio = serveStdio((ctx) => {
+    const built = buildServer(shared, ctx.era);
+    if (!startupPrinted) {
+      startupPrinted = true;
+      console.error(built.startupLine);
+    }
+    return built.server;
+  }, {
+    legacy: "serve",
+    onerror: (e) => console.error("crosspad-mcp: transport error:", e),
+  });
+  exitWhenStdinEnds(process.stdin, () => void endSession(() => stdio.close()));
+  exitOnSignals(() => stdio.close());
 }
 
 /**
@@ -1892,15 +1953,37 @@ export function exitWhenStdinEnds(stream: NodeJS.ReadableStream, onEnd: () => vo
   };
 }
 
-async function shutdownStdioServer(server: McpServer): Promise<void> {
+let ending = false;
+
+/**
+ * The session is over (pipe closed, signal, HTTP server closed): stop what this
+ * process started and free the bench lease it holds, bounded to 5 s, then close
+ * the transport and exit.
+ */
+async function endSession(close: () => Promise<void>): Promise<void> {
+  if (ending) return;
+  ending = true;
   try {
-    await server.close();
+    await endSessionWork({ jobs, daemon: peekHilDaemon });
   } catch {
-    // Closing is best effort: the pipe is already gone, so a failure here has
-    // nobody to be reported to and must not keep the process alive.
+    // Best effort: nobody is left to report to, and it must not keep the process alive.
+  }
+  try {
+    await close();
+  } catch {
+    // The pipe is already gone, so a failure here has nobody to be reported to.
   }
   // The clangd hook runs on exit; the daemon child dies with its stdin.
   process.exit(0);
+}
+
+function exitOnSignals(close: () => Promise<void>): void {
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.on(sig, () => {
+      if (ending) process.exit(0); // a second signal means now
+      void endSession(close);
+    });
+  }
 }
 
 // Run main() only when this module is the process entry point. Importing the

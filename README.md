@@ -1,116 +1,131 @@
-# crosspad-mcp
+<p align="center"><img src="docs/img/crosspad-logo.png" alt="CrossPad" width="72"></p>
 
-[![npm](https://img.shields.io/npm/v/crosspad-mcp-server)](https://www.npmjs.com/package/crosspad-mcp-server)
-[![M8ven Live Monitored](https://m8ven.ai/badge/mcp/crosspad-crosspad-mcp-11gso3)](https://m8ven.ai/mcp/crosspad-crosspad-mcp-11gso3)
-[![CI](https://github.com/CrossPad/crosspad-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/CrossPad/crosspad-mcp/actions/workflows/ci.yml)
-[![node](https://img.shields.io/node/v/crosspad-mcp-server)](package.json)
-[![license: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](#license)
-
-**Talk to your CrossPad. Let Claude do the toolchain.**
-
-crosspad-mcp is an [MCP](https://modelcontextprotocol.io) server that teaches
-Claude Code (or any MCP client) how to develop for the
-[CrossPad](https://github.com/CrossPad) pad controller. You say *"flash the
-new build and check that it boots"*; it runs the ESP-IDF build, asks you to
-confirm the flash, opens the console, runs the smoke scenario and tells you
-what happened — with the hardware traps already built in, so you don't have
-to remember which serial port reboots the board when you open it.
+<h1 align="center">crosspad-mcp</h1>
 
 <p align="center">
-  <img src="docs/img/hero.svg" alt="You prompt Claude Code, Claude Code talks MCP to crosspad-mcp, crosspad-mcp drives the PC simulator over TCP, the CrossPad board over USB and the STM32 co-processor over ST-Link" width="900">
+
+[![npm](https://img.shields.io/npm/v/crosspad-mcp-server)](https://www.npmjs.com/package/crosspad-mcp-server) [![M8ven Live Monitored](https://m8ven.ai/badge/mcp/crosspad-crosspad-mcp-11gso3)](https://m8ven.ai/mcp/crosspad-crosspad-mcp-11gso3) [![CI](https://github.com/CrossPad/crosspad-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/CrossPad/crosspad-mcp/actions/workflows/ci.yml)
+[![node](https://img.shields.io/node/v/crosspad-mcp-server)](package.json) [![license: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](#license)
+
 </p>
 
-## What you can do with it
+<img src="docs/img/crosspad-device.png" alt="The CrossPad: a colour display, an encoder and 16 pads" width="200" align="right">
 
-Every card is a real prompt. The tools named underneath are what runs — you
-never have to call them yourself.
+**crosspad-mcp lets your coding agent build, flash and test firmware for
+[CrossPad](https://crosspad.app), the open-hardware 16-pad music controller:
+on the real board over USB, or in the PC simulator without one.**
 
-| Say this… | …and this happens |
-|---|---|
-| **"Build the firmware and flash it over OTA."** | `crosspad_build platform=idf` streams the build, `crosspad_flash transport=ota` asks for confirmation, then streams the upload. New app directories are detected and the `fullclean` is done for you. |
-| **"Show me what's on the simulator screen."** | `crosspad_run` launches the PC sim, `crosspad_screenshot` returns the LCD as an image Claude can actually look at. Then *"press pad 5"*, *"turn the encoder left twice"* — `crosspad_input`. |
-| **"Play a drum pattern on the pads and record what comes out."** | `crosspad_stimulus` hits the pads with real timings, `crosspad_capture` records the board through its own USB-audio endpoint, `crosspad_analyze` gives a verdict (onsets, clicks, silence, velocity curve). |
-| **"Why did it crash?"** | `crosspad_diagnose_crash` — reset reason, registers, backtrace decoded against the ELF that is *actually* flashed, heap after restart. One call. |
-| **"Watch the battery charger state machine while I plug the cable in."** | `crosspad_trace` polls STM32 variables live over ST-Link without halting the core, and plots them. |
-| **"Install the sampler app and rebuild."** | `crosspad_apps_install app_name=sampler` adds the submodule from the [crosspad-apps](https://github.com/CrossPad/crosspad-apps) registry, then a clean build. |
-| **"Where is `IPadLogicHandler` implemented?"** | `crosspad_interface_implementations` across every repo of the ecosystem, or `crosspad_symbol` for clangd-precise definitions and call hierarchies. |
-| **"Is my board even connected?"** | `crosspad_devices` and `crosspad_doctor` — which USB mode it is in, which ports belong to it, what is missing on the host, and how to fix each thing. |
+It is an MCP server with four Agent Skills, observed working with Claude Code,
+Codex CLI and Antigravity; T3 Code, an app that runs other agents, is covered in
+the install guide. Before it flashes firmware itself, puts the board in bootloader
+or DFU mode or writes to the microcontroller's memory, it asks you, through your client.
 
-## Quick start
+[Install guide](skills/crosspad/reference/install.md) · [Tool reference](docs/USAGE.md) ·
+[FAQ](skills/crosspad/reference/faq.md) · [Changelog](CHANGELOG.md) ·
+[New to CrossPad? Start here](https://crosspad.app/docs/start-here/)
 
-One plugin brings the server and the skills (the ecosystem map, per-role
-guides, hardware traps, the game/kit port guide). In a terminal:
+<p align="center"><img src="docs/img/demo.gif" alt="A terminal: claude mcp add registers the crosspad server, then one prompt. A close-up of the simulator shows the Setup tile. The agent reads the board, renames the tile to Settings in the firmware and the simulator, builds and runs the simulator (close-up: Settings), builds the firmware, asks twice before an OTA flash (Claude Code's prompt, then the server's form with version and warnings), flashes, and reads the board's widget list back: the tile is Settings on the running board." width="800"></p>
 
-```bash
-claude plugin marketplace add CrossPad/crosspad-mcp
-claude plugin install crosspad@crosspad
-```
+<sub>One take with Claude Code and a real CrossPad. Waits are cut (the run took two and a half minutes) and a script pressed the keys.</sub>
 
-(or `/plugin marketplace add CrossPad/crosspad-mcp` and
-`/plugin install crosspad@crosspad` inside Claude Code). The plugin starts the
-server through `plugin/launch.mjs`, which installs the matching
-`crosspad-mcp-server` from npm into `~/.local/crosspad-mcp` on first start and
-finds your platform-idf checkout itself: the folder you opened Claude in, so a
-fork anywhere on disk works. Node.js 18 or newer is all it needs.
+## Try it
 
-Open Claude Code in your platform-idf folder, then ask:
+Not installed yet? [Install](#install) first. The prompt in the recording:
 
-> *is my CrossPad connected, and is the toolchain set up?*
+> *Check which firmware my CrossPad is running. Then rename the "Setup" tile on its home screen to "Settings", in the firmware and in the simulator: build and run the simulator first, and if it looks right build the firmware, flash it, and confirm on the board itself that the tile now says "Settings".*
 
-That runs `crosspad_doctor`. Every failed check comes with a `fix`.
+Needs the [platform-idf](https://github.com/CrossPad/platform-idf) and
+[crosspad-pc](https://github.com/CrossPad/crosspad-pc) checkouts, ESP-IDF, a host
+C++ compiler and a board on USB. It asks before it flashes (the answer defaults to no).
 
-Without the plugin: `claude mcp add crosspad -- npx -y crosspad-mcp-server`.
-That server assumes your repos live side by side under `~/GIT/` — if they
-don't, [set the paths](docs/USAGE.md#configuration) once. Use one of the two,
-never both: they would register the server twice.
+Smaller steps: *Run crosspad_doctor: is my toolchain set up, and can you reach my CrossPad?*
+needs only the server and names the fix for each failed check; *Start the simulator,
+press pad 5 and show me the screen.* needs crosspad-pc and a compiler, no board.
 
-## How it is organised
+## Install
 
-Only the `core` toolset is visible when the server starts, so the tool list
-stays small. Claude enables the others as the conversation needs them — or you
-start the server with `--toolsets device,sim`.
+Node 20 or newer; open the agent in your platform-idf checkout. Each client step
+by step (what the command writes, how to check it, what that client does
+differently): the [install guide](skills/crosspad/reference/install.md).
 
-```mermaid
-flowchart LR
-    core["core · always on<br/>devices · doctor · snapshot<br/>build · flash · repo status · tasks<br/>bench lease"]
-    sim["sim<br/>PC simulator: run, screenshot,<br/>input, MIDI, settings, tests"]
-    device["device<br/>the board over USB: console,<br/>CDC verbs, UI driving, USB mode"]
-    hil["hil<br/>scenarios, pad stimulus,<br/>audio capture + analysis, BLE"]
-    code["code<br/>symbols, interfaces,<br/>docs search"]
-    git["git<br/>submodule drift,<br/>update, commit"]
-    apps["apps<br/>crosspad-apps registry"]
-    trace["trace<br/>SWD live variables"]
-    core --> sim & device & code & git & apps
-    device --> hil
-    core --> trace
-```
+| Client | Install | What the client did (observed 2026-11-30: a pre-release 11.0.0 configured by hand, a real CrossPad) |
+|---|---|---|
+| **Claude Code** 2.1.332 | `claude plugin marketplace add CrossPad/crosspad-mcp`<br>`claude plugin install crosspad@crosspad` | stdio and HTTP, protocol 2026-07-28: found and called the tools, saw the screenshots; over stdio also read the board and listed the skills. Flash confirmation: a form; its UI cut long text off, so the form now leads with a one-line headline. Recorded end to end (the demo above): `claude mcp add`, simulator, firmware build, OTA flash through the form, check on the board. |
+| **Codex CLI** 0.156.1 | `bash crosspad-mcp/skills/crosspad/scripts/setup.sh --client codex` ¹ | stdio, protocol 2025-06-18: tools, screenshots, a board read, skills. Confirmation: a form; it pre-selected the approving answer, and the form now declares "no" as its default (not re-run since). |
+| **Antigravity CLI** 1.5.20 | `bash crosspad-mcp/skills/crosspad/scripts/setup.sh --client antigravity` ¹ | stdio, protocol 2026-07-28: tools, screenshots, a board read, skills. It cancels forms at once, so a flash comes back with a one-time token for `crosspad_confirm`. Over HTTP: tools and screenshots; the confirmation, a board read and skills not verified. |
+| **T3 Code** 0.1.13 | Set up the agent it runs (a row above) | Not verified: on start it rewrote its settings and dropped `mcpServers` ([install guide](skills/crosspad/reference/install.md#t3-code)). |
 
-Anything that writes to a device or your host is tiered. Flashing, DFU and
-SWD writes come back as *confirmation required* first; `--read-only` removes
-every writing tool from the list entirely. Long operations (builds, flashes,
-scenarios) run as tasks you can check on, wait for or cancel.
+¹ After `git clone https://github.com/CrossPad/crosspad-mcp.git`. The script writes
+the server entry and links the skills; it never overwrites an existing `crosspad` entry.
 
-## Who is it for
+The Install column holds the documented commands; the client run did not use
+them (the tests run `setup.sh --client …` against a temporary home and check what
+it writes; the plugin commands were not exercised). On hardware that run made a
+board read and a declined flash, the recording an approved OTA flash; with no SWD
+probe attached, SWD tracing and STM32 flashing were not exercised. Repos not side
+by side under `~/GIT/`? [Set their paths](docs/USAGE.md#configuration).
 
-- **You build and drive CrossPad firmware** — mostly the simulator, sometimes
-  the board. Start with the [user guide](skills/crosspad/reference/role-user.md).
-- **You work on the firmware itself** — flash, console, HIL scenarios, crash
-  diagnosis, SWD. Read the [firmware developer guide](skills/crosspad/reference/role-fw-dev.md)
-  and [HIL testing](skills/crosspad/reference/hil-testing.md).
-- **You want to extend this server** — the
-  [contributor guide](skills/crosspad/reference/role-contributor.md) and the
-  [Development section](docs/USAGE.md#development).
+<p align="center"><img src="docs/img/hero.svg" alt="You prompt your coding agent, the agent talks MCP to crosspad-mcp, crosspad-mcp drives the PC simulator over TCP, the CrossPad board over USB and the STM32 co-processor over ST-Link" width="900"></p>
 
-## Going deeper
+## What it reaches
 
-- [**Usage reference**](docs/USAGE.md) — every install path, every tool and
-  toolset, resources and prompts, configuration, HTTP transport, the v10
-  migration table.
-- [FAQ](skills/crosspad/reference/faq.md) — the questions that cost people an
-  afternoon.
-- [CHANGELOG](CHANGELOG.md)
+- **The board over USB**: console, control commands, on-screen UI, USB
+  profile, MIDI, audio routing; a crash explained down to source lines.
+- **Hardware-in-the-loop tests**: the firmware's test scenarios, pads played
+  with real timing, the board's audio recorded over its own USB and judged.
+- **The PC simulator**: pads, encoder, MIDI, screenshots, settings, unit tests.
+- **The STM32 co-processor** over an ST-Link: build, flash, live variables, no halt.
+- **The code** across CrossPad's repos: symbols and clangd queries, interfaces
+  and implementations, the docs, submodule drift, commits.
+- **Apps** from the [crosspad-apps](https://github.com/CrossPad/crosspad-apps) registry.
+
+54 tools in 8 toolsets, each with what it needs and its safety tier in the
+[tool reference](docs/USAGE.md#tools); every parameter and a valid call for
+each in [docs/TOOLS.md](docs/TOOLS.md) and on the
+[site](https://crosspad.app/docs/reference/mcp-tools/). A result can suggest the next call; long
+jobs run as tasks to wait on or cancel. The skills teach the agent the project:
+`crosspad` (start here), `swd-tracer`, `before-after`, `crosspad-game-port`.
+
+## What it asks before doing
+
+- **The flash tool** (ESP32-S3 or STM32), **bootloader and DFU** requests, a raw OTA start, **writes to
+  and calls in the STM32's memory**, a HIL run with `params.flash`, **`crosspad_workflow verify_change`** (it builds, flashes and tests) and a **`new_app` that creates a GitHub repository** (`visibility` private or public: the question names the owner, the repo and the visibility) are asked first. Where your client shows a
+  form, the server asks there: the question leads with what goes where and
+  defaults to no. Otherwise the call returns a one-time token that only
+  `crosspad_confirm` redeems, and your client's own permission prompt for that
+  tool is where you say yes. If you let your client auto-approve
+  `crosspad_confirm`, nobody is asked. A no is final for that call, except one
+  that comes back in under half a second: that is a client dismissing the form
+  unseen, so the one-time token is offered instead
+  ([how it works](docs/USAGE.md#confirmation)).
+- Raw CDC lines and HIL scenarios run as sent, the firmware's own update verbs
+  (`STM_FW_UPDATE`, `FW_SWITCH`) and firmware-switching scenarios included; a
+  `confirm: true` [policy rule](docs/USAGE.md#confirmation) on those tools adds a question.
+- It **never pushes** your work: a commit stays local. The one push is the template of a new app into the repository you asked it to create (`new_app` with `visibility` private or public). A commit stops on merge conflicts; installing, updating or removing an app stops when that app has uncommitted or unpushed work.
+- `--read-only` hides every tool that can change anything; `crosspad_console`,
+  `crosspad_task`, `crosspad_doctor` and `crosspad_log` stay and refuse a board reset, a task cancel or a daemon restart.
+- **One session per board**: agents can share a test bench; the session that
+  claims the board holds it, and the others' board calls are refused meanwhile.
+- **Once a day** it asks npm whether a newer version exists (one request for a
+  version number, nothing about you or your project), and the agent tells you.
+  It never updates itself; `CROSSPAD_MCP_UPDATE_CHECK=0` turns the check off.
+
+## Transport
+
+stdio, which every install above sets up; `--http <port>` serves `127.0.0.1` only,
+with a bearer token, for a TLS proxy in front. The token is `CROSSPAD_MCP_TOKEN`;
+when that is not set the server generates one and prints it once on stderr at
+start. Remote testing is not built yet: [Transport](docs/USAGE.md#transport).
+
+## Where to go next
+
+- **You build and drive CrossPad firmware**, mostly in the simulator: the [user guide](skills/crosspad/reference/role-user.md).
+- **You work on the firmware** (flash, console, HIL, crash diagnosis, SWD): the
+  [firmware developer guide](skills/crosspad/reference/role-fw-dev.md) and [HIL testing](skills/crosspad/reference/hil-testing.md).
+- **You extend this server**: the [contributor guide](skills/crosspad/reference/role-contributor.md) and [Development](docs/USAGE.md#development).
+- Something broke: the [FAQ](skills/crosspad/reference/faq.md). CrossPad itself: [crosspad.app](https://crosspad.app).
 
 ## License
 
-GPL-3.0-or-later — see [LICENSE](LICENSE). Part of the [CrossPad](https://github.com/CrossPad) project.
-Releases up to 10.3.0 were published under MIT.
+GPL-3.0-or-later, see [LICENSE](LICENSE). Part of the [CrossPad](https://crosspad.app)
+project. Releases up to 10.3.0 were published under MIT.

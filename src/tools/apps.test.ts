@@ -1,7 +1,12 @@
-import { describe, it, expect } from "vitest";
-import { AppsInput, registerAppsTool, runApps, type AppsArgs, type AppsDeps } from "./apps.js";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { AppsInput, defaultDeps, registerAppsTool, runApps, type AppsArgs, type AppsDeps } from "./apps.js";
 import type { AppActionResult, AppGuardVerdict, AppListResult, PlatformInfo } from "./app-manager.js";
-import { fakeServer, fakeExtra } from "../testing/fake-server.js";
+import { fakeServer, fakeExtra, modernExtra } from "../testing/fake-server.js";
+import { setServerEra } from "../policy/confirm.js";
+import { Client } from "@modelcontextprotocol/client";
+import { McpServer, InMemoryTransport } from "@modelcontextprotocol/server";
+import { registerAll } from "../registry.js";
+import { ToolsetManager } from "../toolsets.js";
 import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
 import type { Policy } from "../policy/policy.js";
@@ -116,7 +121,7 @@ describe("runApps dispatch", () => {
     const r = await runApps({ action: "install", platform: "idf", app_name: "sampler", ref: "v1.0", force: true }, deps);
     expect(deps.calls).toEqual(["install(sampler,idf,v1.0,true)"]);
     expect(r.success).toBe(true);
-    expect(r.next).toContain("idf.py fullclean && idf.py build");
+    expect(r.next).toEqual([expect.stringContaining("idf.py fullclean && idf.py build")]);
   });
 
   it("install defaults the ref to main", async () => {
@@ -277,7 +282,7 @@ describe("crosspad_apps policy", () => {
   it("stops at a confirm rule instead of installing the submodule anyway", async () => {
     const t = mkTool(confirmInstall);
     const res = await t.call({ action: "install", platform: "idf", app_name: "sampler" });
-    expect(res.structuredContent.resultType).toBe("confirmation_required");
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
     expect(res.structuredContent.success).toBe(false);
     expect(String((res.structuredContent.confirmation as { summary: string }).summary)).toContain("sampler");
   });
@@ -291,7 +296,7 @@ describe("crosspad_apps policy", () => {
   it("leaves an unruled action alone", async () => {
     const t = mkTool(confirmInstall);
     const res = await t.call({ action: "list" });
-    expect(res.structuredContent.resultType).toBeUndefined();
+    expect(res.structuredContent.outcome).toBeUndefined();
   });
 });
 
@@ -305,5 +310,83 @@ describe("crosspad_apps annotations", () => {
   it("promises the local-work guard for update_all too", () => {
     const t = mkTool({ mode: "lab", rules: [] });
     expect(String(t.tool.config.description)).toContain("update_all included");
+  });
+});
+
+describe("crosspad_apps log lines", () => {
+  afterEach(() => vi.restoreAllMocks());
+  /** Runs `sync` through the tool callback with the app manager replaced by a double that prints `lines`. */
+  async function runAppsWith(t: ReturnType<typeof mkTool>, extra: unknown, lines: string[]) {
+    vi.spyOn(defaultDeps, "sync").mockImplementation(async (platform, onLine) => {
+      for (const l of lines) onLine?.("stdout", l);
+      return action({ action: "sync", platform });
+    });
+    return t.tool.cb({ action: "sync", platform: "idf" }, extra);
+  }
+
+  it("returns the last 40 lines as log_tail and sends no logging notification", async () => {
+    const t = mkTool({ mode: "lab", rules: [] });
+    const sent: string[] = [];
+    const extra = fakeExtra();
+    extra.mcpReq.notify = async (n: { method: string }) => { sent.push(n.method); };
+    const lines = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`);
+    const res = await runAppsWith(t, extra, lines);
+    expect(res.structuredContent.log_tail).toEqual(lines.slice(10));
+    expect(sent).toEqual([]);
+  });
+
+  it("sends progress only when the request carries a token", async () => {
+    const t = mkTool({ mode: "lab", rules: [] });
+    const sent: string[] = [];
+    const extra = fakeExtra();
+    extra.mcpReq._meta = { progressToken: "p1" };
+    extra.mcpReq.notify = async (n: { method: string }) => { sent.push(n.method); };
+    await runAppsWith(t, extra, ["a", "b"]);
+    expect(sent).toEqual(["notifications/progress", "notifications/progress"]);
+  });
+});
+
+// The registered tool over a real client: the registration pass extends the
+// output schema and wraps the callback, which calling the tool function does not.
+describe("crosspad_apps through the registration pass", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const REMINDER = "idf.py -B build_<rev> fullclean && idf.py -B build_<rev> -DSDKCONFIG=sdkconfig.<rev> build (idf.py board names <rev>) — required after adding or removing an app directory";
+
+  it("a successful install is a valid result whose next is an array holding the fullclean reminder", async () => {
+    vi.spyOn(defaultDeps, "guard").mockResolvedValue(null);
+    vi.spyOn(defaultDeps, "install").mockResolvedValue(action({ action: "install", app_name: "sampler", platform: "idf", next: REMINDER }));
+    const policy: Policy = { mode: "lab", rules: [] };
+    const ctx: ToolContext = { daemon: (() => { throw new Error("none"); }) as never, policy, jobs: new JobRegistry(), handles: new HandleRegistry() };
+    const server = new McpServer({ name: "t", version: "0" });
+    registerAll(server, ctx, new ToolsetManager(policy), undefined, {
+      tools: [{ name: "crosspad_apps", toolset: "apps", register: registerAppsTool }],
+    });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    const client = new Client({ name: "t", version: "0" });
+    await client.connect(ct);
+    try {
+      const r = await client.callTool({ name: "crosspad_apps", arguments: { action: "install", platform: "idf", app_name: "sampler" } });
+      expect(r.isError).toBeFalsy();
+      expect((r.structuredContent as { next: unknown }).next).toEqual([REMINDER]);
+      expect(JSON.parse((r.content as Array<{ text: string }>)[0].text).next).toEqual([REMINDER]);
+    } finally { await client.close(); await server.close(); }
+  });
+});
+
+const confirmInstall: Policy = { mode: "strict", rules: [{ tool: "crosspad_apps", when: { action: "install" }, confirm: true }] };
+describe("a token result is a question, not a failure (crosspad_apps)", () => {
+  it.each(["legacy", "modern"] as const)("%s era in token mode: no isError, passes the schema, carries the docs field", async (era) => {
+    vi.stubEnv("CROSSPAD_MCP_CONFIRM", "token");
+    try {
+      const fs = fakeServer();
+      registerAppsTool(fs.server, { daemon: (() => { throw new Error("no daemon"); }) as never, policy: confirmInstall, jobs: new JobRegistry(), handles: new HandleRegistry() });
+      if (era === "modern") setServerEra(fs.server, "modern");
+      const res = await fs.tools.get("crosspad_apps")!.cb({ action: "install", platform: "idf", app_name: "sampler" }, era === "modern" ? modernExtra() : fakeExtra());
+      expect(res.structuredContent.outcome).toBe("confirmation_required");
+      expect(res.isError).not.toBe(true);
+      expect(String(res.structuredContent.docs)).toContain("crosspad_apps");
+      expect(res.content[0].text).toContain("crosspad_apps");
+    } finally { vi.unstubAllEnvs(); }
   });
 });

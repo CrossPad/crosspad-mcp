@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { fakeDaemon } from "../testing/fake-daemon.js";
 import { fakeServer, fakeExtra } from "../testing/fake-server.js";
-import { registerCdcTool, toVerbCall, isDangerVerb } from "./cdc.js";
+import { registerCdcTool, toVerbCall, isDangerVerb, rawCmdRefusal } from "./cdc.js";
 import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
 import type { ToolContext } from "../tool-context.js";
@@ -89,7 +89,7 @@ describe("crosspad_cdc tool", () => {
   it("system bootloader_request under strict policy returns a confirmation token and performs nothing", async () => {
     const t = mk({ "cdc.verb": () => ({ sent: true }) }, { mode: "strict", rules: [] });
     const res = await t.call({ verb: "system", action: "bootloader_request", device: "dev_a001" });
-    expect(res.structuredContent.resultType).toBe("confirmation_required");
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
     expect(String((res.structuredContent.confirmation as any).token)).toMatch(/^cfm_/);
     expect(t.daemon.calls.length).toBe(0);
   });
@@ -106,5 +106,57 @@ describe("crosspad_cdc tool", () => {
     const res = await t.call({ verb: "system", action: "stm_dfu" });
     expect(res.structuredContent.success).toBe(true);
     expect(t.daemon.calls.length).toBe(1);
+  });
+});
+
+describe("the confirmation leads with a headline", () => {
+  const first = async (args: any) => {
+    const t = mk({}, { mode: "strict", rules: [] });
+    const res = await t.call(args);
+    return String((res.structuredContent.confirmation as any).summary);
+  };
+  it("bootloader_request: what and where in the first line, details after", async () => {
+    const s = await first({ verb: "system", action: "bootloader_request", device: "dev_a001" });
+    expect(s.split("\n")[0]).toBe("Put dev_a001 into the ROM bootloader?");
+    expect(s).toContain("\nBOOTLOADER_REQUEST on dev_a001: the ESP reboots into download mode");
+  });
+  it("stm_dfu names the bridge and the board", async () => {
+    const s = await first({ verb: "system", action: "stm_dfu", device: "dev_a001" });
+    expect(s.split("\n")[0]).toBe("Put the STM32 bridge of dev_a001 into DFU?");
+    expect(s).toContain("STM_DFU on dev_a001");
+  });
+  it("a very long device id keeps the first line within 100 characters", async () => {
+    const s = await first({ verb: "system", action: "bootloader_request", device: "d".repeat(190) });
+    const head = s.split("\n")[0];
+    expect(head.length).toBeLessThanOrEqual(100);
+    expect(head).toMatch(/^Put d+…? into the ROM bootloader\?$/);
+    expect(s).toContain("d".repeat(190));
+  });
+});
+
+describe("raw lines", () => {
+  it("rawCmdRefusal refuses CR and LF (one call is one line) and accepts a plain line", () => {
+    expect(rawCmdRefusal("FW_SLOTS\nBOOTLOADER_REQUEST")).toMatch(/one line/);
+    expect(rawCmdRefusal("MEM\rOTA_BEGIN 1 x")).toMatch(/one line/);
+    expect(rawCmdRefusal("MEM")).toBeUndefined();
+  });
+  it("a line with a second command behind a newline never reaches the daemon", async () => {
+    const t = mk({ "cdc.transact": () => ({ line: "OK", parsed: null, rtt_ms: 1, extra_lines: [] }) }, { mode: "strict", rules: [] });
+    await expect(t.call({ verb: "raw", cmd: "FW_SLOTS\nBOOTLOADER_REQUEST" })).rejects.toThrow();
+    expect(t.daemon.calls).toEqual([]);
+  });
+  it("a danger prefix after leading blanks asks, in any case", async () => {
+    const t = mk({ "cdc.transact": () => ({ line: "OK", parsed: null, rtt_ms: 1, extra_lines: [] }) }, { mode: "strict", rules: [] });
+    for (const cmd of ["  bootloader_request", "Bootloader_Request", "   ota_begin 10 v1"]) {
+      const res = await t.call({ verb: "raw", cmd });
+      expect(res.structuredContent.outcome, cmd).toBe("confirmation_required");
+    }
+    expect(t.daemon.calls).toEqual([]);
+  });
+  it("a confirm:true policy rule on crosspad_cdc asks for a raw verb that is otherwise sent as given", async () => {
+    const t = mk({ "cdc.transact": () => ({ line: "OK", parsed: null, rtt_ms: 1, extra_lines: [] }) }, { mode: "strict", rules: [{ tool: "crosspad_cdc", confirm: true }] });
+    const res = await t.call({ verb: "raw", cmd: "STM_FW_UPDATE FORCE" });
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
+    expect(t.daemon.calls).toEqual([]);
   });
 });

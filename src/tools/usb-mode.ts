@@ -5,14 +5,14 @@
 // SysEx (0x1B) plus a re-enumeration wait, both owned by usbmode.py; this tool
 // only names the device and reports which ports came back.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { DeviceSchema, type Device } from "../hil/schemas.js";
 import { HilError } from "../hil/daemon.js";
 import { listHilDevices, pickDevice } from "../hil/select.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved, headline, withHeadline, clip } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 
 export const TOOL_NAME = "crosspad_usb_mode";
@@ -44,7 +44,7 @@ export const O_UsbMode = {
     board_rev: z.string().nullable(),
   }).optional(),
   ts: z.number().optional(),
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
   confirmation: z.record(z.string(), z.unknown()).optional(),
   error: ErrorSchema.optional(),
   details: z.record(z.string(), z.unknown()).optional(),
@@ -81,13 +81,7 @@ export function registerUsbModeTool(server: McpServer, ctx: ToolContext): Regist
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW] Read or switch the CrossPad's USB profile through the crosspad-hil daemon.\n" +
-        "  • action='get' → the current profile and the ports that exist in it (cdc, console, uac2, esp_midi). Pure read.\n" +
-        "  • action='set' with mode='default' → MIDI + CDC: the control port every crosspad_cdc / crosspad_console call needs.\n" +
-        "  • action='set' with mode='audio'   → MIDI + UAC2 capture: there is NO CDC in this profile, so crosspad_cdc fails with " +
-        "NO_CDC_IN_AUDIO_MODE until you switch back. The STM32 bridge console survives both profiles — read logs there.\n" +
-        "wait=true (default) blocks until the device re-enumerates in the new profile and reports the refreshed ports.",
+      description: "[ESP HW] Read or switch the CrossPad's USB profile through the crosspad-hil daemon. action='get' returns the current profile and the ports that exist in it (cdc, console, uac2, esp_midi). action='set' mode='default' is MIDI + CDC, the control port every crosspad_cdc / crosspad_console call needs; mode='audio' is MIDI + UAC2 capture with NO CDC, so crosspad_cdc fails with NO_CDC_IN_AUDIO_MODE until you switch back. The STM32 bridge console survives both profiles. wait=true (default) blocks until the device re-enumerates and reports the refreshed ports.",
       inputSchema: UsbModeInput.shape,
       outputSchema: O_UsbMode,
       annotations: annotationsFor(tierOf(TOOL_NAME, { action: "set" })),
@@ -102,16 +96,20 @@ export function registerUsbModeTool(server: McpServer, ctx: ToolContext): Regist
       if (decision === "confirm") {
         const summary = args.action === "get"
           ? `read the USB profile of ${args.device ?? "the only CrossPad"}`
-          : `switch ${args.device ?? "the only CrossPad"} to USB profile "${args.mode}"`;
+          : withHeadline(
+            headline("Switch ", clip(args.device ?? "the only CrossPad", 32), ` to USB profile "${args.mode}"?`),
+            `switch ${args.device ?? "the only CrossPad"} to USB profile "${args.mode}"`);
         const c = await requireConfirmation(server, extra, TOOL_NAME, argsRec, summary);
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") {
           return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: `${TOOL_NAME} was declined by the user.` } });
         }
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       try {
         if (args.action === "get") {
-          const devices = await listHilDevices(ctx.daemon(), extra.signal);
+          const devices = await listHilDevices(ctx.daemon(), extra.mcpReq.signal);
           const d = pickDevice(devices, args.device);
           return jsonResponse({ success: true, action: "get", device: d.id, mode: d.usb_mode, ports: usbModeRow(d), ts: Date.now() });
         }
@@ -121,7 +119,7 @@ export function registerUsbModeTool(server: McpServer, ctx: ToolContext): Regist
         const opArgs: Record<string, unknown> = { mode: args.mode, wait: args.wait ?? true };
         if (args.device !== undefined) opArgs.device = args.device;
         const refreshed = DeviceSchema.parse(
-          await ctx.daemon().request<unknown>("usbmode.set", opArgs, { signal: extra.signal, timeoutMs: 45_000 }),
+          await ctx.daemon().request<unknown>("usbmode.set", opArgs, { signal: extra.mcpReq.signal, timeoutMs: 45_000 }),
         );
         return jsonResponse({
           success: true,

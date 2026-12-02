@@ -3,15 +3,13 @@
 // back/start_app/stop_app are one verb each; every action ends with a fresh
 // snapshot (refs are re-minted there) unless return_snapshot=false.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import { HilError } from "../hil/daemon.js";
 import { SnapshotSchema } from "../hil/schemas.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { takeDeviceSnapshot } from "./snapshot.js";
 
@@ -61,7 +59,7 @@ export const O_Ui = {
   result: z.unknown().optional(),
   snapshot: SnapshotSchema.optional(),
   ts: z.number().optional(),
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
   confirmation: z.record(z.string(), z.unknown()).optional(),
   error: ErrorSchema.optional(),
   details: z.record(z.string(), z.unknown()).optional(),
@@ -80,8 +78,7 @@ export function registerUiTool(server: McpServer, ctx: ToolContext): RegisteredT
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW] Drive the device UI by snapshot refs. focus ref=e<i> moves the encoder focus to that group entry (ENC_GROUP + ENC_FOCUS → ENC_ROTATE by the delta); press = encoder click; rotate delta; back = the app's own Back (APP_SELF_CLOSE); start_app name; stop_app (APP_STOP, rebuilds the launcher). Every action returns a fresh snapshot by default — use its ui.group refs for the next step, old refs are invalid.",
+      description: "[ESP HW] Drive the CrossPad's on-screen UI by snapshot refs and, by default, return a fresh snapshot after each action. focus ref=e<i> moves the encoder focus to that group entry, press clicks the encoder, rotate turns it, back is the app's own Back, start_app name opens an app, stop_app closes it and rebuilds the launcher. Every action returns a fresh snapshot by default; use its ui.group refs for the next step, old refs are invalid.",
       inputSchema: UiInputShape,
       outputSchema: O_Ui,
       annotations: annotationsFor(tierOf(TOOL_NAME, { action: "press" })),
@@ -107,16 +104,18 @@ export function registerUiTool(server: McpServer, ctx: ToolContext): RegisteredT
       if (decision === "confirm") {
         const c = await requireConfirmation(
           server,
-          extra as RequestHandlerExtra<ServerRequest, ServerNotification>,
+          extra as ServerContext,
           TOOL_NAME,
           argsRec,
           `crosspad_ui ${args.action} on ${args.device ?? "the only CrossPad"}`,
         );
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: "declined by the user" } });
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       const daemon = ctx.daemon();
-      const signal = extra.signal;
+      const signal = extra.mcpReq.signal;
       const verb = async <T = unknown>(name: string, vargs: Record<string, unknown>, timeoutMs = 15_000): Promise<T> => {
         const opArgs: Record<string, unknown> = {};
         if (args.device !== undefined) opArgs.device = args.device;

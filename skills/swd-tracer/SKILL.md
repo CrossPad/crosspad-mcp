@@ -142,6 +142,8 @@ with no trailing index) is reported as `unresolved`, not fatal. See
 `crosspad_trace action=write writes=["@0x50000414:u16=0xFFFF","s_vbat_mv=4200"]`
 — non-halting pokes by address or symbol. Allowed regions: SRAM, peripheral, PPB;
 the flash/Code region is blocked. Works live (during a trace) or standalone.
+A write or a call is danger tier: the server confirms it first, by a form where the
+client shows one, otherwise with a one-time token for `crosspad_confirm`.
 
 `crosspad_trace action=call func="led_set" args=[3,16711680] confirm=true` — call a
 firmware function (≤4 int args → r0-r3), returns r0 (`ret_type` decodes it). **Halts

@@ -2,14 +2,12 @@
 // raw escape hatch (cdc.transact). System verbs BOOTLOADER_REQUEST / STM_DFU are
 // danger tier: they only run after requireConfirmation().
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import { ReplySchema } from "../hil/schemas.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved, headline, withHeadline, clip } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 
 export const TOOL_NAME = "crosspad_cdc";
@@ -25,7 +23,7 @@ const RawCmd = z.string().min(1).max(200).regex(/^[\x20-\x7e]+$/, "cmd must be o
 // CdcInput below is what actually validates.
 export const CdcInputShape = {
   verb: z.enum(["app", "kit", "pad", "enc", "led", "mem", "audio", "ble", "system", "raw"]).describe("Verb family; `raw` sends one literal CDC line"),
-  action: z.string().optional().describe("Action inside the family (see the description); not used by raw"),
+  action: z.string().optional().describe("Operation inside the family; not used by raw. app: list|start name|stop|destroy|self_close|versions. kit: list|status|load kit_id. pad: press idx vel|release idx|pressure idx val|stats [reset]|notes|info idx. enc: rotate delta|press [ms]|group|focus|state|ui_state. led: state. mem: info|blocks. audio: level|tasks on|smpl_peak. ble: status|start mode|stop|scan ms|devices|connect addr|disconnect|send note vel|txoff semis. system: cdc_stats|bootloader_request|stm_dfu."),
   device: DeviceArg,
   confirm_token: ConfirmToken,
   name: AppName.optional().describe("app start: app name as listed by action=list"),
@@ -114,7 +112,7 @@ export const O_Cdc = {
   more_lines: z.array(z.string()).optional(),
   extra_lines: z.array(z.string()).optional(),
   ts: z.number().optional(),
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
   confirmation: z.record(z.string(), z.unknown()).optional(),
   error: ErrorSchema.optional(),
   details: z.record(z.string(), z.unknown()).optional(),
@@ -124,6 +122,11 @@ const DANGER_ACTIONS = new Set(["bootloader_request", "stm_dfu"]);
 
 export function isDangerVerb(args: Record<string, unknown>): boolean {
   return args.verb === "system" && typeof args.action === "string" && DANGER_ACTIONS.has(args.action);
+}
+
+/** A raw line is one line: a CR or LF would let a second command ride behind an innocent first token. */
+export function rawCmdRefusal(cmd: string): string | undefined {
+  return /[\r\n]/.test(cmd) ? "cmd must be one line: CR and LF are not allowed" : undefined;
 }
 
 function pick(src: Record<string, unknown>, keys: string[]): Record<string, unknown> {
@@ -174,23 +177,38 @@ export function toVerbCall(args: CdcArgs): { verb: string; args: Record<string, 
 }
 
 function summarize(args: CdcArgs): string {
-  if (args.verb === "raw") return `send raw CDC '${args.cmd}' to ${args.device ?? "the only CrossPad"}`;
-  if (args.verb === "system" && args.action === "bootloader_request") return `BOOTLOADER_REQUEST on ${args.device ?? "the only CrossPad"}: the ESP reboots into download mode and stops running firmware until flashed`;
-  if (args.verb === "system" && args.action === "stm_dfu") return `STM_DFU on ${args.device ?? "the only CrossPad"}: the STM32 bridge enters DFU — the USB console, CDC and MIDI vanish until STM firmware is flashed`;
-  return `${args.verb} ${(args as { action?: string }).action ?? ""} on ${args.device ?? "the only CrossPad"}`;
+  const dev = args.device ?? "the only CrossPad";
+  const target = clip(dev, 32);
+  if (args.verb === "raw") {
+    return withHeadline(headline("Send raw CDC '", args.cmd, `' to ${target}?`), `Command: ${args.cmd}\nDevice: ${dev}`);
+  }
+  if (args.verb === "system" && args.action === "bootloader_request") {
+    return withHeadline(headline("Put ", target, " into the ROM bootloader?"),
+      `BOOTLOADER_REQUEST on ${dev}: the ESP reboots into download mode and stops running firmware until flashed`);
+  }
+  if (args.verb === "system" && args.action === "stm_dfu") {
+    return withHeadline(headline("Put the STM32 bridge of ", target, " into DFU?"),
+      `STM_DFU on ${dev}: the STM32 bridge enters DFU — the USB console, CDC and MIDI vanish until STM firmware is flashed`);
+  }
+  const what = `${args.verb} ${(args as { action?: string }).action ?? ""}`.trim();
+  return withHeadline(headline("Run ", what, ` on ${target}?`), `${args.verb} ${(args as { action?: string }).action ?? ""} on ${dev}`);
 }
 
 export function registerCdcTool(server: McpServer, ctx: ToolContext): RegisteredTool {
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW] Typed CDC control verbs (main/hil_control.cpp) through the crosspad-hil daemon. verb=app {list|start name|stop|destroy|self_close|versions}, kit {list|status|load kit_id}, pad {press idx vel|release idx|pressure idx val|stats [reset]|notes|info idx}, enc {rotate delta|press [ms]|group|focus|state|ui_state}, led state, mem {info|blocks}, audio {level|tasks on|smpl_peak}, ble {status|start mode|stop|scan ms|devices|connect addr|disconnect|send note vel|txoff semis}, system {cdc_stats|bootloader_request|stm_dfu}, raw {cmd, expect?, timeout_ms?, follow?}. Typed verbs return parsed objects; raw returns line + best-effort parsed, plus more_lines (the lines the reply continues on, e.g. COREDUMP_INFO bt:/exc:, RESET_LOG #n rows). bootloader_request / stm_dfu are danger tier and need confirmation. For UI driving prefer crosspad_ui (it re-snapshots). USB profile switches go through crosspad_usb_mode, not raw USB_AUDIO.",
+      description: "[ESP HW] Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the crosspad-hil daemon and return the parsed replies. The verb families are apps, kits, pads, encoder, LEDs, memory, audio tasks, BLE and system, plus `raw` for any literal command line. Typed verbs return parsed objects; raw returns the line, a best-effort parse and more_lines (the lines the reply continues on, e.g. COREDUMP_INFO bt:/exc:, RESET_LOG rows). `action` picks the operation inside a verb family (listed on that parameter). system bootloader_request / stm_dfu, and raw BOOTLOADER_REQUEST, STM_DFU, OTA_BEGIN and OTA_DELTA, need confirmation; every other raw line (STM_FW_UPDATE, FW_SWITCH, FS_DELETE too) is sent as given. To drive the UI use crosspad_ui; USB profile switches go through crosspad_usb_mode, not raw USB_AUDIO. No CDC exists in the audio USB profile.",
       inputSchema: CdcInputShape,
       outputSchema: O_Cdc,
       annotations: annotationsFor(tierOf(TOOL_NAME, { verb: "pad", action: "press" })),
     },
     async (rawArgs, extra): Promise<ToolResult> => {
+      const rawCmd = (rawArgs as { cmd?: unknown } | undefined)?.cmd;
+      const refusal = typeof rawCmd === "string" ? rawCmdRefusal(rawCmd) : undefined;
+      if (refusal !== undefined) {
+        return jsonResponse({ success: false, error: { code: "INVALID_ARGS", message: `cmd: ${refusal}`, hint: "`raw` takes a single printable ASCII line in `cmd`." } });
+      }
       const parsed = CdcInput.safeParse(rawArgs);
       if (!parsed.success) {
         return jsonResponse({
@@ -211,20 +229,22 @@ export function registerCdcTool(server: McpServer, ctx: ToolContext): Registered
       if (decision === "confirm") {
         const c = await requireConfirmation(
           server,
-          extra as RequestHandlerExtra<ServerRequest, ServerNotification>,
+          extra as ServerContext,
           TOOL_NAME,
           argsRec,
           summarize(args),
         );
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: "declined by the user" } });
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       const call = toVerbCall(args);
       try {
         if ("raw" in call) {
           const opArgs: Record<string, unknown> = { ...call.raw };
           if (args.device !== undefined) opArgs.device = args.device;
-          const reply = ReplySchema.parse(await ctx.daemon().request("cdc.transact", opArgs, { signal: extra.signal, timeoutMs: (call.raw.timeout_s ?? 2) * 1000 + 5000 }));
+          const reply = ReplySchema.parse(await ctx.daemon().request("cdc.transact", opArgs, { signal: extra.mcpReq.signal, timeoutMs: (call.raw.timeout_s ?? 2) * 1000 + 5000 }));
           // more_lines: the reply's own continuation lines (" bt:", " exc:", RESET_LOG " #n");
           // absent from a daemon older than crosspad-hil#20.
           return jsonResponse({ success: true, device: args.device, line: reply.line, parsed: reply.parsed, rtt_ms: reply.rtt_ms, more_lines: reply.more_lines, extra_lines: reply.extra_lines, ts: Date.now() });
@@ -234,7 +254,7 @@ export function registerCdcTool(server: McpServer, ctx: ToolContext): Registered
         opArgs.verb = call.verb;
         opArgs.args = call.args;
         const waitS = typeof (call.args as { wait_s?: number }).wait_s === "number" ? (call.args as { wait_s: number }).wait_s : 15;
-        const result = await ctx.daemon().request<unknown>("cdc.verb", opArgs, { signal: extra.signal, timeoutMs: waitS * 1000 + 10_000 });
+        const result = await ctx.daemon().request<unknown>("cdc.verb", opArgs, { signal: extra.mcpReq.signal, timeoutMs: waitS * 1000 + 10_000 });
         return jsonResponse({ success: true, device: args.device, verb: call.verb, result, ts: Date.now() });
       } catch (e) {
         return toolError(e);

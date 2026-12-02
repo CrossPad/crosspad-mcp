@@ -7,11 +7,11 @@
 
 import { sendRemoteCommand, isSimulatorRunning } from "../utils/remote-client.js";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import { decide } from "../policy/policy.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationUnresolved } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { HilError } from "../hil/daemon.js";
 
@@ -235,7 +235,7 @@ export const O_Midi = {
   channel: z.number().int().optional(),
   details: z.record(z.string(), z.number()).optional(),
   ts: z.number().optional(),
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
   confirmation: z.record(z.string(), z.unknown()).optional(),
   error: z.union([
     z.string(),
@@ -320,16 +320,7 @@ export function registerMidiTool(server: McpServer, ctx: ToolContext): Registere
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[PC sim | ESP HW] Send MIDI. target='device' talks to a connected CrossPad through the crosspad-hil daemon:\n" +
-        "  • action='note'        → note on/off (on, note, vel?, channel?, role?)\n" +
-        "  • action='sysex'       → one raw frame (frame='F0 7D … F7', role?). Manufacturer 0x7D is CrossPad's.\n" +
-        "  • action='echo_rtt'    → n? echo frames, returns {sent, received, lost, rtt_ms:{p50,p90,max}}\n" +
-        "  • action='query_route' → the audio routing state (same data crosspad_audio_route action='query' returns)\n" +
-        "  role='esp' (default) is the ESP's native USB MIDI — the ONLY port that answers queries; role='stm' is the STM32 bridge port.\n" +
-        "target='sim' drives the running PC simulator over TCP RemoteControl: type='note_on'|'note_off' need `note` " +
-        "(velocity defaults 127/0); type='cc' and 'program_change' are NOT implemented by the sim and fail fast. " +
-        "USB profile switches go through crosspad_usb_mode, not a hand-built 0x1B frame.",
+      description: "[PC sim | ESP HW] Send MIDI to a CrossPad board (target='device', through the crosspad-hil daemon) or to the running PC simulator (target='sim', over its TCP remote control). Device actions: note (on/off), sysex (one raw frame 'F0 7D … F7', manufacturer 0x7D is CrossPad's), echo_rtt (n echo frames, returns {sent, received, lost, rtt_ms:{p50,p90,max}}), query_route (the audio routing state, same as crosspad_audio_route action='query'). role='esp' (default) is the ESP's native USB MIDI, the only port that answers queries; role='stm' is the STM32 bridge port. Sim: type 'note_on'|'note_off' need `note`; 'cc' and 'program_change' are not implemented by the sim and fail fast. USB profile switches go through crosspad_usb_mode, not a hand-built 0x1B frame.",
       inputSchema: MidiInputShape,
       outputSchema: O_Midi,
       annotations: annotationsFor(tierOf(TOOL_NAME, { target: "device", action: "note" })),
@@ -354,17 +345,19 @@ export function registerMidiTool(server: McpServer, ctx: ToolContext): Registere
       }
       if (decision === "confirm") {
         const c = await requireConfirmation(server, extra, TOOL_NAME, argsRec, summarizeMidi(args));
+        if (c.status === "input_required") return c.result as ToolResult;
         if (c.status === "token") return c.result as ToolResult;
         if (c.status === "declined") {
           return jsonResponse({ success: false, error: { code: "CANCELLED_BY_USER", message: `${TOOL_NAME} was declined by the user.` } });
         }
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
       }
       if (args.target === "sim") return runSim(args);
       try {
         const call = toMidiOp(args);
         const opArgs: Record<string, unknown> = { ...call.args };
         if (args.device !== undefined) opArgs.device = args.device;
-        const result = await ctx.daemon().request<unknown>(call.op, opArgs, { signal: extra.signal, timeoutMs: 30_000 });
+        const result = await ctx.daemon().request<unknown>(call.op, opArgs, { signal: extra.mcpReq.signal, timeoutMs: 30_000 });
         return jsonResponse({
           success: true,
           target: "device",

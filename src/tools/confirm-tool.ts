@@ -1,14 +1,14 @@
 // src/tools/crosspad_confirm — run the action a confirmation_required result
 // stands for, by its token.
 //
-// Why a tool of its own: Claude Code declares MCP elicitation and answers every
-// form with "decline" at once, without showing it, so a danger-tier call could
-// never be approved there. A tool marked destructive goes through the client's
+// Why a tool of its own: some clients (older Claude Code releases, Antigravity CLI,
+// headless runs) declare MCP elicitation and answer every form with "decline" at
+// once, without showing it, so a danger-tier call could never be approved there. A tool marked destructive goes through the client's
 // own permission prompt instead -- the person approves crosspad_confirm, and the
 // prompt shows the token's summary. One token, one call, 120 s, bound to the
 // exact arguments it was issued for.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { peekPending, takePending } from "../policy/confirm.js";
@@ -28,20 +28,14 @@ export function registerConfirmTool(server: McpServer, ctx: ToolContext,
     TOOL_NAME,
     {
       title: "Confirm a CrossPad danger-tier action",
-      description:
-        "Run the action a crosspad_* tool answered with resultType=\"confirmation_required\" " +
-        "(a flash, an SWD write, a bootloader request…), by its confirmation token and summary. " +
-        "Call it right away with both, copied from that result -- do NOT ask the user in chat " +
-        "first: this tool is marked destructive, so the client shows its own permission prompt " +
-        "with the summary, and approving that prompt is the confirmation. The token is good once, " +
-        "for 120 s, for exactly the arguments it was issued for; it returns the action's own result.",
-      inputSchema: {
-        token: z.string().regex(/^cfm_\d+_[0-9a-f]{16}_[0-9a-f]{64}$/)
-          .describe("confirmation.token from the confirmation_required result"),
-        summary: z.string().min(1)
-          .describe("confirmation.summary from the same result, word for word: the permission " +
-                    "prompt shows it to the person approving, and it must match the action"),
-      },
+      description: "Run the action a crosspad_* tool answered with outcome=\"confirmation_required\" (a flash, an SWD write, a bootloader request), given its token and summary copied from that result. Call it right away: this tool is marked destructive, so the client shows its own permission prompt with the summary, and approving that prompt is the confirmation; do NOT ask the user in chat first. The token is good once, for 120 s, for exactly the arguments it was issued for. Returns the action's own result.",
+      inputSchema: z.object({
+              token: z.string().regex(/^cfm_\d+_[0-9a-f]{16}_[0-9a-f]{64}$/)
+                .describe("confirmation.token from the confirmation_required result"),
+              summary: z.string().min(1)
+                .describe("confirmation.summary from the same result, word for word: the permission " +
+                          "prompt shows it to the person approving, and it must match the action"),
+            }),
       annotations: {
         title: "Confirm a CrossPad danger-tier action",
         readOnlyHint: false,

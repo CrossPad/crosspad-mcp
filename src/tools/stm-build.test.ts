@@ -20,13 +20,13 @@ describe("stm-build", () => {
 
   describe("config path helpers", () => {
     it("build dir is <repo>/build/<preset>", () => {
-      expect(stmBuildDir("Debug").endsWith("/build/Debug")).toBe(true);
-      expect(stmBuildDir("Release").endsWith("/build/Release")).toBe(true);
+      expect(stmBuildDir("Debug").replace(/\\/g, "/").endsWith("/build/Debug")).toBe(true);
+      expect(stmBuildDir("Release").replace(/\\/g, "/").endsWith("/build/Release")).toBe(true);
     });
     it("artifact path is build/<preset>/<project>.<ext>", () => {
       const elf = stmArtifact("Debug", "elf");
-      expect(elf.endsWith(`/build/Debug/${STM_PROJECT_NAME}.elf`)).toBe(true);
-      expect(stmArtifact("Release", "bin").endsWith(`/build/Release/${STM_PROJECT_NAME}.bin`)).toBe(true);
+      expect(elf.replace(/\\/g, "/").endsWith(`/build/Debug/${STM_PROJECT_NAME}.elf`)).toBe(true);
+      expect(stmArtifact("Release", "bin").replace(/\\/g, "/").endsWith(`/build/Release/${STM_PROJECT_NAME}.bin`)).toBe(true);
     });
   });
 });

@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { getRepos, resolveCrosspadCore } from "../config.js";
 import { git, type GitOpts } from "../utils/git.js";
 import { mapLimit, DEFAULT_CONCURRENCY } from "../utils/async.js";
@@ -295,13 +295,12 @@ export function registerArchitectureTool(server: McpServer, _ctx: ToolContext): 
     ARCHITECTURE_TOOL,
     {
       title: "Inspect the CrossPad abstraction layer",
-      description:
-        "The crosspad-core abstraction layer, three ways. action=interfaces lists the I*-prefixed interfaces in crosspad-core/include/crosspad/. action=implementations finds every class implementing one, across all repos, with the platform it belongs to (run action=interfaces first if you do not know the exact name). action=capabilities lists the Capability enum flags and which ones each platform sets. Replaces crosspad_list_interfaces / crosspad_interface_implementations / crosspad_capabilities, which still work. For symbols that are not interfaces, use crosspad_search_symbols.",
+      description: "Explore the crosspad-core abstraction layer: list its interfaces, find their implementations across all repos, or list the Capability flags per platform. action=interfaces lists the I*-prefixed interfaces in crosspad-core/include/crosspad/; action=implementations finds every class implementing one, across all repos, with its platform (run interfaces first if you do not know the exact name); action=capabilities lists the Capability enum flags and which each platform sets. For symbols that are not interfaces, use crosspad_search_symbols.",
       inputSchema: ArchitectureInputShape,
       outputSchema: O_Architecture,
       annotations: annotationsFor(tierOf(ARCHITECTURE_TOOL, {})),
     },
-    async (rawArgs, extra): Promise<ToolResult> => {
+    async (rawArgs, ctx): Promise<ToolResult> => {
       const parsed = ArchitectureInput.safeParse(rawArgs);
       if (!parsed.success) {
         return jsonResponse({
@@ -314,7 +313,7 @@ export function registerArchitectureTool(server: McpServer, _ctx: ToolContext): 
         });
       }
       try {
-        const outcome = await runArchitecture(parsed.data, { signal: extra?.signal });
+        const outcome = await runArchitecture(parsed.data, { signal: ctx.mcpReq.signal });
         if (!outcome.ok) {
           return jsonResponse({ success: false, action: parsed.data.action, error: { code: "INVALID_ARGS", message: outcome.message } });
         }

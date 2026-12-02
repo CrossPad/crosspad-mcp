@@ -1,23 +1,31 @@
 import { z } from "zod";
 // Confirmation that does not depend on the client (spec §4.2).
 //  1. Client declares `elicitation` and a person answers the form → approve runs,
-//     decline → CANCELLED_BY_USER.
-//  2. Otherwise → {resultType:"confirmation_required", confirmation:{token,…}},
+//     decline → CANCELLED_BY_USER. A 2025 connection is sent `elicitation/create`;
+//     a 2026-07-28 one gets an `input_required` result (confirmModern), the answer
+//     coming back on the retry. A decline inside CROSSPAD_MCP_ELICIT_MIN_MS is not
+//     a person's and falls through to 2.
+//  2. Otherwise → {outcome:"confirmation_required", confirmation:{token,…}},
 //     nothing performed. The model calls `crosspad_confirm(token)`, a destructive
 //     tool of its own, so the client's own permission prompt is where the person
-//     approves (Claude Code shows one; it does not render elicitation forms -- it
-//     declares the capability and answers "decline" at once). Re-issuing the
+//     approves (the clients that declare elicitation and answer "decline" at
+//     once without showing it: older Claude Code releases, and Antigravity CLI and
+//     headless runs today; Claude Code 2.1.332 shows the form on the 2026-07-28
+//     handshake). Re-issuing the
 //     identical call with confirm_token still works too.
 // The token is an HMAC-SHA256 over (tool, canonical args, device, issuedAt,
 // nonce) with a per-process random secret, so any argument change, a different
 // board, or a server restart invalidates it. It is also good for exactly one
 // call: see `consumeToken`.
-import { createHmac, randomBytes, timingSafeEqual } from "crypto";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { CallToolResult, ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
+import {
+  CLIENT_CAPABILITIES_META_KEY, acceptedContent, createRequestStateCodec, inputRequired, inputResponse,
+  type McpServer, type CallToolResult, type ServerContext,
+} from "@modelcontextprotocol/server";
 import { jsonResponse, errorResult } from "../response.js";
 import { decide, type Policy, type PolicyMode } from "./policy.js";
+import { toolDocsUrl } from "../docs-links.js";
+import { addVisibleDocs, DOCS_FIELD } from "../result-extras.js";
 
 export const CONFIRM_TTL_S = 120;
 const TOKEN_ARG = "confirm_token";
@@ -118,11 +126,150 @@ export function consumeToken(
 /** @internal vitest only — the registry outlives a single test otherwise. */
 export function resetSpentTokens(): void {
   spent.clear();
+  spentForms.clear();
+}
+
+// ── multi-round-trip confirmation (2026-07-28) ──────────────────────────────
+// The form's `requestState` is what an accept is checked against: signed with a
+// key derived from the process secret (a restart voids every open form, as it
+// voids every token), bound to the tool and the exact arguments, good for one
+// accept, for CONFIRM_TTL_S.
+
+/** What a minted `requestState` says; the client can read it, not change it. */
+export interface FormState {
+  tool: string;
+  argsHash: string;
+  issuedAt: number;
+  nonce: string;
+}
+
+/**
+ * Goes into McpServer's `requestState.verify`. The codec's own expiry is only a
+ * ceiling past our CONFIRM_TTL_S, which `requireConfirmation` enforces itself so
+ * that an old form is answered with a fresh one, not with a -32602 error (24 h:
+ * no realistic client holds a form longer; a tampered or unsigned state is still -32602).
+ */
+export const confirmStateCodec = createRequestStateCodec<FormState>({
+  key: createHmac("sha256", SECRET).update("crosspad-mcp requestState v1").digest(),
+  ttlSeconds: 24 * 3600,
+  bind: (ctx) => ctx.http?.authInfo?.clientId ?? "",
+});
+
+const spentForms = new Map<string, number>();
+
+/** The tool, its arguments (without confirm_token) and the board they were resolved to, as one digest. */
+function argsHash(args: Record<string, unknown>, device: string | null): string {
+  return createHash("sha256").update(canonicalJson(canonicalArgs(args)) + "\n" + (device ?? "")).digest("hex");
+}
+
+/** The state the retry carries when it is signed, shaped as ours; undefined otherwise (raw strings, other shapes). */
+function readFormState(ctx: ServerContext): FormState | undefined {
+  let st: unknown;
+  try { st = ctx.mcpReq?.requestState?.(); } catch { return undefined; }
+  if (!st || typeof st !== "object") return undefined;
+  const o = st as Record<string, unknown>;
+  return typeof o.tool === "string" && typeof o.argsHash === "string"
+    && typeof o.nonce === "string" && typeof o.issuedAt === "number" && Number.isFinite(o.issuedAt)
+    ? { tool: o.tool, argsHash: o.argsHash, issuedAt: o.issuedAt, nonce: o.nonce }
+    : undefined;
+}
+
+/** True only for a request that itself says it can show a form: the 2026-07-28 envelope carries the capabilities. */
+function modernDeclaresElicitation(ctx: ServerContext): boolean {
+  const caps = ctx.mcpReq?.envelope?.[CLIENT_CAPABILITIES_META_KEY as never] as Record<string, unknown> | undefined;
+  return !!caps && caps.elicitation !== undefined && caps.elicitation !== null;
+}
+
+// `default: false` goes on the wire so a client that pre-fills a form from its
+// schema pre-fills "no" (Codex had "True" selected, Enter approved). It is the
+// JSON-schema keyword only: zod's `.default(false)` would also drop `required`
+// and read a missing field as false, where this reads a missing field as no
+// answer at all.
+const APPROVE_TITLE = "Yes, do it";
+const confirmForm = z.object({ confirm: z.boolean().meta({ title: APPROVE_TITLE, default: false }) });
+
+// ── what the person reads first ─────────────────────────────────────────────
+// A client may cut the form's text to a few words (Claude Code showed
+// "This overwrite…"), so the message leads with a headline that names the action,
+// its object and its target. The convention every summary follows: the first line
+// is the headline, the details start on the next line (`withHeadline`).
+// A summary that is a plain string gets a headline derived from its first sentence.
+
+/** The longest first line of a confirmation. */
+export const HEADLINE_MAX = 100;
+
+/** `s` cut to `max` characters, ending in an ellipsis when it was cut. */
+export function clip(s: string, max: number = HEADLINE_MAX): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  let cut = t.slice(0, Math.max(1, max - 1));
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1); // never half a surrogate pair
+  return cut.trimEnd() + "…";
+}
+
+/** `s` shortened in the middle (`first…last`) so a file name keeps its extension. */
+export function clipMiddle(s: string, max: number): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const tail = Math.min(12, Math.floor((max - 1) / 2));
+  let head = t.slice(0, Math.max(1, max - 1 - tail));
+  let end = t.slice(t.length - tail);
+  if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+  if (/^[\uDC00-\uDFFF]/.test(end)) end = end.slice(1);
+  return head.trimEnd() + "…" + end.trimStart();
+}
+
+/** The last component of a path, either separator. */
+export function fileName(p: string): string {
+  const parts = p.split(/[\\/]/).filter((x) => x.length > 0);
+  return parts.length > 0 ? parts[parts.length - 1] : p;
+}
+
+/**
+ * A headline built from parts, the one `flex` part giving way so the whole holds
+ * HEADLINE_MAX for any input: `headline(["Flash ", name, " to dev_a001?"])`.
+ * The fixed parts are clipped too, as a backstop, so no input can overrun.
+ */
+export function headline(before: string, flex: string, after: string): string {
+  const fixed = before.length + after.length;
+  const room = Math.max(8, HEADLINE_MAX - fixed);
+  return clip(before + clipMiddle(flex, room) + after);
+}
+
+/** Headline first, the details from the next line: a client that folds a form shows only its first few lines, and a blank one would use one up. */
+export function withHeadline(head: string, details: string): string {
+  return `${clip(head)}\n${details}`;
+}
+
+function firstSentence(line: string): string {
+  const m = /[.!?](\s|$)/.exec(line);
+  return m ? line.slice(0, m.index + 1) : line;
+}
+
+/**
+ * The text of the form (and the token's summary): a headline of at most HEADLINE_MAX characters, then the rest.
+ * With `tool`, an optional closing paragraph `tail` and the tool's `Docs:` link follow the details: a client
+ * that cuts the text keeps the headline, one that shows it all ends on where to read more.
+ */
+export function formMessage(summary: string, tool?: string, tail?: string): string {
+  const body = formBody(summary);
+  if (tool === undefined) return body;
+  return `${body}${tail ? `\n\n${tail}` : ""}\n\nDocs: ${toolDocsUrl(tool)}`;
+}
+
+function formBody(summary: string): string {
+  const text = summary.trim();
+  const nl = text.indexOf("\n");
+  const first = (nl < 0 ? text : text.slice(0, nl)).trim();
+  if (nl >= 0 && first.length > 0 && first.length <= HEADLINE_MAX) return text;
+  const head = clip(firstSentence(first) || "Confirm this action?");
+  return nl < 0 && head === text ? text : `${head}\n${text}`;
 }
 
 /** Output-schema fields a confirmation gate adds to any tool's result. */
 export const CONFIRMATION_OUTPUT = {
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
+  docs: DOCS_FIELD,
   elicitation: z.record(z.string(), z.unknown()).optional(),
   confirmation: z
     .object({ token: z.string(), expires_in_s: z.number(), summary: z.string() })
@@ -134,7 +281,14 @@ export const CONFIRMATION_OUTPUT = {
 export type ConfirmationOutcome =
   | { status: "approved" }
   | { status: "declined" }
-  | { status: "token"; result: CallToolResult };
+  | { status: "token"; result: CallToolResult }
+  /** 2026-07-28: the form itself (an `input_required` result). Callers return it exactly as it is. */
+  | { status: "input_required"; result: CallToolResult };
+
+/** Last line of every caller's gate: whatever is not `approved` and was not handled above must not run the tool. */
+export function confirmationUnresolved(tool: string): CallToolResult {
+  return errorResult("CONFIRMATION_UNRESOLVED", `${tool} was not confirmed.`, "Nothing was performed.");
+}
 
 // ── pending actions for crosspad_confirm ────────────────────────────────────
 // A confirmation_required result leaves the call it stands for here, keyed by
@@ -196,7 +350,7 @@ function tokenResult(
   const payload: Record<string, unknown> = {
     // Every tool's outputSchema requires `success`, and nothing was performed.
     success: false,
-    resultType: "confirmation_required",
+    outcome: "confirmation_required",
     confirmation: { token, expires_in_s: CONFIRM_TTL_S, summary },
     tool,
     hint:
@@ -213,10 +367,22 @@ function tokenResult(
   // Deliberately NOT isError: a confirmation gate is a question, not a failure,
   // and a model that reads it as a failure will report the flash as broken
   // instead of asking for approval.
-  return {
+  const result: CallToolResult = {
     content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
     structuredContent: payload,
   };
+  addVisibleDocs(result, toolDocsUrl(tool));
+  return result;
+}
+
+/**
+ * A token result with fields of the tool's own merged in (flash's preflight). It
+ * stays a question: `jsonResponse` would set `isError` because the payload says
+ * `success: false`, and a model reads that as a failed flash.
+ */
+export function confirmationWith(result: CallToolResult, extra: Record<string, unknown> = {}): CallToolResult {
+  const payload = { ...(result.structuredContent as Record<string, unknown>), ...extra };
+  return { content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }], structuredContent: payload };
 }
 
 /**
@@ -247,15 +413,26 @@ function logElicitation(tool: string, note: ElicitationNote): void {
   console.error(`crosspad-mcp: elicitation for ${tool}: ${JSON.stringify(note)}`);
 }
 
+/** Which protocol era a server instance serves. Only a 2025 connection can be sent `elicitation/create`. */
+export type ServerEra = "legacy" | "modern";
+const eras = new WeakMap<object, ServerEra>();
+
+/** Called by createServer. Chosen over reading the request context because the SDK exposes no era there. */
+export function setServerEra(server: McpServer, era: ServerEra): void {
+  eras.set(server, era);
+}
+
+// A server nobody registered (a unit-test double) behaves as v10 did.
+const eraOf = (server: McpServer): ServerEra => eras.get(server) ?? "legacy";
+
 export async function requireConfirmation(
   server: McpServer,
-  extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+  extra: ServerContext,
   tool: string,
   args: Record<string, unknown>,
   summary: string,
   device: string | null = null,
 ): Promise<ConfirmationOutcome> {
-  void extra;
   const presented = args?.[TOKEN_ARG];
   let replayed = false;
   if (typeof presented === "string") {
@@ -263,6 +440,8 @@ export async function requireConfirmation(
     if (check === "ok") return { status: "approved" };
     replayed = check === "replayed";
   }
+
+  if (eraOf(server) === "modern") return confirmModern(extra, tool, args, summary, device, replayed);
 
   const declared = elicitationUsable(server);
   const note: ElicitationNote = { declared };
@@ -272,12 +451,12 @@ export async function requireConfirmation(
     try {
       const res = await server.server.elicitInput({
         message:
-          `${summary}\n\nThis is a "danger"-tier operation (irreversible or brick-risk). ` +
-          `Approve to run ${tool} now; decline to abort.`,
+          formMessage(summary, tool,
+            `This is a "danger"-tier operation (irreversible or brick-risk). Approve to run ${tool} now; decline to abort.`),
         requestedSchema: {
           type: "object",
           properties: {
-            approve: { type: "boolean", title: "Approve", description: `Run ${tool} with the arguments shown above` },
+            approve: { type: "boolean", title: APPROVE_TITLE, description: `Yes runs ${tool} as described above; no does nothing`, default: false },
           },
           required: ["approve"],
         },
@@ -314,6 +493,75 @@ export async function requireConfirmation(
   return { status: "token", result: tokenResult(tool, args, device, summary, replayed, note) };
 }
 
+/**
+ * 2026-07-28 has no server-initiated requests: the form is an `input_required`
+ * result the tool callback returns (callers return it as it is), and the person's
+ * answer comes back on a retry. Anything short of a bound, fresh, unspent
+ * answer from a person leaves the tool unrun.
+ */
+async function confirmModern(
+  ctx: ServerContext,
+  tool: string,
+  args: Record<string, unknown>,
+  summary: string,
+  device: string | null,
+  replayed: boolean,
+): Promise<ConfirmationOutcome> {
+  const declared = modernDeclaresElicitation(ctx);
+  const note: ElicitationNote = { declared };
+  const toToken = (why: string): ConfirmationOutcome => {
+    note.why_token = why;
+    return { status: "token", result: tokenResult(tool, args, device, summary, replayed, note) };
+  };
+  if (process.env.CROSSPAD_MCP_CONFIRM === "token") {
+    note.forced_token = true;
+    return toToken("CROSSPAD_MCP_CONFIRM=token");
+  }
+  if (!declared) return toToken("the client does not declare elicitation");
+
+  const now = Date.now();
+  for (const [n, at] of spentForms) if (now - at > CONFIRM_TTL_S * 1000) spentForms.delete(n);
+
+  const state = readFormState(ctx);
+  const hash = argsHash(args, device);
+  const bound = state !== undefined && state.tool === tool && state.argsHash === hash
+    && state.issuedAt <= now && now - state.issuedAt <= CONFIRM_TTL_S * 1000
+    && !spentForms.has(state.nonce);
+  const responses = ctx.mcpReq?.inputResponses;
+  const view = inputResponse(responses, "confirm");
+
+  if (bound && view.kind === "elicit") {
+    // One answer, one use: whatever it is, this form is spent.
+    spentForms.set(state.nonce, state.issuedAt);
+    note.action = view.action;
+    note.ms = now - state.issuedAt;
+    logElicitation(tool, note);
+    if (view.action === "accept") {
+      const ok = acceptedContent(responses, "confirm", confirmForm);
+      return ok?.confirm === true ? { status: "approved" } : { status: "declined" };
+    }
+    // Decline or cancel: a person's only if it took long enough to read the form
+    // (Antigravity and headless Claude Code cancel in 2-4 ms without showing it).
+    // CROSSPAD_MCP_CONFIRM=form keeps every decline a decline: for a client that
+    // pre-approves tools, where crosspad_confirm would ask nobody.
+    if (note.ms >= minHumanMs() || process.env.CROSSPAD_MCP_CONFIRM === "form") return { status: "declined" };
+    return toToken(`${view.action} in ${note.ms} ms: nobody saw the form`);
+  }
+
+  // No answer yet, or one that does not count (other arguments, replayed, expired, unsigned): ask again.
+  const requestState = await confirmStateCodec.mint(
+    { tool, argsHash: hash, issuedAt: now, nonce: randomBytes(8).toString("hex") },
+    ctx,
+  );
+  return {
+    status: "input_required",
+    result: inputRequired({
+      inputRequests: { confirm: inputRequired.elicit({ message: formMessage(summary, tool), requestedSchema: confirmForm }) },
+      requestState,
+    }) as unknown as CallToolResult,
+  };
+}
+
 export function confirmationDeclined(tool: string): CallToolResult {
   return errorResult(
     "CANCELLED_BY_USER",
@@ -338,7 +586,7 @@ export function policyDenied(tool: string, mode: PolicyMode): CallToolResult {
  */
 export async function enforce(
   server: McpServer,
-  extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+  extra: ServerContext,
   policy: Policy,
   tool: string,
   args: Record<string, unknown>,
@@ -351,5 +599,6 @@ export async function enforce(
   const outcome = await requireConfirmation(server, extra, tool, args, summary, device);
   if (outcome.status === "approved") return null;
   if (outcome.status === "declined") return confirmationDeclined(tool);
-  return outcome.result;
+  if (outcome.status === "token" || outcome.status === "input_required") return outcome.result;
+  return confirmationUnresolved(tool);
 }

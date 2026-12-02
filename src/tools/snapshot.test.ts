@@ -1,9 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { z } from "zod";
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv-provider.js";
-import { normalizeObjectSchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/server/validators/ajv";
 import { fakeDaemon } from "../testing/fake-daemon.js";
-import { fakeServer, fakeExtra } from "../testing/fake-server.js";
+import { normalizeObjectSchema, fakeServer, fakeExtra } from "../testing/fake-server.js";
 import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
 import type { ToolContext } from "../tool-context.js";

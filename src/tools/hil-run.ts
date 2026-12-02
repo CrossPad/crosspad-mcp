@@ -6,14 +6,12 @@
 // minutes, so they run as jobs and the report comes back with its artifacts as
 // links rather than inlined. Spec §3.1 (toolset `hil`), §3.2.
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type { ServerRequest, ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { ScenarioInfoSchema } from "../hil/schemas.js";
 import { jsonResponse, errorResult, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { decide } from "../policy/policy.js";
-import { requireConfirmation, CONFIRMATION_OUTPUT } from "../policy/confirm.js";
+import { requireConfirmation, confirmationWith, confirmationUnresolved, CONFIRMATION_OUTPUT, headline, withHeadline } from "../policy/confirm.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 
 const TOOL = "crosspad_hil_run";
@@ -78,8 +76,10 @@ function summarize(args: { action: string; scenario?: string; params?: Record<st
   if (args.action === "list") return "List the HIL scenario catalog.";
   const name = args.scenario ?? "";
   return scenarioIsDanger(name, args.params)
-    ? `Run HIL scenario "${name}" with flash enabled — this overwrites the running firmware.`
-    : `Run HIL scenario "${name}" on the attached board.`;
+    ? withHeadline(headline("Run HIL scenario ", name, " with flash on the attached board?"),
+        `Run HIL scenario "${name}" with flash enabled — this overwrites the running firmware.`)
+    : withHeadline(headline("Run HIL scenario ", name, " on the attached board?"),
+        `Run HIL scenario "${name}" on the attached board.`);
 }
 
 export function registerHilRunTool(server: McpServer, ctx: ToolContext): RegisteredTool {
@@ -87,9 +87,7 @@ export function registerHilRunTool(server: McpServer, ctx: ToolContext): Registe
     TOOL,
     {
       title: "Run a hardware-in-the-loop scenario",
-      description:
-        "[ESP HW] Run a HIL scenario on a real board as a task (these ARE the test suite — there are no firmware unit tests). action=list returns the catalog with each scenario's parameters; action=run starts one and returns a task handle to poll with crosspad_task. The report comes back with its console log and report.json as links. Scenarios: smoke (boot markers), app_churn (open/close every app, heap per app), kit_churn (swap kits while pads keep firing), led_state, usb_mode_cycle, midi_bench, midi_stress, velocity, speedtest, rt_glitch, stability (multi-hour soak), audio_loopback, speaker_acoustic, sampler_record, pitched_kit (the single-sample pitched engine heard through UAC2: per-pad cents, 16-pad chord, steals/rt budget), ble_midi. Call action=list rather than trusting this sentence — it is the catalog the daemon actually has. A run that passes with no stimulus in the window proves nothing — kit_churn fails itself for that reason. " +
-        "SAFETY: annotations are static per tool, so this one is advertised at its worst case — a run with params.flash rewrites the firmware and asks for confirmation. action=list reads the catalog, and every scenario without params.flash only stimulates the board and leaves it as it found it.",
+      description: "[ESP HW] Run a hardware-in-the-loop (HIL) test scenario on a real CrossPad board; these are the firmware test suite (there are no firmware unit tests). action=list returns the daemon's catalog with each scenario's parameters (smoke, stability, rt_glitch, app_churn, kit_churn, usb_mode_cycle, midi_stress, audio_loopback, sampler_record, ble_midi and more); action=run starts one as a task and returns a handle to poll with crosspad_task, and the report comes back with its console log and report.json as links. A run that passes with no stimulus in the window proves nothing (kit_churn fails itself for that reason). Safety: a run with params.flash rewrites the firmware and asks for confirmation (annotations are static, so the tool is advertised at that worst case); action=list only reads; every scenario without params.flash runs as given, fw_switch and fw_update (which install and switch firmware) included.",
       inputSchema: InputShape,
       outputSchema: O_HilRun,
       // The worst call this tool can make, not the most common one: computing
@@ -99,7 +97,7 @@ export function registerHilRunTool(server: McpServer, ctx: ToolContext): Registe
     },
     async (
       rawArgs: unknown,
-      extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+      extra: ServerContext,
     ): Promise<ToolResult> => {
       const parsed = InputSchema.safeParse(rawArgs);
       if (!parsed.success) {
@@ -113,7 +111,7 @@ export function registerHilRunTool(server: McpServer, ctx: ToolContext): Registe
         });
       }
       const args = parsed.data;
-      const signal = extra.signal;
+      const signal = extra.mcpReq.signal;
       const daemon = ctx.daemon();
 
       // The policy engine decides for every call, not only the ones this file
@@ -131,9 +129,8 @@ export function registerHilRunTool(server: McpServer, ctx: ToolContext): Registe
       }
       if (decision === "confirm") {
         const outcome = await requireConfirmation(server, extra, TOOL, argsRec, summarize(args));
-        if (outcome.status === "token") {
-          return jsonResponse(outcome.result.structuredContent as Record<string, unknown>);
-        }
+        if (outcome.status === "input_required") return outcome.result as ToolResult;
+        if (outcome.status === "token") return confirmationWith(outcome.result) as ToolResult;
         if (outcome.status === "declined") {
           return jsonResponse({
             success: false,
@@ -141,6 +138,7 @@ export function registerHilRunTool(server: McpServer, ctx: ToolContext): Registe
             error: { code: "CANCELLED_BY_USER", message: `${TOOL} was declined by the user.`, hint: "Do not retry automatically; ask before issuing this call again." },
           });
         }
+        if (outcome.status !== "approved") return confirmationUnresolved(TOOL) as ToolResult;
       }
 
       try {

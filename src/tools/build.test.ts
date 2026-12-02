@@ -316,7 +316,9 @@ linuxDescribe("crosspadKill (orchestration)", () => {
 
   it("asks for the owner of the default port, or of the one it was given", async () => {
     owners.mockReturnValue([]);
-    await crosspadKill();
+    const pinned = process.env.CROSSPAD_REMOTE_PORT;
+    delete process.env.CROSSPAD_REMOTE_PORT;   // the default is what is asserted; the suite pins the variable
+    try { await crosspadKill(); } finally { if (pinned !== undefined) process.env.CROSSPAD_REMOTE_PORT = pinned; }
     await crosspadKill({ port: 20001 });
     expect(owners.mock.calls.map((c) => c[0])).toEqual([19840, 20001]);
   });

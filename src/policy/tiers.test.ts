@@ -30,6 +30,13 @@ describe("tierOf arg-dependent tools", () => {
     expect(tierOf("crosspad_build", { platform: "pc", mode: "incremental" })).toBe("stimulus");
     expect(tierOf("crosspad_build", {})).toBe("stimulus");
   });
+  it("crosspad_console: open reboots the board only with reset, and that is a stimulus", () => {
+    expect(tierOf("crosspad_console", { action: "open", reset: true })).toBe("stimulus");
+    expect(tierOf("crosspad_console", { action: "open", reset: false })).toBe("read");
+    expect(tierOf("crosspad_console", { action: "open" })).toBe("read");
+    expect(tierOf("crosspad_console", { action: "reset", handle: "con_1" })).toBe("stimulus");
+    expect(tierOf("crosspad_console", { action: "read", handle: "con_1", reset: true })).toBe("read");
+  });
   it("crosspad_cdc: bootloader_request / stm_dfu are danger, status verbs are read", () => {
     expect(tierOf("crosspad_cdc", { verb: "bootloader_request" })).toBe("danger");
     expect(tierOf("crosspad_cdc", { verb: "stm_dfu" })).toBe("danger");
@@ -58,6 +65,45 @@ describe("tierOf arg-dependent tools", () => {
   it("crosspad_task: cancel is stimulus, status is read", () => {
     expect(tierOf("crosspad_task", { action: "cancel", task: "task_1" })).toBe("stimulus");
     expect(tierOf("crosspad_task", { action: "status", task: "task_1" })).toBe("read");
+  });
+});
+
+describe("crosspad_cdc raw danger prefixes are matched on the trimmed first word, any case", () => {
+  for (const v of ["BOOTLOADER_REQUEST", "STM_DFU", "OTA_BEGIN", "OTA_DELTA"]) {
+    it(`${v}`, () => {
+      const t = (cmd: string) => tierOf("crosspad_cdc", { verb: "raw", cmd });
+      for (const cmd of [v, v.toLowerCase(), v[0] + v.slice(1).toLowerCase(), `   ${v}`, `\t${v}`, ` \t ${v.toLowerCase()} 12 v1`]) {
+        expect(t(cmd), JSON.stringify(cmd)).toBe("danger");
+      }
+    });
+  }
+  it("firmware update verbs are sent as given (an owner decision: the user knows what they send)", () => {
+    for (const cmd of ["STM_FW_UPDATE FORCE", "FW_INSTALL pkg", "FW_SWITCH"]) expect(tierOf("crosspad_cdc", { verb: "raw", cmd })).toBe("stimulus");
+  });
+});
+
+describe("crosspad_hil_run tiers", () => {
+  const t = (args: Record<string, unknown>) => tierOf("crosspad_hil_run", args);
+  it("action=list reads; a run is a stimulus unless params.flash; no scenario name changes that", () => {
+    expect(t({ action: "list" })).toBe("read");
+    expect(t({})).toBe("stimulus");
+    expect(t({ action: "run", scenario: "smoke" })).toBe("stimulus");
+    expect(t({ action: "run", scenario: "fw_switch" })).toBe("stimulus");
+    expect(t({ action: "run", scenario: "smoke", params: { flash: "x.bin" } })).toBe("danger");
+  });
+});
+
+describe("tiers that keep a board or the daemon untouched under --read-only", () => {
+  it("crosspad_log: reset_to_boot pulses the reset line (stimulus), a passive read is read", () => {
+    expect(tierOf("crosspad_log", { target: "idf", reset_to_boot: true })).toBe("stimulus");
+    expect(tierOf("crosspad_log", { target: "idf", reset_to_boot: false })).toBe("read");
+    expect(tierOf("crosspad_log", { target: "pc" })).toBe("read");
+    expect(tierOf("crosspad_log", {})).toBe("read");
+  });
+  it("crosspad_doctor: restart_daemon changes the host (mutate-host), check is read", () => {
+    expect(tierOf("crosspad_doctor", { action: "restart_daemon" })).toBe("mutate-host");
+    expect(tierOf("crosspad_doctor", { action: "check" })).toBe("read");
+    expect(tierOf("crosspad_doctor", {})).toBe("read");
   });
 });
 

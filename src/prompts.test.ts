@@ -46,7 +46,7 @@ describe("prompts", () => {
     // worse than no plan: the model reports a missing tool instead of working.
     const known = new Set([
       "crosspad_devices", "crosspad_doctor", "crosspad_snapshot", "crosspad_build", "crosspad_flash",
-      "crosspad_repo_status", "crosspad_repo_diff", "crosspad_toolsets", "crosspad_task", "crosspad_cdc",
+      "crosspad_repo_status", "crosspad_repo_diff", "crosspad_task", "crosspad_cdc",
       "crosspad_console", "crosspad_ui", "crosspad_midi", "crosspad_usb_mode", "crosspad_audio_route",
       "crosspad_capture", "crosspad_analyze", "crosspad_stimulus", "crosspad_ble", "crosspad_hil_run",
       "crosspad_diagnose_crash", "crosspad_test_run", "crosspad_commit",

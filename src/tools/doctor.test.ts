@@ -1,11 +1,13 @@
-import { describe, it, expect } from "vitest";
-import { runDoctorChecks, compareVersions, registerDoctorTool, type DoctorProbe } from "./doctor.js";
+import { describe, it, expect, vi } from "vitest";
+import { O_Doctor, runDoctorChecks, compareVersions, registerDoctorTool, type DoctorProbe } from "./doctor.js";
 import { fakeDaemon } from "../testing/fake-daemon.js";
-import { fakeServer, fakeExtra } from "../testing/fake-server.js";
+import { fakeServer, fakeExtra, modernExtra } from "../testing/fake-server.js";
+import { setServerEra } from "../policy/confirm.js";
 import { HandleRegistry } from "../handles.js";
 import { JobRegistry } from "../tasks.js";
 import { HilError } from "../hil/daemon.js";
 import type { ToolContext } from "../tool-context.js";
+import { _setUpdateForTest, updateInstructions } from "../update-check.js";
 
 const NOW = 1_700_000_000_000;
 
@@ -18,7 +20,8 @@ function probe(over: Partial<DoctorProbe> = {}): DoctorProbe {
     idfRoot: () => "/git/platform-idf",
     idfExportExists: () => true,
     pcRoot: () => "/git/crosspad-pc",
-    exists: (p) => ["/git/platform-idf", "/git/crosspad-pc", "/git/platform-idf/build_v2", "/git/platform-idf/build_v2/CrossPad.bin", "/git/crosspad-pc/bin/CrossPad"].includes(p),
+    // the doctor joins paths with the platform separator; the fixture lists them with "/"
+    exists: (p) => ["/git/platform-idf", "/git/crosspad-pc", "/git/platform-idf/build_v2", "/git/platform-idf/build_v2/CrossPad.bin", "/git/crosspad-pc/bin/CrossPad"].includes(p.replace(/\\/g, "/")),
     mtimeMs: (p) => (p.endsWith("CrossPad") || p.endsWith("CrossPad.bin") ? NOW - 60_000 : null),
     newestSourceMtimeMs: () => NOW - 120_000,
     simBinary: () => "/git/crosspad-pc/bin/CrossPad",
@@ -163,6 +166,29 @@ describe("hil_daemon check", () => {
   });
 });
 
+describe("crosspad_doctor action=restart_daemon under --read-only", () => {
+  const ro: ToolContext["policy"] = { mode: "readonly", rules: [] };
+  const ctxRo = (daemon: ReturnType<typeof fakeDaemon>): ToolContext => ({ ...ctxWith(daemon), policy: ro });
+  it("is refused, with or without a confirm_token, and the daemon is left alone", async () => {
+    const daemon = fakeDaemon({ "serve.stats": () => DSTATS });
+    const fs = fakeServer();
+    registerDoctorTool(fs.server, ctxRo(daemon), probe());
+    for (const args of [{ action: "restart_daemon" }, { action: "restart_daemon", confirm_token: "cfm_1_0000000000000000_" + "0".repeat(64) }]) {
+      const res = await fs.tools.get("crosspad_doctor")!.cb(args, fakeExtra());
+      expect(res.structuredContent.success).toBe(false);
+      expect(res.structuredContent.error.code).toBe("HIDDEN");
+    }
+    expect(daemon.calls).toEqual([]);
+  });
+  it("the default check still runs", async () => {
+    const daemon = fakeDaemon({ "devices.doctor": () => ({ checks: [] }), "serve.stats": () => DSTATS });
+    const fs = fakeServer();
+    registerDoctorTool(fs.server, ctxRo(daemon), probe());
+    const res = await fs.tools.get("crosspad_doctor")!.cb({}, fakeExtra());
+    expect(res.structuredContent.success).toBe(true);
+  });
+});
+
 describe("crosspad_doctor action=restart_daemon", () => {
   it("restarts and reports the daemon it came back as", async () => {
     const daemon = fakeDaemon({ "serve.stats": () => DSTATS });
@@ -180,7 +206,7 @@ describe("crosspad_doctor action=restart_daemon", () => {
     const fs = fakeServer();
     registerDoctorTool(fs.server, ctxWith(daemon), probe());
     const res = await fs.tools.get("crosspad_doctor")!.cb({ action: "restart_daemon" }, fakeExtra());
-    expect(res.structuredContent.resultType).toBe("confirmation_required");
+    expect(res.structuredContent.outcome).toBe("confirmation_required");
     const token = (res.structuredContent.confirmation as { token: string }).token;
     const go = await fs.tools.get("crosspad_doctor")!.cb({ action: "restart_daemon", confirm_token: token }, fakeExtra());
     expect(go.structuredContent.success).toBe(true);
@@ -225,5 +251,46 @@ describe("crosspad_doctor restart vs the cached scenario catalog", () => {
     await fs.tools.get("crosspad_doctor")!.cb({}, fakeExtra());
     expect(knowledgeCache.get("crosspad://hil/catalog")).toBeDefined();
     knowledgeCache.clear();
+  });
+});
+
+describe("update in the result", () => {
+  const info = { current: "11.0.0", latest: "11.1.0", checked_at: "2026-11-30T00:00:00.000Z", how: "npm install -g crosspad-mcp-server@latest, then restart the MCP connection" };
+  const run = async () => {
+    const daemon = fakeDaemon({ "devices.doctor": () => ({ checks: [] }) });
+    const ctx: ToolContext = { daemon: () => daemon, policy: { mode: "lab", rules: [] }, jobs: new JobRegistry(), handles: new HandleRegistry() };
+    const fs = fakeServer();
+    registerDoctorTool(fs.server, ctx, probe());
+    return fs.tools.get("crosspad_doctor")!.cb({}, fakeExtra());
+  };
+
+  it("an instruction for a 300-character path validates against the output schema", async () => {
+    const how = updateInstructions("npm", "/" + "d".repeat(300) + "/node_modules/crosspad-mcp-server/dist/index.js", "/usr/bin/node");
+    expect(O_Doctor.update.safeParse({ ...info, how }).success).toBe(true);
+  });
+
+  it("shows the update every time while one is known, and omits it otherwise", async () => {
+    expect((await run()).structuredContent.update).toBeUndefined();
+    _setUpdateForTest(info);
+    expect((await run()).structuredContent.update).toEqual(info);
+    expect((await run()).structuredContent.update).toEqual(info);
+    _setUpdateForTest(null);
+    expect("update" in (await run()).structuredContent).toBe(false);
+  });
+});
+
+describe("a token result is a question, not a failure (crosspad_doctor)", () => {
+  it.each(["legacy", "modern"] as const)("%s era in token mode: no isError, passes the schema, carries the docs field", async (era) => {
+    vi.stubEnv("CROSSPAD_MCP_CONFIRM", "token");
+    try {
+      const fs = fakeServer();
+      registerDoctorTool(fs.server, ctxWith(fakeDaemon({ "serve.stats": () => ({ ...DSTATS, handles: { con: 1 }, handles_total: 1 }) })), probe());
+      if (era === "modern") setServerEra(fs.server, "modern");
+      const res = await fs.tools.get("crosspad_doctor")!.cb({ action: "restart_daemon" }, era === "modern" ? modernExtra() : fakeExtra());
+      expect(res.structuredContent.outcome).toBe("confirmation_required");
+      expect(res.isError).not.toBe(true);
+      expect(String(res.structuredContent.docs)).toContain("crosspad_doctor");
+      expect(res.content[0].text).toContain("crosspad_doctor");
+    } finally { vi.unstubAllEnvs(); }
   });
 });

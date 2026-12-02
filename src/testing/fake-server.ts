@@ -7,9 +7,8 @@
 // fail: a tool could declare an output schema and answer something else
 // entirely, and only a live client would notice.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { normalizeObjectSchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
 
 export interface FakeTool {
   config: any;
@@ -42,11 +41,18 @@ export class SchemaViolation extends Error {}
  *  (`z.looseObject`) is not rejected for being what it says it is. */
 function isClosed(obj: unknown): boolean {
   try {
-    const js = toJsonSchemaCompat(obj as never, { strictUnions: true, pipeStrategy: "output" }) as { additionalProperties?: unknown };
+    const js = z.toJSONSchema(obj as z.ZodType, { io: "output", unrepresentable: "any" }) as { additionalProperties?: unknown };
     return js.additionalProperties === false;
   } catch {
     return false;
   }
+}
+
+/** A registered schema as a zod object: v2 accepts a zod object or, deprecated, a raw shape. */
+export function normalizeObjectSchema(schema: unknown): z.ZodObject | undefined {
+  if (schema === undefined || schema === null) return undefined;
+  if (typeof (schema as { safeParse?: unknown }).safeParse === "function") return schema as z.ZodObject;
+  return z.object(schema as z.ZodRawShape);
 }
 
 function describe(issues: readonly { path: PropertyKey[]; message: string }[]): string {
@@ -133,20 +139,44 @@ export function fakeServer(): FakeServerHandle {
     server: {
       getClientCapabilities: () => handle.clientCapabilities,
       elicitInput: async () => ({ action: "decline" }),
-      sendLoggingMessage: async () => {},
     },
   };
   handle.server = server as McpServer;
   return handle;
 }
 
-/** Minimal RequestHandlerExtra for calling a tool callback directly. */
+/** Minimal ServerContext for calling a tool callback directly. */
 export function fakeExtra(): any {
   return {
-    signal: new AbortController().signal,
-    _meta: {},
-    sendNotification: async () => {},
-    sendRequest: async () => ({}),
-    requestId: 1,
+    sessionId: undefined,
+    mcpReq: {
+      id: 1,
+      method: "tools/call",
+      _meta: {},
+      signal: new AbortController().signal,
+      send: async () => ({}),
+      notify: async () => {},
+      log: async () => {},
+      elicitInput: async () => ({ action: "decline" }),
+      requestSampling: async () => ({}),
+    },
+  };
+}
+
+/**
+ * A ServerContext as a 2026-07-28 request carries it: client capabilities in the
+ * per-request envelope, and on a retry the person's answer and the echoed
+ * (already verified) requestState.
+ */
+export function modernExtra(o: { declare?: boolean; answer?: Record<string, unknown>; state?: unknown } = {}): any {
+  const base = fakeExtra();
+  return {
+    ...base,
+    mcpReq: {
+      ...base.mcpReq,
+      envelope: o.declare === false ? {} : { "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } } },
+      inputResponses: o.answer ? { confirm: o.answer } : undefined,
+      requestState: () => o.state,
+    },
   };
 }

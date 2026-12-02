@@ -117,3 +117,23 @@ export function decide(policy: Policy, tool: string, args: Record<string, unknow
   if (policy.mode === "lab" && matching.some((r) => !r.confirm)) return "allow";
   return "confirm";
 }
+
+/**
+ * The tools that act on a `confirm` decision: they ask a person (form or
+ * one-time token) when a matching `confirm: true` rule is in the policy file.
+ * Every other tool ignores such a rule, so it is named in the docs and warned
+ * about at start-up. `crosspad_flash` is danger tier and always asks; a rule
+ * cannot make it ask more. (`crosspad_doctor` asks only before a daemon restart
+ * that would drop open handles, whatever the rules say.)
+ */
+export const CONFIRM_RULE_TOOLS: readonly string[] = [
+  "crosspad_flash", "crosspad_cdc", "crosspad_trace", "crosspad_hil_run", "crosspad_console",
+  "crosspad_ui", "crosspad_midi", "crosspad_usb_mode", "crosspad_audio_route", "crosspad_apps", "crosspad_task",
+];
+
+/** One stderr line per `confirm: true` rule whose tool does not act on it. */
+export function unsupportedConfirmRules(policy: Policy): string[] {
+  return policy.rules
+    .filter((r) => r.confirm && !CONFIRM_RULE_TOOLS.includes(r.tool))
+    .map((r) => `crosspad-mcp: policy rule ${JSON.stringify(r)} asks for a confirmation, but ${r.tool} does not support one — the rule has no effect.`);
+}

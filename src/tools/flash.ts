@@ -9,7 +9,7 @@ import fs from "fs";
 import { createHash } from "crypto";
 import path from "path";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { HilError } from "../hil/daemon.js";
 import { BootResultSchema, type BootResult, type Device } from "../hil/schemas.js";
 import { listHilDevices, pickDevice, roleOfPort, type DaemonRequester } from "../hil/select.js";
@@ -18,7 +18,7 @@ import { pumpDaemonTask, type ProgressFn } from "../tasks.js";
 import type { ToolContext } from "../tool-context.js";
 import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
-import { CONFIRMATION_OUTPUT, requireConfirmation } from "../policy/confirm.js";
+import { CONFIRMATION_OUTPUT, requireConfirmation, confirmationWith, confirmationUnresolved, fileName, headline, withHeadline, clip, clipMiddle, HEADLINE_MAX } from "../policy/confirm.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { assertAllowedPath } from "../utils/paths.js";
 import { CROSSPAD_IDF_ROOT, CROSSPAD_STM_ROOT, stmArtifact, type StmPreset } from "../config.js";
@@ -61,6 +61,8 @@ export interface FlashPreflight {
   board_rev_match: boolean | null;
   blockers: FlashBlocker[];
   warnings: string[];
+  /** How many blockers `force` overrode (each is also listed in `warnings`). */
+  forced: number;
   notes: string[];
   ok: boolean;
 }
@@ -188,7 +190,7 @@ function emptyPreflight(target: "esp" | "stm", transport: string, firmwarePath: 
     firmware_path: firmwarePath, firmware_exists: false, firmware_mtime_ms: null, firmware_version: null,
     newest_source_path: null, newest_source_mtime_ms: null, stale: false,
     build_board_rev: null, device_board_rev: null, board_rev_match: null,
-    blockers: [], warnings: [], notes: [], ok: true,
+    blockers: [], warnings: [], forced: 0, notes: [], ok: true,
   };
 }
 
@@ -358,6 +360,7 @@ export function applyForce(pf: FlashPreflight, force: boolean): FlashPreflight {
     ...pf,
     blockers: kept,
     warnings: [...pf.warnings, ...dropped.map((b) => `forced past ${b.code}: ${b.message}`)],
+    forced: pf.forced + dropped.length,
     ok: kept.length === 0,
   };
 }
@@ -390,6 +393,8 @@ export async function waitBootOnConsole(
 // ═══════════════════════════════════════════════════════════════════════
 
 let activeProbe: FlashProbe = realFlashProbe();
+/** The probe the preflight reads the filesystem through (the recipes share it). */
+export function getFlashProbe(): FlashProbe { return activeProbe; }
 /** @internal vitest only — swap the filesystem probe for an in-memory one. */
 export function setFlashProbeForTest(p: FlashProbe): void { activeProbe = p; }
 
@@ -440,7 +445,7 @@ export const O_Flash = {
   dry_run: z.boolean().optional(),
   hint: z.string().optional(),
   ts: z.number().optional(),
-  resultType: z.string().optional(),
+  outcome: z.string().optional(),
   confirmation: z.record(z.string(), z.unknown()).optional(),
   error: ErrorSchema.optional(),
   details: z.record(z.string(), z.unknown()).optional(),
@@ -455,21 +460,95 @@ export function fileSha(p: string): string | null {
   }
 }
 
-function summarizeFlash(args: FlashArgs, pf: FlashPreflight): string {
-  const sha = fileSha(pf.firmware_path);
-  const shaText = sha ? ` (sha256 ${sha.slice(0, 12)}…)` : "";
+/** A count as the marker prints it: 1-9 as is, ten or more as `9+`. */
+const count9 = (n: number): string => (n > 9 ? "9+" : String(n));
+
+/**
+ * The lead of the flash headline when the preflight found something the person
+ * must weigh: how many blockers `force` overrode and how many warnings stand
+ * (a stale build is one of them). Counts, capped at `9+`, so it stays short and
+ * sits in the headline's fixed part, which is never clipped.
+ */
+export function flashRiskMarker(pf: FlashPreflight): string {
+  const forced = pf.forced;
+  const others = Math.max(pf.warnings.length - forced, pf.stale && pf.warnings.length === 0 ? 1 : 0);
+  const parts: string[] = [];
+  if (forced > 0) parts.push(`FORCED ${count9(forced)}`);
+  if (others > 0) parts.push(`${count9(others)} warn`);
+  return parts.length ? `⚠ ${parts.join(", ")} — ` : "";
+}
+
+/** `prefix` + `text`, the whole line within HEADLINE_MAX: the text gives way, the prefix (with its count) never. */
+function clipTo(prefix: string, text: string): string {
+  return prefix + clip(text, Math.max(8, HEADLINE_MAX - prefix.length));
+}
+
+/**
+ * What the confirmation says about a flash: a headline (marker, object, target),
+ * then the preflight's warnings, then the rest. Pure: the image's SHA-256 and
+ * the ST-Link serial are passed in.
+ */
+export function summarizeFlash(args: FlashArgs, pf: FlashPreflight, sha: string | null, probe: string): string {
+  const shaShort = sha ? ` (sha256 ${sha.slice(0, 12)})` : "";
+  const name = fileName(pf.firmware_path);
+  const lead = flashRiskMarker(pf) + "Flash ";
+  // One fact a line: a client that cuts a long line at the terminal width hides what is past it.
+  const facts = (...rest: Array<string | null>): string[] => rest.filter((l): l is string => l !== null);
+  const rest = () => facts(`File: ${pf.firmware_path}`, `SHA-256: ${sha ?? "unreadable"}`);
+  const warnings = pf.warnings.map((w) => `Warning: ${w}`);
+  // Claude Code folds a form after its third line, so line 3 carries the warnings: the count and the first
+  // text (the first forced blocker when one was forced), clipped to 100 characters, the count never. The
+  // full list follows further down, so that first warning appears twice on purpose.
+  const first = pf.forced > 0 ? (pf.warnings.find((w) => w.startsWith("forced past")) ?? pf.warnings[0]) : pf.warnings[0];
+  const count = Math.max(pf.warnings.length, pf.stale ? 1 : 0);
+  const warnLine = count === 0 ? "Warnings: none"
+    : pf.forced > 0 ? clipTo(`FORCED (${pf.forced}): `, first ?? "")
+    : clipTo(`Warnings (${count}): `, first ?? "this binary is older than the newest source file");
   if (args.target === "stm") {
-    const probe = resolveConfigValue("probe_serial", "CROSSPAD_PROBE_SERIAL",
-      process.env.CROSSPAD_PROBE_SERIAL, "");
-    const via = args.method === "swd" ? `ST-Link ${probe || "(first probe found)"}` : "DFU";
-    return `Flash STM32 firmware ${pf.firmware_path}${shaText} over ${String(args.method).toUpperCase()} via ${via} — the USB console, CDC and MIDI vanish until it completes.`;
+    const head = args.method === "swd"
+      ? headline(lead, name, shaShort + ` to the STM32 over SWD (${probe ? "probe " + clipMiddle(probe, 10) : "first probe found"})?`)
+      : headline(lead, name, shaShort + " to the STM32 over DFU?");
+    return withHeadline(head, [
+      warnLine,
+      ...rest(),
+      ...(args.method === "swd" ? [`Probe: ${probe || "(first probe found)"}`] : []),
+      `Transport: ${String(args.method).toUpperCase()}`,
+      ...warnings,
+      "The USB console, CDC and MIDI vanish until it completes.",
+    ].join("\n"));
   }
-  const rev = pf.build_board_rev ? ` (board rev ${pf.build_board_rev})` : "";
-  const ver = pf.firmware_version ? ` version "${pf.firmware_version}"` : "";
-  const stale = pf.stale ? " ⚠ this binary is older than the newest source file" : "";
-  const warn = pf.warnings.length ? `\nWarnings: ${pf.warnings.join(" | ")}` : "";
-  return `Flash ${pf.firmware_path}${shaText}${ver}${rev} to ${pf.device ?? "the only CrossPad"} over ${String(args.transport).toUpperCase()}` +
-    `${pf.port ? ` (${pf.port}, role ${pf.port_role})` : ""}. This overwrites the running firmware.${stale}${warn}`;
+  const stale = pf.stale ? "⚠ this binary is older than the newest source file" : null;
+  const target = clip(pf.device ?? "the only CrossPad", 24);
+  return withHeadline(
+    headline(lead, name, shaShort + ` to ${target} over ${String(args.transport).toUpperCase()}?`),
+    [
+      ...facts(pf.firmware_version ? `Version: ${pf.firmware_version}` : null),
+      warnLine,
+      ...rest(),
+      `Device: ${pf.device ?? "the only CrossPad"}${pf.port ? ` (${pf.port}, role ${pf.port_role})` : ""}`,
+      `Transport: ${String(args.transport).toUpperCase()}`,
+      ...facts(pf.build_board_rev ? `Board revision: ${pf.build_board_rev}` : null),
+      ...warnings,
+      "This overwrites the running firmware.",
+      ...facts(stale),
+    ].join("\n"));
+}
+
+/** The OTA upload over CDC through the daemon's `ota.flash`, polled to its end; the board reboots into a trial boot afterwards. */
+export async function runOtaFlash(
+  daemon: DaemonRequester,
+  firmware: string,
+  deviceId: string | undefined,
+  deltaBase: string | undefined,
+  signal: AbortSignal,
+  progress: ProgressFn,
+): Promise<unknown> {
+  const otaArgs: Record<string, unknown> = { firmware, wait_boot: false };
+  if (deviceId !== undefined) otaArgs.device = deviceId;
+  if (deltaBase !== undefined) otaArgs.delta_base = deltaBase;
+  progress(0, undefined, "requesting ota.flash");
+  const started = await daemon.request<{ task: string }>("ota.flash", otaArgs, { signal, timeoutMs: 30_000 });
+  return pumpDaemonTask(daemon, started.task, signal, progress);
 }
 
 /** Drain a FlashResult-style onLine stream into the job's progress channel. */
@@ -482,18 +561,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
   return server.registerTool(
     TOOL_NAME,
     {
-      description:
-        "[ESP HW | STM HW] Flash firmware. Danger tier: it always runs a preflight first, always returns that preflight " +
-        "(refusal included), and needs a confirmation before writing anything.\n" +
-        "Preflight reports: the device's USB mode, which role the target port plays (the STM32 bridge console is refused as a " +
-        "flash target), the binary's own version string, whether it is older than the newest file under main/ or components/, " +
-        "and whether the build's board revision matches the device's — a mismatch is a blocker, because the revisions differ " +
-        "in pinout and the wrong image looks like dead hardware.\n" +
-        "target='esp': transport='ota' streams over USB CDC with the device running (no bootloader mode); transport='uart' " +
-        "runs idf.py flash and needs download mode. wait_boot=true then opens the console and returns a BootResult.\n" +
-        "target='stm': method='swd' (ST-Link) or 'dfu' (system bootloader, hold pad 1 at boot).\n" +
-        "The flash runs as a job: wait_seconds=0 (default) returns a task handle for crosspad_task; wait_seconds>0 inlines the " +
-        "final status. dry_run=true stops after the preflight. force=true overrides every blocker except the port-role refusal.",
+      description: "[ESP HW | STM HW] Flash firmware to a CrossPad board (ESP over OTA or UART, STM32 over SWD or DFU) after a preflight and a confirmation. Danger tier: it always runs a preflight first, always returns it (a refusal included) and needs a confirmation before writing anything. Preflight reports the USB mode, the role of the target port (the STM32 bridge console is refused as a flash target), the binary's version string, whether it is older than the newest file under main/ or components/, and whether the build's board revision matches the device's (a mismatch blocks: the pinouts differ and the wrong image looks like dead hardware). target='esp': transport 'ota' streams over USB CDC with the device running, 'uart' runs idf.py flash and needs download mode. target='stm': method 'swd' (ST-Link) or 'dfu' (hold pad 1 at boot). The flash runs as a job: wait_seconds=0 returns a task handle for crosspad_task. dry_run=true stops after the preflight; force=true overrides every blocker except the port-role refusal (PORT_ROLE) and the no-board refusal (NO_BOARD).",
       inputSchema: FlashInput.shape,
       outputSchema: O_Flash,
       annotations: annotationsFor(tierOf(TOOL_NAME, {})),
@@ -536,7 +604,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
         } else {
           let deviceError: HilError | undefined;
           try {
-            device = pickDevice(await listHilDevices(daemon, extra.signal), args.device);
+            device = pickDevice(await listHilDevices(daemon, extra.mcpReq.signal), args.device);
           } catch (e) {
             deviceError = e instanceof HilError ? e : new HilError("NO_DEVICE", e instanceof Error ? e.message : String(e));
           }
@@ -572,7 +640,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
         // the STM methods never pass through a daemon op, so this is their check.
         try {
           const how = args.target === "stm" ? args.method : args.transport;
-          await benchGate(daemon, `crosspad_flash ${args.target} ${how}`, device?.id, extra.signal);
+          await benchGate(daemon, `crosspad_flash ${args.target} ${how}`, device?.id, extra.mcpReq.signal);
         } catch (e) {
           if (!(e instanceof HilError)) throw e;
           return jsonResponse({ success: false, preflight, error: e.toJSON() });
@@ -593,13 +661,14 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
         // The approval covers these bytes, not just this path: the image's hash is
         // bound into the token, and checked again right before anything is written.
         const imageSha = fileSha(preflight.firmware_path);
+        // An STM32 flash goes over the ST-Link the summary names, so the approval is bound to that probe too.
+        const probeSerial = args.target === "stm" ? resolveConfigValue("probe_serial", "CROSSPAD_PROBE_SERIAL", process.env.CROSSPAD_PROBE_SERIAL, "") : "";
         const c = await requireConfirmation(
-          server, extra, TOOL_NAME, confirmArgs, summarizeFlash(args, preflight),
-          `${preflight.device ?? ""}#sha256:${imageSha ?? "unreadable"}`,
+          server, extra, TOOL_NAME, confirmArgs, summarizeFlash(args, preflight, imageSha, probeSerial),
+          `${preflight.device ?? ""}#sha256:${imageSha ?? "unreadable"}${args.target === "stm" ? `#probe:${probeSerial}` : ""}`,
         );
-        if (c.status === "token") {
-          return jsonResponse({ ...(c.result.structuredContent as Record<string, unknown>), preflight });
-        }
+        if (c.status === "input_required") return c.result as ToolResult;
+        if (c.status === "token") return confirmationWith(c.result, { preflight }) as ToolResult;
         if (c.status === "declined") {
           return jsonResponse({
             success: false,
@@ -611,6 +680,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
             },
           });
         }
+        if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
 
         // ── the job ───────────────────────────────────────────────────
         const bootTimeout = args.boot_timeout_s ?? 45;
@@ -628,12 +698,7 @@ export function registerFlashTool(server: McpServer, ctx: ToolContext): Register
             progress(0, undefined, `STM ${args.method} flash starting`);
             flashResult = await crosspadStmFlash(args.method!, args.build_type ?? "Debug", args.firmware_path, progressLines(progress, "stm"), signal);
           } else if (args.transport === "ota") {
-            const otaArgs: Record<string, unknown> = { firmware: preflight.firmware_path, wait_boot: false };
-            if (deviceId !== undefined) otaArgs.device = deviceId;
-            if (args.delta_base !== undefined) otaArgs.delta_base = args.delta_base;
-            progress(0, undefined, "requesting ota.flash");
-            const started = await daemon.request<{ task: string }>("ota.flash", otaArgs, { signal, timeoutMs: 30_000 });
-            flashResult = await pumpDaemonTask(daemon, started.task, signal, progress);
+            flashResult = await runOtaFlash(daemon, preflight.firmware_path, deviceId, args.delta_base, signal, progress);
           } else {
             progress(0, undefined, "idf.py flash starting");
             flashResult = await crosspadIdfFlash(args.port ?? preflight.port ?? undefined, preflight.build_dir!, progressLines(progress, "uart"), signal);

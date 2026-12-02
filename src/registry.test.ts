@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
-import { McpServer, type RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import { McpServer, InMemoryTransport } from "@modelcontextprotocol/server";
+import type { RegisteredTool } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { registerAll, loadV10Registrars, loadV10Modules, V10_MODULES, type ToolRegistrar } from "./registry.js";
+import { registerAll, loadV10Registrars, loadV10Modules, V10_MODULES, type ToolRegistrar, type LegacyRegistrar } from "./registry.js";
 import { ToolsetManager, TOOLSETS } from "./toolsets.js";
 import type { ToolContext } from "./tool-context.js";
 
@@ -13,7 +13,7 @@ const ctx: ToolContext = { policy, daemon: () => { throw new Error("none"); }, j
 function stub(server: McpServer, name: string): RegisteredTool {
   return server.registerTool(
     name,
-    { description: name, inputSchema: { x: z.string().optional() } },
+    { description: name, inputSchema: z.object({ x: z.string().optional() }) },
     async () => ({ content: [{ type: "text", text: name }] }),
   );
 }
@@ -21,31 +21,27 @@ function stub(server: McpServer, name: string): RegisteredTool {
 describe("registerAll", () => {
   it("registers the built-in v10 tools and files legacy tools into their toolsets; unknown legacy names go nowhere", async () => {
     const server = new McpServer({ name: "t", version: "0" });
-    const manager = new ToolsetManager(server, policy);
-    const legacy = new Map<string, RegisteredTool>();
+    const manager = new ToolsetManager(policy);
+    const legacy = new Map<string, LegacyRegistrar>();
     for (const name of ["crosspad_build", "crosspad_commit", "crosspad_log", "crosspad_obsolete"]) {
-      legacy.set(name, stub(server, name));
+      legacy.set(name, (s) => stub(s, name));
     }
     registerAll(server, ctx, manager, legacy);
-    manager.enable("core");
     const [ct, st] = InMemoryTransport.createLinkedPair();
     await server.connect(st);
     const client = new Client({ name: "t", version: "0" });
     await client.connect(ct);
     const names = (await client.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(["crosspad_build", "crosspad_toolsets", "crosspad_task", "crosspad_confirm"]);
-    manager.enable("git"); manager.enable("sim");
-    const after = (await client.listTools()).tools.map((t) => t.name);
-    expect(after).toEqual(["crosspad_build", "crosspad_commit", "crosspad_log", "crosspad_toolsets", "crosspad_task", "crosspad_confirm"]);
-    expect(after).not.toContain("crosspad_obsolete");
+    expect(names).toEqual(["crosspad_build", "crosspad_task", "crosspad_confirm", "crosspad_log", "crosspad_commit"]);
+    expect(names).not.toContain("crosspad_obsolete");
     expect(Object.keys(TOOLSETS)).toContain("hil");
     await client.close(); await server.close();
   });
 
   it("a v10 tool replaces the v9 tool of the same name instead of colliding with it", async () => {
     const server = new McpServer({ name: "t", version: "0" });
-    const manager = new ToolsetManager(server, policy);
-    const legacy = new Map<string, RegisteredTool>([["crosspad_devices", stub(server, "crosspad_devices")]]);
+    const manager = new ToolsetManager(policy);
+    const legacy = new Map<string, LegacyRegistrar>([["crosspad_devices", (s) => stub(s, "crosspad_devices")]]);
     const extras: ToolRegistrar[] = [
       {
         name: "crosspad_devices",
@@ -57,7 +53,6 @@ describe("registerAll", () => {
       },
     ];
     expect(() => registerAll(server, ctx, manager, legacy, { tools: extras })).not.toThrow();
-    manager.enable("core");
     const [ct, st] = InMemoryTransport.createLinkedPair();
     await server.connect(st);
     const client = new Client({ name: "t", version: "0" });
@@ -69,7 +64,7 @@ describe("registerAll", () => {
 
   it("extras are registered in TOOLSETS order, not call order", async () => {
     const server = new McpServer({ name: "t", version: "0" });
-    const manager = new ToolsetManager(server, policy);
+    const manager = new ToolsetManager(policy);
     const order: string[] = [];
     const extras: ToolRegistrar[] = ["crosspad_ui", "crosspad_snapshot", "crosspad_cdc", "crosspad_devices"].map((name) => ({
       name,
@@ -124,5 +119,94 @@ describe("loadV10Registrars", () => {
     ]);
     expect(found.map((f) => f.name)).toEqual(["crosspad_task"]);
     expect(typeof found[0].register).toBe("function");
+  });
+});
+
+describe("registerAll: result extras", () => {
+  const sc = (r: unknown) => (r as { structuredContent?: Record<string, unknown> }).structuredContent;
+  const result = (data: Record<string, unknown>) => ({
+    content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }],
+    structuredContent: data,
+  });
+
+  async function connected(register: (legacy: Map<string, LegacyRegistrar>, extras: ToolRegistrar[]) => void) {
+    const server = new McpServer({ name: "t", version: "0" });
+    const manager = new ToolsetManager(policy);
+    const legacy = new Map<string, LegacyRegistrar>();
+    const extras: ToolRegistrar[] = [];
+    register(legacy, extras);
+    registerAll(server, ctx, manager, legacy, { tools: extras });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    await server.connect(st);
+    const client = new Client({ name: "t", version: "0" });
+    await client.connect(ct);
+    return { client, close: async () => { await client.close(); await server.close(); } };
+  }
+
+  it("a raw-shape and a zod-object output schema both learn next and notice; a tool with none is left alone", async () => {
+    const { client, close } = await connected((legacy) => {
+      legacy.set("crosspad_build", (s) => s.registerTool("crosspad_build",
+        { inputSchema: { platform: z.string() }, outputSchema: { success: z.boolean() } },
+        async () => result({ success: true })));
+      legacy.set("crosspad_run", (s) => s.registerTool("crosspad_run",
+        { inputSchema: z.object({}), outputSchema: z.object({ success: z.boolean() }) },
+        async () => result({ success: true })));
+      legacy.set("crosspad_log", (s) => stub(s, "crosspad_log"));
+      legacy.set("crosspad_kill", (s) => stub(s, "crosspad_kill")); // the hint names it, so it must be listed
+    });
+    const tools = (await client.listTools()).tools;
+    for (const n of ["crosspad_build", "crosspad_run"]) {
+      const props = (tools.find((t) => t.name === n)!.outputSchema as { properties: Record<string, unknown> }).properties;
+      expect(Object.keys(props), n).toEqual(expect.arrayContaining(["success", "next", "notice"]));
+    }
+    expect(tools.find((t) => t.name === "crosspad_log")!.outputSchema).toBeUndefined();
+    const r = await client.callTool({ name: "crosspad_build", arguments: { platform: "pc" } });
+    expect(sc(r)!.next).toEqual([expect.stringContaining("crosspad_run platform=pc")]);
+    expect(JSON.parse((r.content as Array<{ text: string }>)[0].text)).toEqual(sc(r));
+    const plain = await client.callTool({ name: "crosspad_log", arguments: {} });
+    expect((plain.content as Array<{ text: string }>)[0].text).toBe("crosspad_log");
+    await close();
+  });
+
+  it("a strict output schema is extended too, so a result with next is not rejected", async () => {
+    const { client, close } = await connected((legacy, extras) => {
+      legacy.set("crosspad_build", (s) => s.registerTool("crosspad_build",
+        { inputSchema: { platform: z.string() }, outputSchema: z.strictObject({ success: z.boolean() }) },
+        async () => result({ success: true })));
+      extras.push({ name: "crosspad_flash", toolset: "core", register: (s) => stub(s, "crosspad_flash") });
+    });
+    const r = await client.callTool({ name: "crosspad_build", arguments: { platform: "idf" } });
+    expect(r.isError).toBeFalsy();
+    expect(sc(r)!.next).toBeDefined();
+    await close();
+  });
+
+  it("a hint that names a tool this server does not list is dropped", async () => {
+    const { client, close } = await connected((legacy) => {
+      legacy.set("crosspad_build", (s) => s.registerTool("crosspad_build",
+        { inputSchema: { platform: z.string() }, outputSchema: { success: z.boolean() } },
+        async () => result({ success: true })));
+    });
+    const r = await client.callTool({ name: "crosspad_build", arguments: { platform: "idf" } });
+    expect(sc(r)!.next).toBeUndefined();
+    await close();
+  });
+
+  it("an error result and a tool that throws are passed through as the tool made them, an error with its reference link added", async () => {
+    const { client, close } = await connected((legacy) => {
+      legacy.set("crosspad_build", (s) => s.registerTool("crosspad_build",
+        { inputSchema: { platform: z.string() }, outputSchema: { success: z.boolean(), error: z.string().optional() } },
+        async () => ({ ...result({ success: false, error: "boom" }), isError: true })));
+      legacy.set("crosspad_commit", (s) => s.registerTool("crosspad_commit",
+        { inputSchema: z.object({}), outputSchema: { success: z.boolean() } },
+        async () => { throw new Error("tool bug"); }));
+    });
+    const failed = await client.callTool({ name: "crosspad_build", arguments: { platform: "pc" } });
+    expect(failed.isError).toBe(true);
+    expect(sc(failed)).toEqual({ success: false, error: "boom", docs: "https://crosspad.app/docs/reference/mcp-tools/#crosspad_build" });
+    const thrown = await client.callTool({ name: "crosspad_commit", arguments: {} });
+    expect(thrown.isError).toBe(true);
+    expect((thrown.content as Array<{ text: string }>)[0].text).toContain("tool bug");
+    await close();
   });
 });

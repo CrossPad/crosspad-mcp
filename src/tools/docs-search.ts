@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import type { ToolContext } from "../tool-context.js";
 import { jsonResponse, ErrorSchema } from "../tool-result.js";
 import type { ToolResult } from "../tool-result.js";
@@ -161,30 +161,29 @@ export function registerDocsSearchTool(server: McpServer, _ctx: ToolContext): Re
     TOOL,
     {
       title: "Search the CrossPad documentation",
-      description:
-        "Search the ecosystem's prose (crosspad-docs, the BSP guides, the bundled skill pages) and return the matching sections rather than whole pages. Use it for 'how does X work' and 'why does the board do Y' questions — the hardware traps, the app lifecycle, the audio routing and the HIL workflow are written down. For code, use crosspad_search_symbols instead.",
-      inputSchema: {
-        query: z.string().min(2).describe("Words to look for, e.g. 'kit load async' or 'DTR RTS reset'"),
-        limit: z.number().int().min(1).max(25).default(5).describe("How many sections to return (default 5)"),
-      },
-      outputSchema: {
-        success: z.boolean(),
-        query: z.string().optional(),
-        count: z.number().int().optional(),
-        searched: z.array(z.string()).optional(),
-        hits: z
-          .array(
-            z.object({
-              file: z.string(),
-              heading: z.string(),
-              line: z.number().int(),
-              score: z.number(),
-              excerpt: z.string(),
+      description: "Search the CrossPad prose (crosspad-docs, the BSP guides, the bundled skill pages) and return the matching sections rather than whole pages. Use it for 'how does X work' and 'why does the board do Y' questions: the hardware traps, the app lifecycle, the audio routing and the HIL workflow are written down there. For code, use crosspad_search_symbols.",
+      inputSchema: z.object({
+              query: z.string().min(2).describe("Words to look for, e.g. 'kit load async' or 'DTR RTS reset'"),
+              limit: z.number().int().min(1).max(25).default(5).describe("How many sections to return (default 5)"),
             }),
-          )
-          .optional(),
-        error: ErrorSchema.optional(),
-      },
+      outputSchema: z.object({
+              success: z.boolean(),
+              query: z.string().optional(),
+              count: z.number().int().optional(),
+              searched: z.array(z.string()).optional(),
+              hits: z
+                .array(
+                  z.object({
+                    file: z.string(),
+                    heading: z.string(),
+                    line: z.number().int(),
+                    score: z.number(),
+                    excerpt: z.string(),
+                  }),
+                )
+                .optional(),
+              error: ErrorSchema.optional(),
+            }),
       annotations: annotationsFor(tierOf(TOOL, {})),
     },
     async (args: { query: string; limit?: number }): Promise<ToolResult> => {

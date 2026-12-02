@@ -1,10 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { CLIENT_CAPABILITIES_META_KEY, type McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import {
   mintToken, verifyToken, consumeToken, resetSpentTokens, canonicalJson,
-  requireConfirmation, enforce, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
+  requireConfirmation, formMessage, withHeadline, headline, clip, clipMiddle, HEADLINE_MAX, setServerEra, enforce, confirmStateCodec, confirmationUnresolved, confirmationDeclined, policyDenied, CONFIRM_TTL_S,
 } from "./confirm.js";
 import type { Policy } from "./policy.js";
+import { toolDocsUrl } from "../docs-links.js";
 
 const T0 = 1_700_000_000_000;
 const ARGS = { target: "esp", transport: "ota", device: "dev_a001", delta: { base_fw: "old.bin" } };
@@ -113,6 +114,16 @@ describe("a confirmation approves exactly one call", () => {
 });
 
 describe("requireConfirmation — token path (no elicitation capability)", () => {
+  it("names the confirmation state `outcome`, never `resultType`", async () => {
+    const { server } = fakeServer({});
+    const r = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash esp over OTA on dev_a001");
+    expect(r.status).toBe("token");
+    if (r.status !== "token") return;
+    const sc = r.result.structuredContent as Record<string, unknown>;
+    expect(sc.outcome).toBe("confirmation_required");
+    expect(sc).not.toHaveProperty("resultType");
+  });
+
   it("returns a confirmation_required result and performs nothing", async () => {
     const { server, elicitInput } = fakeServer({});
     const r = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash esp over OTA on dev_a001");
@@ -120,12 +131,12 @@ describe("requireConfirmation — token path (no elicitation capability)", () =>
     if (r.status !== "token") return;
     expect(elicitInput).not.toHaveBeenCalled();
     expect(r.result.isError).toBeUndefined();
-    const sc = r.result.structuredContent as { resultType: string; confirmation: { token: string; expires_in_s: number; summary: string } };
-    expect(sc.resultType).toBe("confirmation_required");
+    const sc = r.result.structuredContent as { outcome: string; confirmation: { token: string; expires_in_s: number; summary: string } };
+    expect(sc.outcome).toBe("confirmation_required");
     expect(sc.confirmation.expires_in_s).toBe(120);
     expect(sc.confirmation.summary).toBe("Flash esp over OTA on dev_a001");
     expect(sc.confirmation.token).toMatch(/^cfm_/);
-    expect(JSON.parse((r.result.content[0] as { text: string }).text).resultType).toBe("confirmation_required");
+    expect(JSON.parse((r.result.content[0] as { text: string }).text).outcome).toBe("confirmation_required");
     // the token it handed out approves the identical call
     const again = await requireConfirmation(server, extra, "crosspad_flash", { ...ARGS, confirm_token: sc.confirmation.token }, "x");
     expect(again.status).toBe("approved");
@@ -199,7 +210,7 @@ describe("enforce", () => {
   it("confirm without token → confirmation_required; declined → CANCELLED_BY_USER", async () => {
     const { server } = fakeServer({});
     const r = await enforce(server, extra, strict, "crosspad_flash", ARGS, "flash");
-    expect((r?.structuredContent as { resultType: string }).resultType).toBe("confirmation_required");
+    expect((r?.structuredContent as { outcome: string }).outcome).toBe("confirmation_required");
     const declined = fakeServer({ elicitation: {} }, async () => ({ action: "decline" }));
     const d = await enforce(declined.server, extra, strict, "crosspad_flash", ARGS, "flash");
     expect(d?.isError).toBe(true);
@@ -208,5 +219,348 @@ describe("enforce", () => {
   it("helpers carry code + hint", () => {
     expect((confirmationDeclined("crosspad_flash").structuredContent as { error: { code: string } }).error.code).toBe("CANCELLED_BY_USER");
     expect((policyDenied("crosspad_flash", "readonly").structuredContent as { error: { hint: string } }).error.hint).toContain("readonly");
+  });
+});
+
+describe("requireConfirmation by protocol era", () => {
+  it("modern: never calls elicitInput, even for a client that declares elicitation", async () => {
+    const { server, elicitInput } = fakeServer({ elicitation: { form: {} } });
+    setServerEra(server, "modern");
+    const out = await requireConfirmation(server, modernCtx(), "crosspad_flash", ARGS, "Flash esp over ota");
+    expect(elicitInput).not.toHaveBeenCalled();
+    expect(out.status).toBe("input_required");
+    expect(asResult(out).resultType).toBe("input_required");
+  });
+
+  it("modern without the capability: the token path, and the note says the client does not declare it", async () => {
+    const { server } = fakeServer({ elicitation: {} });
+    setServerEra(server, "modern");
+    const out = await requireConfirmation(server, modernCtx({ declare: false }), "crosspad_flash", ARGS, "x");
+    const sc = asResult(out).structuredContent as any;
+    expect(sc.outcome).toBe("confirmation_required");
+    expect(sc.confirmation.token).toMatch(/^cfm_/);
+    expect(sc.elicitation).toMatchObject({ declared: false, why_token: "the client does not declare elicitation" });
+  });
+
+  it("legacy: asks the form exactly as before", async () => {
+    const { server, elicitInput } = fakeServer({ elicitation: {} }, async () => ({ action: "accept", content: { approve: true } }));
+    setServerEra(server, "legacy");
+    expect((await requireConfirmation(server, extra, "crosspad_flash", ARGS, "x")).status).toBe("approved");
+    expect(elicitInput).toHaveBeenCalledTimes(1);
+  });
+
+  it("modern still honours a token it issued", async () => {
+    const { server } = fakeServer({ elicitation: {} });
+    setServerEra(server, "modern");
+    const first = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "x");
+    const token = (first as { result: { structuredContent: any } }).result.structuredContent.confirmation.token;
+    expect((await requireConfirmation(server, extra, "crosspad_flash", { ...ARGS, confirm_token: token }, "x")).status).toBe("approved");
+  });
+});
+
+// ── 2026-07-28: the form is an input_required result ────────────────────────
+const asResult = (o: unknown) => (o as { result: Record<string, any> }).result;
+const SUMMARY = "Flash fw.bin (sha256 ab12cd) to board dev_a001 over ota";
+
+/** A request context as a 2026-07-28 request carries it. */
+function modernCtx(o: {
+  declare?: boolean;
+  answer?: Record<string, unknown>;
+  state?: unknown;
+} = {}): ServerContext {
+  return {
+    mcpReq: {
+      envelope: o.declare === false ? {} : { [CLIENT_CAPABILITIES_META_KEY]: { elicitation: { form: {} } } },
+      inputResponses: o.answer ? { confirm: o.answer } : undefined,
+      requestState: () => o.state,
+    },
+  } as unknown as ServerContext;
+}
+
+describe("modern: multi-round-trip confirmation", () => {
+  const { server } = fakeServer(undefined);
+  setServerEra(server, "modern");
+  const ask = (ctx: ServerContext, args: Record<string, unknown> = ARGS, tool = "crosspad_flash") =>
+    requireConfirmation(server, ctx, tool, args, SUMMARY);
+  /** Round one: the form and the state the client would echo back, decoded as the SDK's verify hook does. */
+  async function firstRound(args: Record<string, unknown> = ARGS, tool = "crosspad_flash") {
+    const out = await ask(modernCtx(), args, tool);
+    const r = asResult(out);
+    const state = await confirmStateCodec.verify(r.requestState, modernCtx());
+    return { out, r, state };
+  }
+  const accept = { action: "accept", content: { confirm: true } };
+
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0); vi.spyOn(console, "error").mockImplementation(() => {}); });
+  afterEach(() => {
+    vi.useRealTimers(); vi.restoreAllMocks();
+    process.env.CROSSPAD_MCP_ELICIT_MIN_MS = "0"; // the file-wide baseline, set back after the guard tests
+    delete process.env.CROSSPAD_MCP_CONFIRM;
+  });
+
+  it("(a) first call: input_required with the summary as the form's message and a signed state", async () => {
+    const { out, r, state } = await firstRound();
+    expect(out.status).toBe("input_required");
+    expect(r.resultType).toBe("input_required");
+    expect(r.inputRequests.confirm.params.message).toBe(`${SUMMARY}\n\nDocs: ${toolDocsUrl("crosspad_flash")}`);
+    expect(state).toMatchObject({ tool: "crosspad_flash", issuedAt: T0 });
+    expect(state.argsHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(state.nonce).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it("(b) an accept with the state it was minted with approves, once", async () => {
+    const { state } = await firstRound();
+    vi.setSystemTime(T0 + 3000);
+    expect((await ask(modernCtx({ answer: accept, state }))).status).toBe("approved");
+  });
+
+  it("(h) the same accept replayed is no answer: a fresh form", async () => {
+    const { state } = await firstRound();
+    vi.setSystemTime(T0 + 3000);
+    expect((await ask(modernCtx({ answer: accept, state }))).status).toBe("approved");
+    const again = await ask(modernCtx({ answer: accept, state }));
+    expect(again.status).toBe("input_required");
+    expect(asResult(again).resultType).toBe("input_required");
+  });
+
+  it("(i) a state older than CONFIRM_TTL_S is not honoured: a fresh form", async () => {
+    const { state } = await firstRound();
+    vi.setSystemTime(T0 + CONFIRM_TTL_S * 1000 + 1);
+    const out = await ask(modernCtx({ answer: accept, state }));
+    expect(asResult(out).resultType).toBe("input_required");
+    // exactly the TTL still counts, as it does for a token
+    vi.setSystemTime(T0 + CONFIRM_TTL_S * 1000);
+    const { state: edge } = await firstRound();
+    vi.setSystemTime(T0 + 2 * CONFIRM_TTL_S * 1000);
+    expect((await ask(modernCtx({ answer: accept, state: edge }))).status).toBe("approved");
+  });
+
+  it("a state older than 8 x the TTL (960 s) is still a fresh form, not a protocol error", async () => {
+    const { state } = await firstRound();
+    // the SDK's verify hook runs before the handler: a state this old must still pass it
+    const aged = await confirmStateCodec.mint(state, modernCtx());
+    vi.setSystemTime(T0 + 2000 * 1000);
+    await expect(confirmStateCodec.verify(aged, modernCtx())).resolves.toMatchObject({ tool: "crosspad_flash" });
+    expect(asResult(await ask(modernCtx({ answer: accept, state }))).resultType).toBe("input_required");
+  });
+
+  it("CROSSPAD_MCP_CONFIRM=form keeps a decline or cancel a decline whatever its timing: no token", async () => {
+    process.env.CROSSPAD_MCP_ELICIT_MIN_MS = "500";
+    process.env.CROSSPAD_MCP_CONFIRM = "form";
+    for (const action of ["cancel", "decline"]) {
+      vi.setSystemTime(T0);
+      const { state } = await firstRound();
+      vi.setSystemTime(T0 + 3);
+      const out = await ask(modernCtx({ answer: { action }, state }));
+      expect(out.status).toBe("declined");
+      expect((out as { result?: unknown }).result).toBeUndefined();
+    }
+  });
+
+  it("CROSSPAD_MCP_CONFIRM=form with a client that declares no elicitation: the token, as on a 2025 connection", async () => {
+    process.env.CROSSPAD_MCP_CONFIRM = "form";
+    const out = await ask(modernCtx({ declare: false }));
+    expect(asResult(out).structuredContent.outcome).toBe("confirmation_required");
+    const { server: legacy } = fakeServer({});
+    setServerEra(legacy, "legacy");
+    expect(asResult(await requireConfirmation(legacy, extra, "crosspad_flash", ARGS, "x")).structuredContent.outcome).toBe("confirmation_required");
+  });
+
+  it("an outcome of an unknown kind through enforce is never a pass", async () => {
+    const unresolved = confirmationUnresolved("crosspad_flash");
+    expect(unresolved.isError).toBe(true);
+    expect((unresolved.structuredContent as { error: { code: string } }).error.code).toBe("CONFIRMATION_UNRESOLVED");
+  });
+
+  it("(g) an accept whose state was minted for other arguments is refused", async () => {
+    const { state } = await firstRound({ ...ARGS, transport: "uart" });
+    vi.setSystemTime(T0 + 3000);
+    const out = await ask(modernCtx({ answer: accept, state }));
+    expect(out.status).toBe("input_required");
+    expect(asResult(out).resultType).toBe("input_required");
+  });
+
+  it("an accept whose state was minted for another tool or board is refused", async () => {
+    const other = await firstRound(ARGS, "crosspad_cdc");
+    vi.setSystemTime(T0 + 3000);
+    expect(asResult(await ask(modernCtx({ answer: accept, state: other.state }))).resultType).toBe("input_required");
+    const { state } = await firstRound();
+    const out = await requireConfirmation(server, modernCtx({ answer: accept, state }), "crosspad_flash", ARGS, SUMMARY, "dev_b002");
+    expect(asResult(out).resultType).toBe("input_required");
+  });
+
+  it("an accept with no state, or a raw unsigned string, is no answer", async () => {
+    expect(asResult(await ask(modernCtx({ answer: accept }))).resultType).toBe("input_required");
+    expect(asResult(await ask(modernCtx({ answer: accept, state: "v1.forged.sig" }))).resultType).toBe("input_required");
+  });
+
+  it("the codec refuses a tampered state", async () => {
+    const { r } = await firstRound();
+    const [v, body, mac] = (r.requestState as string).split(".");
+    const forged = JSON.parse(Buffer.from(body, "base64url").toString());
+    forged.p.tool = "crosspad_cdc";
+    await expect(confirmStateCodec.verify([v, Buffer.from(JSON.stringify(forged)).toString("base64url"), mac].join("."), modernCtx()))
+      .rejects.toThrow();
+  });
+
+  it("(c) a decline after the person had time to read is CANCELLED_BY_USER", async () => {
+    process.env.CROSSPAD_MCP_ELICIT_MIN_MS = "500";
+    const { state } = await firstRound();
+    vi.setSystemTime(T0 + 4000);
+    expect((await ask(modernCtx({ answer: { action: "decline" }, state }))).status).toBe("declined");
+    const second = await firstRound();
+    vi.setSystemTime(T0 + 9000);
+    expect((await ask(modernCtx({ answer: { action: "cancel" }, state: second.state }))).status).toBe("declined");
+  });
+
+  it("(f) a decline or cancel inside the guard is not an answer: the token path", async () => {
+    process.env.CROSSPAD_MCP_ELICIT_MIN_MS = "500";
+    for (const action of ["cancel", "decline"]) {
+      vi.setSystemTime(T0);
+      const { state } = await firstRound();
+      vi.setSystemTime(T0 + 3);
+      const out = await ask(modernCtx({ answer: { action }, state }));
+      expect(out.status).toBe("token");
+      const sc = asResult(out).structuredContent;
+      expect(sc.outcome).toBe("confirmation_required");
+      expect(sc.confirmation.token).toMatch(/^cfm_/);
+      expect(sc.elicitation).toMatchObject({ declared: true, action, ms: 3 });
+      expect(sc.elicitation.why_token).toContain("nobody saw the form");
+    }
+  });
+
+  it("an accept of the form with the box unticked is a decline", async () => {
+    const { state } = await firstRound();
+    vi.setSystemTime(T0 + 3000);
+    expect((await ask(modernCtx({ answer: { action: "accept", content: { confirm: false } }, state }))).status).toBe("declined");
+  });
+
+  it("an accept with content of the wrong shape never approves", async () => {
+    const { state } = await firstRound();
+    vi.setSystemTime(T0 + 3000);
+    expect((await ask(modernCtx({ answer: { action: "accept", content: { confirm: "yes" } }, state }))).status).toBe("declined");
+  });
+
+  it("(d) a client that does not declare elicitation gets the token path", async () => {
+    const out = await ask(modernCtx({ declare: false }));
+    expect(asResult(out).structuredContent.outcome).toBe("confirmation_required");
+  });
+
+  it("(e) CROSSPAD_MCP_CONFIRM=token forces the token path for a client that declares it", async () => {
+    process.env.CROSSPAD_MCP_CONFIRM = "token";
+    try {
+      const out = await ask(modernCtx());
+      const sc = asResult(out).structuredContent;
+      expect(sc.outcome).toBe("confirmation_required");
+      expect(sc.elicitation).toMatchObject({ declared: true, forced_token: true, why_token: "CROSSPAD_MCP_CONFIRM=token" });
+    } finally { delete process.env.CROSSPAD_MCP_CONFIRM; }
+  });
+
+  it("a confirm_token is still honoured on a modern connection", async () => {
+    const tok = asResult(await ask(modernCtx({ declare: false }))).structuredContent.confirmation.token;
+    expect((await ask(modernCtx(), { ...ARGS, confirm_token: tok })).status).toBe("approved");
+  });
+});
+
+// ── what the person reads first, and the safe default ───────────────────────
+describe("the form leads with a headline and defaults to no", () => {
+  it("legacy: the approve field declares default false, and a missing field is no approval", async () => {
+    const { server, elicitInput } = fakeServer({ elicitation: {} }, async () => ({ action: "accept", content: {} }));
+    const r = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash a.bin to dev_a001?");
+    expect(r.status).toBe("declined");
+    const p = elicitInput.mock.calls[0][0] as { requestedSchema: { properties: Record<string, any>; required: string[] } };
+    expect(p.requestedSchema.properties.approve.default).toBe(false);
+    expect(p.requestedSchema.required).toEqual(["approve"]);
+  });
+
+  it("modern: the confirm field declares default false on the wire, and an accept without it is no approval", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(T0);
+    try {
+      const { server } = fakeServer(undefined);
+      setServerEra(server, "modern");
+      const ask = (ctx: ServerContext) => requireConfirmation(server, ctx, "crosspad_flash", ARGS, SUMMARY);
+      const r = asResult(await ask(modernCtx()));
+      const schema = r.inputRequests.confirm.params.requestedSchema;
+      expect(schema.properties.confirm.default).toBe(false);
+      expect(schema.required).toEqual(["confirm"]);
+      const state = await confirmStateCodec.verify(r.requestState, modernCtx());
+      vi.setSystemTime(T0 + 3000);
+      expect((await ask(modernCtx({ answer: { action: "accept", content: {} }, state }))).status).toBe("declined");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("formMessage keeps a summary whose first line is a headline, and derives one for a plain string", () => {
+    const s = withHeadline("Flash a.bin to dev_a001?", "Flash /x/a.bin (sha256 ab12…) to dev_a001 over OTA.");
+    expect(formMessage(s)).toBe(s);
+    const plain = "Update the foo submodule on idf. It rewrites the checkout and runs git.";
+    expect(formMessage(plain)).toBe(`Update the foo submodule on idf.\n${plain}`);
+    expect(formMessage("Flash esp over OTA on dev_a001")).toBe("Flash esp over OTA on dev_a001");
+    const long = "x".repeat(300);
+    const m = formMessage(long);
+    expect(m.split("\n")[0].length).toBeLessThanOrEqual(HEADLINE_MAX);
+    expect(m.endsWith(long)).toBe(true);
+  });
+
+  it("the form's detail text ends with the tool's Docs link and the headline is unchanged", () => {
+    const s = withHeadline("Flash a.bin to dev_a001?", "Flash /x/a.bin (sha256 ab12…) to dev_a001 over OTA.");
+    const m = formMessage(s, "crosspad_flash");
+    expect(m).toBe(`${s}\n\nDocs: ${toolDocsUrl("crosspad_flash")}`);
+    expect(m.split("\n")[0]).toBe("Flash a.bin to dev_a001?");
+    const long = formMessage("x".repeat(300), "crosspad_flash");
+    expect(long.split("\n")[0].length).toBeLessThanOrEqual(HEADLINE_MAX);
+    expect(long.endsWith(`Docs: ${toolDocsUrl("crosspad_flash")}`)).toBe(true);
+    expect(formMessage(s, "crosspad_flash", "Approve to run it.")).toBe(`${s}\n\nApprove to run it.\n\nDocs: ${toolDocsUrl("crosspad_flash")}`);
+    expect(formMessage(s)).toBe(s);
+  });
+
+  it("the 2025 form's message ends with the Docs link too", async () => {
+    const { server, elicitInput } = fakeServer({ elicitation: {} }, async () => ({ action: "accept", content: { approve: true } }));
+    await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash esp over OTA on dev_a001");
+    const msg = (elicitInput.mock.calls[0][0] as { message: string }).message;
+    expect(msg.endsWith(`\n\nDocs: ${toolDocsUrl("crosspad_flash")}`)).toBe(true);
+    expect(msg.split("\n")[0]).toBe("Flash esp over OTA on dev_a001");
+  });
+
+  it("the token-path result carries docs in its structured content and its JSON text", async () => {
+    const { server } = fakeServer({});
+    const r = await requireConfirmation(server, extra, "crosspad_flash", ARGS, "Flash esp over OTA on dev_a001");
+    if (r.status !== "token") throw new Error("expected token");
+    const url = toolDocsUrl("crosspad_flash");
+    expect((r.result.structuredContent as { docs?: string }).docs).toBe(url);
+    expect(JSON.parse((r.result.content[0] as { text: string }).text).docs).toBe(url);
+  });
+
+  it("headline() holds the limit for any input and keeps the fixed ends", () => {
+    for (const flex of ["", "a", "n".repeat(200)]) {
+      const h = headline("Flash ", flex, " to dev_a001 over OTA?");
+      expect(h.length).toBeLessThanOrEqual(HEADLINE_MAX);
+      expect(h.startsWith("Flash ")).toBe(true);
+      expect(h.endsWith(" to dev_a001 over OTA?")).toBe(true);
+    }
+  });
+
+  it("a token carries the same summary the caller built, headline first", async () => {
+    const { server } = fakeServer({});
+    const s = withHeadline("Put dev_a001 into the ROM bootloader?", "BOOTLOADER_REQUEST on dev_a001: ...");
+    const r = await requireConfirmation(server, extra, "crosspad_cdc", ARGS, s);
+    expect((asResult(r).structuredContent as any).confirmation.summary).toBe(s);
+  });
+});
+
+describe("shortening", () => {
+  it("clipMiddle keeps the extension and the tail of a file name", () => {
+    const n = "CrossPad_" + "x".repeat(100) + "_v20.bin";
+    const c = clipMiddle(n, 40);
+    expect(c.length).toBeLessThanOrEqual(40);
+    expect(c.startsWith("CrossPad_")).toBe(true);
+    expect(c.endsWith("_v20.bin")).toBe(true);
+    expect(c).toContain("…");
+  });
+  it("clip and clipMiddle never split a surrogate pair", () => {
+    const emoji = "😀".repeat(60);
+    for (const out of [clip(emoji, 21), clipMiddle(emoji, 21), clipMiddle(emoji, 20)]) {
+      expect(out).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+      expect(out).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    }
   });
 });
