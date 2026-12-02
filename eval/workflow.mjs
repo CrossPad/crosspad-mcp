@@ -37,7 +37,13 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // ── names ────────────────────────────────────────────────────────────────
 
 /** The app id a session is told to use; its repo is crosspad-<id> (idf.py app-new). */
-export const appIdFor = (scenario, runId) => `eval-${String(scenario).replace(/[^a-z0-9-]/gi, "-").toLowerCase()}-${runId}`.slice(0, 60).replace(/-+$/, "");
+/** The app id a session is told to use; its repo is crosspad-<id> (idf.py app-new). At most 31 characters: the app's registered name is
+ *  the id without its dashes, and APP_START takes a name of 31 at most (`sscanf "%31s"`), so a longer one is listed but cannot be started. */
+export const appIdFor = (scenario, runId) => {
+  const tail = `-${runId}`.slice(0, 20);
+  const head = `eval-${String(scenario).replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`.slice(0, 31 - tail.length).replace(/-+$/, "");
+  return `${head}${tail}`;
+};
 export const repoNameFor = (scenario, runId) => `crosspad-${appIdFor(scenario, runId)}`;
 
 /** {repo}, {app} and {sandbox} in a scenario's prompt. */

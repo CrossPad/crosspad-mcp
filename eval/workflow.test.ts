@@ -24,8 +24,11 @@ const bash = (command: string, over: Partial<typeof ctx> = {}) => bashDecision(c
 
 describe("names", () => {
   it("the app id carries the scenario and the run; the repo is crosspad-<id>", () => {
-    expect(appIdFor("demo-audio-app-private", "ab12")).toBe("eval-demo-audio-app-private-ab12");
-    expect(repoNameFor("demo-audio-app-private", "ab12")).toBe("crosspad-eval-demo-audio-app-private-ab12");
+    expect(appIdFor("demo-audio-app-private", "ab12")).toBe("eval-demo-audio-app-privat-ab12");
+    expect(appIdFor("demo-audio-app-private", "mx5cuglt1")).toBe("eval-demo-audio-app-p-mx5cuglt1");
+    expect(appIdFor("new-app-local", "ab12")).toBe("eval-new-app-local-ab12");
+    for (const id of [appIdFor("demo-audio-app-private", "mx5cuglt12"), appIdFor("a".repeat(80), "x")]) expect(id.length).toBeLessThanOrEqual(31);
+    expect(repoNameFor("demo-audio-app-private", "ab12")).toBe("crosspad-eval-demo-audio-app-privat-ab12");
     expect(repoNameFor("Weird_Name!", "x")).toMatch(/^crosspad-eval-[a-z0-9-]+$/);
   });
   it("fills the placeholders of a prompt", () => {
