@@ -6,7 +6,7 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
-## [11.0.0] — 2026-11-30
+## [11.0.0] — 2026-12-02
 
 **Upgrading.** Plugin users get 11.0.0 when they update the plugin once it is
 released: the plugin installs the server package of its own version from npm on
