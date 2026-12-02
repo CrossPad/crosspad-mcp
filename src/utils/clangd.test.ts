@@ -9,6 +9,8 @@ import {
   ClangdClient,
   ClangdError,
   findClangd,
+  findClangdLocation,
+  clangdCandidates,
   findCompileDb,
   compileDbCandidates,
   noCompileDbError,
@@ -256,8 +258,10 @@ describe("ClangdClient timeouts", () => {
 describe("findClangd", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "clangd-"));
 
-  it("returns null when nothing on PATH looks like clangd", () => {
-    expect(findClangd({ PATH: tmp } as NodeJS.ProcessEnv)).toBeNull();
+  it("returns null when nothing on PATH or in a toolchain location looks like clangd", () => {
+    // an empty home and the Linux list: the runner's own LLVM (Windows CI has one
+    // in Program Files) or esp-clang must not answer for the fixture
+    expect(findClangdLocation({ PATH: tmp, HOME: tmp } as NodeJS.ProcessEnv, "linux", tmp)).toBeNull();
   });
 
   it("finds a versioned clangd-N when there is no plain alias", () => {
@@ -270,6 +274,82 @@ describe("findClangd", () => {
     const bin = path.join(tmp, "clangd-18");
     expect(findClangd({ CROSSPAD_CLANGD: bin, PATH: "" } as NodeJS.ProcessEnv)).toBe(bin);
     expect(findClangd({ CROSSPAD_CLANGD: path.join(tmp, "absent"), PATH: tmp } as NodeJS.ProcessEnv)).toBeNull();
+  });
+});
+
+describe("clangd discovery beyond PATH", () => {
+  const mk = (...parts: string[]) => {
+    const p = path.join(...parts);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, "#!/bin/sh\n", { mode: 0o755 });
+    return p;
+  };
+  const home = () => fs.mkdtempSync(path.join(os.tmpdir(), "home-"));
+  const env = (e: Record<string, string>) => ({ PATH: "", ...e }) as NodeJS.ProcessEnv;
+
+  it("reports env and PATH as the source", () => {
+    const h = home();
+    const bin = mk(h, "bin", "clangd");
+    expect(findClangdLocation(env({ CROSSPAD_CLANGD: bin }), "linux", h)).toEqual({ path: bin, source: "env:CROSSPAD_CLANGD" });
+    expect(findClangdLocation(env({ PATH: path.dirname(bin) }), "linux", h)).toEqual({ path: bin, source: "PATH" });
+  });
+
+  it("finds ESP-IDF's esp-clang under ~/.espressif, newest version first", () => {
+    const h = home();
+    mk(h, ".espressif", "tools", "esp-clang", "16.0.1-fe4f10a809", "esp-clang", "bin", "clangd");
+    const newer = mk(h, ".espressif", "tools", "esp-clang", "20.1.1_20250829", "esp-clang", "bin", "clangd");
+    expect(findClangdLocation(env({}), "linux", h)).toEqual({ path: newer, source: "esp-clang" });
+  });
+
+  it("IDF_TOOLS_PATH overrides ~/.espressif", () => {
+    const h = home();
+    const t = home();
+    mk(h, ".espressif", "tools", "esp-clang", "1.0", "esp-clang", "bin", "clangd");
+    const bin = mk(t, "tools", "esp-clang", "2.0", "esp-clang", "bin", "clangd");
+    expect(findClangdLocation(env({ IDF_TOOLS_PATH: t }), "linux", h)?.path).toBe(bin);
+  });
+
+  it("finds emsdk through $EMSDK, then ~/emsdk", () => {
+    const h = home();
+    const viaHome = mk(h, "emsdk", "upstream", "bin", "clangd");
+    expect(findClangdLocation(env({}), "linux", h)).toEqual({ path: viaHome, source: "emsdk" });
+    const e = home();
+    const viaEnv = mk(e, "upstream", "bin", "clangd");
+    expect(findClangdLocation(env({ EMSDK: e }), "linux", h)?.path).toBe(viaEnv);
+  });
+
+  it("finds the VS Code clangd extension's download", () => {
+    const h = home();
+    const bin = mk(h, ".config", "Code", "User", "globalStorage", "llvm-vs-code-extensions.vscode-clangd", "install", "19.1.2", "clangd_19.1.2", "bin", "clangd");
+    expect(findClangdLocation(env({}), "linux", h)).toEqual({ path: bin, source: "VS Code clangd extension" });
+  });
+
+  it("PATH beats the toolchain locations; nothing anywhere is null", () => {
+    const h = home();
+    expect(findClangdLocation(env({}), "linux", h)).toBeNull();
+    mk(h, "emsdk", "upstream", "bin", "clangd");
+    const onPath = mk(h, "p", "clangd");
+    expect(findClangdLocation(env({ PATH: path.dirname(onPath) }), "linux", h)?.source).toBe("PATH");
+  });
+
+  it("builds the macOS list: Homebrew keg-only llvm, command line tools, Xcode, VS Code under Application Support", () => {
+    const paths = clangdCandidates(env({}), "darwin", "/Users/x").map((c) => c.path);
+    expect(paths).toContain("/opt/homebrew/opt/llvm/bin/clangd");
+    expect(paths).toContain("/usr/local/opt/llvm/bin/clangd");
+    expect(paths).toContain("/Library/Developer/CommandLineTools/usr/bin/clangd");
+    expect(paths.some((p) => p.includes("XcodeDefault.xctoolchain/usr/bin/clangd"))).toBe(true);
+    expect(clangdCandidates(env({}), "linux", "/home/x").map((c) => c.path)).not.toContain("/opt/homebrew/opt/llvm/bin/clangd");
+  });
+
+  it("builds the Windows list: Program Files LLVM, .exe names, %APPDATA%\\Code", () => {
+    const appdata = home();
+    const exe = mk(appdata, "Code", "User", "globalStorage", "llvm-vs-code-extensions.vscode-clangd", "install", "18.1.3", "clangd_18.1.3", "bin", "clangd.exe");
+    const c = clangdCandidates(env({ APPDATA: appdata }), "win32", "C:\\Users\\x");
+    expect(c.map((x) => x.path)).toContain("C:\\Program Files\\LLVM\\bin\\clangd.exe");
+    expect(c.find((x) => x.source === "VS Code clangd extension")?.path).toBe(exe);
+    expect(c.filter((x) => x.source === "emsdk").every((x) => x.path.endsWith("clangd.exe"))).toBe(true);
+    // a folder at the root of C: is anyone's to create: never probed unless IDF_TOOLS_PATH names it
+    expect(c.some((x) => x.path.startsWith("C:\\Espressif"))).toBe(false);
   });
 });
 

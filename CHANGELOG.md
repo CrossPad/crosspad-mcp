@@ -6,6 +6,13 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
+### Security
+
+- `crosspad_search_symbols` and the new text fallback run `git grep` with an
+  argv list, not a shell string. The query was escaped for a POSIX shell, but
+  `cmd.exe` on Windows does not honour `\"` inside quotes, so a query could
+  end the quoted pattern there.
+
 ### Added
 
 - `crosspad_doctor` has a `repos` check: which CrossPad repos are cloned, which
@@ -14,6 +21,12 @@ All notable changes to crosspad-mcp-server. Format follows
   always ok: most people need only some of the repos. `build_dirs` also names
   the board `crosspad.local.json` remembers. `crosspad_repo_status` stays git
   state and points at this check.
+- `crosspad_symbol` answers `definition` and `references` without clangd: it
+  falls back to the text index `crosspad_search_symbols` uses (definition hits;
+  whole-word occurrences for references) and says so (`engine: "text"`,
+  `approximate: true`, a note, the install hint). Other actions still answer
+  `CLANGD_MISSING`. With clangd the result carries `engine: "clangd"` and the
+  `clangd` path and where it was found.
 
 ### Changed
 
@@ -22,6 +35,18 @@ All notable changes to crosspad-mcp-server. Format follows
   checks and outcomes alone, lose their shell patterns, and their expected tools
   only feed the crosspad-first metric. New scenarios `repos-overview` and
   `repos-overview-pl` expect `crosspad_doctor`.
+
+### Fixed
+
+- `crosspad_build platform=pc` configures with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`;
+  crosspad-pc never exported its own compile database (only a dependency did), so
+  every `project=pc` lookup was empty.
+- `crosspad_symbol` checks that the compile database holds the project's own
+  sources; a database of dependency files only is `NO_COMPILE_COMMANDS` with the
+  rebuild as the hint, not a `NOT_FOUND`.
+- clangd discovery looks beyond PATH: ESP-IDF's esp-clang, emsdk, Homebrew and
+  Xcode LLVM, the Windows LLVM install and the VS Code clangd extension's
+  download. The doctor's `clangd` check names the one it found.
 
 ## [11.0.0] — 2026-12-02
 

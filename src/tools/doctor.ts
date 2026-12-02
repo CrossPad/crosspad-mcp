@@ -3,7 +3,7 @@
 import fs from "fs";
 import path from "path";
 import { createRequire } from "module";
-import { findClangd } from "../utils/clangd.js";
+import { findClangdLocation, type ClangdLocation } from "../utils/clangd.js";
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { DoctorCheckSchema, type DoctorCheck } from "../hil/schemas.js";
@@ -38,7 +38,7 @@ export interface DoctorProbe {
   /** Newest *.c/*.cpp/*.h/*.hpp mtime under root/src (bounded walk), or null. */
   newestSourceMtimeMs(root: string): number | null;
   simBinary(): string;
-  clangdPath(): string | null;
+  clangdPath(): ClangdLocation | null;
   /** Every CrossPad repo the server knows, cloned or not (config.getKnownRepos). */
   knownRepos(): KnownRepo[];
   /** A small text file's contents, or null when it cannot be read. */
@@ -245,8 +245,8 @@ export async function runDoctorChecks(
   checks.push({
     name: "clangd",
     ok: clangd !== null,
-    detail: clangd ?? "not on PATH (looked for clangd and clangd-14..20)",
-    fix: clangd ? "" : "Install clangd (apt install clangd / brew install llvm) or set CROSSPAD_CLANGD. Only crosspad_symbol needs it.",
+    detail: clangd ? `${clangd.path} (${clangd.source})` : "not on PATH or in a known toolchain location (looked for clangd and clangd-14..20, ESP-IDF esp-clang, emsdk, Homebrew/Xcode LLVM, VS Code clangd extension)",
+    fix: clangd ? "" : "Install clangd (apt install clangd / brew install llvm; or idf_tools.py install esp-clang) or set CROSSPAD_CLANGD. Only crosspad_symbol needs it, and definition/references fall back to a text search without it.",
   });
 
   // 7. sim binary presence and staleness vs sources
@@ -373,7 +373,7 @@ export function realProbe(): DoctorProbe {
     mtimeMs: (p) => { try { return fs.statSync(p).mtimeMs; } catch { return null; } },
     newestSourceMtimeMs: (root) => newestMtimeUnder(path.join(root, "src")),
     simBinary: () => BIN_EXE,
-    clangdPath: () => findClangd(),
+    clangdPath: () => findClangdLocation(),
     knownRepos: () => getKnownRepos(),
     readText: (p) => { try { return fs.readFileSync(p, "utf-8"); } catch { return null; } },
   };

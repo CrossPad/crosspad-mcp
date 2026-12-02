@@ -4,7 +4,6 @@ import {
   classifyDefinition,
   extractSymbolName,
   escapeForRegex,
-  escapeForShell,
   isVendoredPath,
 } from "./symbols.js";
 
@@ -170,28 +169,6 @@ describe("escapeForRegex", () => {
 
   it("leaves alphanumeric untouched", () => {
     expect(escapeForRegex("PadManager")).toBe("PadManager");
-  });
-});
-
-describe("escapeForShell", () => {
-  it("escapes shell metacharacters but not backslashes", () => {
-    const input = `class\\s+Foo`;
-    const escaped = escapeForShell(input);
-    // Should NOT escape backslash (needed for regex \s \w etc.)
-    expect(escaped).toContain("\\s");
-    expect(escaped).not.toContain("\\\\s");
-  });
-
-  it("escapes double quotes", () => {
-    expect(escapeForShell('say "hello"')).toBe('say \\"hello\\"');
-  });
-
-  it("escapes dollar signs", () => {
-    expect(escapeForShell("$HOME")).toBe("\\$HOME");
-  });
-
-  it("escapes backticks", () => {
-    expect(escapeForShell("`cmd`")).toBe("\\`cmd\\`");
   });
 });
 

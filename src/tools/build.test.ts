@@ -7,6 +7,7 @@ import {
   countWarnings,
   findCrosspadPids,
   crosspadKill,
+  crosspadBuild,
   crosspadRun,
   canonicalize,
   stripDeletedSuffix,
@@ -522,4 +523,20 @@ describe("crosspadRun (log capture)", () => {
     expect(r.log_tail!.at(-1)).toMatch(/libSDL2/);
     expect(r.error).toMatch(/exited before the control port answered/);
   }, 10000);
+});
+
+describe("crosspadBuild configure line", () => {
+  it("exports the compile database so crosspad_symbol has the project's own sources", async () => {
+    const cmds: string[] = [];
+    const ok = { success: true, stdout: "", stderr: "", exitCode: 0 };
+    vi.spyOn(exec, "runBuild").mockImplementation(((cmd: string) => { cmds.push(cmd); return ok; }) as never);
+    vi.spyOn(exec, "runBuildStream").mockImplementation((async (cmd: string) => { cmds.push(cmd); return ok; }) as never);
+    try {
+      await crosspadBuild("reconfigure");
+      expect(cmds[0]).toContain("cmake -B build");
+      expect(cmds[0]).toContain("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });

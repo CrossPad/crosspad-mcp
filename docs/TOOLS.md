@@ -1061,7 +1061,7 @@ Lists every class implementing a core interface, with its file and platform.
 
 **Needs:** — · **Tier:** read · **Toolset:** code
 
-Compiler-backed symbol intelligence via clangd: references, implementations, hover, call hierarchy, definition and a file's symbol outline. It reads the project's compile_commands.json: `references` (who calls this), `implementations` (what overrides this virtual), `hover` (resolved type and doc comment), `call_hierarchy` (incoming callers), `definition`, `document_symbols` (outline of one file). Give a `symbol` name (resolved through clangd's index) or an exact `file` + `line` (+ `character`), 1-based. `project` picks pc or idf; by default whichever was built most recently. Needs clangd and a build that emitted compile_commands.json (crosspad_build); both are reported as typed errors, never a hang. The FIRST call on a cold tree can take a minute or two while the index builds (platform-idf is ~1950 translation units). For a plain 'where is X declared' across every repo, crosspad_search_symbols is cheaper.
+Compiler-backed symbol intelligence via clangd: references, implementations, hover, call hierarchy, definition and a file's symbol outline. It reads the project's compile_commands.json: `references` (who calls this), `implementations` (what overrides this virtual), `hover` (resolved type and doc comment), `call_hierarchy` (incoming callers), `definition`, `document_symbols` (outline of one file). Give a `symbol` name (resolved through clangd's index) or an exact `file` + `line` (+ `character`), 1-based. `project` picks pc or idf; by default whichever was built most recently. Needs clangd (found on PATH or in an ESP-IDF, emsdk, Homebrew, Xcode or VS Code install) and a build that emitted compile_commands.json (crosspad_build); both are reported as typed errors, never a hang. With no clangd at all, `definition` and `references` fall back to an approximate text search (`engine: text`). The FIRST call on a cold tree can take a minute or two while the index builds (platform-idf is ~1950 translation units). For a plain 'where is X declared' across every repo, crosspad_search_symbols is cheaper.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
@@ -1073,7 +1073,7 @@ Compiler-backed symbol intelligence via clangd: references, implementations, hov
 | `project` | string | no | — | `pc`, `idf` | Which compilation database to index (default: the most recently built) |
 | `limit` | integer | no | `30` | — | Maximum results (default 30) |
 
-**Returns:** `action`, `project`, `compile_commands`, `resolved`, `candidates`, `count`, `truncated`, `indexing`, `locations`, `hover`, `calls`, `symbols`
+**Returns:** `action`, `project`, `compile_commands`, `engine`, `clangd`, `approximate`, `note`, `install_hint`, `resolved`, `candidates`, `count`, `truncated`, `indexing`, `locations`, `hover`, `calls`, `symbols`
 
 **Example**
 

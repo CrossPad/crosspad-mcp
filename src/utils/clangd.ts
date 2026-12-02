@@ -49,11 +49,12 @@ export class ClangdError extends Error {
 const CLANGD_NAMES = ["clangd", "clangd-20", "clangd-19", "clangd-18", "clangd-17", "clangd-16", "clangd-15", "clangd-14"];
 
 export const CLANGD_INSTALL_HINT =
-  IS_WINDOWS
+  (IS_WINDOWS
     ? "install LLVM (winget install LLVM.LLVM) or set CROSSPAD_CLANGD to a clangd.exe"
     : os.platform() === "darwin"
       ? "brew install llvm (clangd ships with it), or set CROSSPAD_CLANGD"
-      : "sudo apt install clangd  (or: sudo apt install clangd-18), or set CROSSPAD_CLANGD";
+      : "sudo apt install clangd  (or: sudo apt install clangd-18), or set CROSSPAD_CLANGD") +
+  "; ESP-IDF's esp-clang also works (idf_tools.py install esp-clang)";
 
 function isExecutable(p: string): boolean {
   try {
@@ -63,26 +64,123 @@ function isExecutable(p: string): boolean {
   }
 }
 
+export interface ClangdLocation {
+  path: string;
+  /** Where it was found: `env:CROSSPAD_CLANGD`, `PATH`, or a toolchain name. */
+  source: string;
+}
+
+export type ClangdPlatform = "linux" | "darwin" | "win32";
+
+function subdirs(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
+/** Version-looking directory names, newest first (numeric-aware). */
+function newestFirst(names: string[]): string[] {
+  return [...names].sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+}
+
 /**
- * `$CROSSPAD_CLANGD` → the first `clangd*` on `$PATH`. Returns null when there
- * is none; the tool turns that into a typed ENV error rather than spawning a
- * command that does not exist and waiting for a reply that never comes.
+ * Where a clangd lives when it is not on PATH, in the order they are tried.
+ * Built per platform from the env and home it is given, so the list can be
+ * tested for a platform the test is not running on. Directory globs are
+ * expanded against the real filesystem; fixed paths are returned as they are
+ * (the caller checks them).
  */
-export function findClangd(env: NodeJS.ProcessEnv = process.env): string | null {
+export function clangdCandidates(
+  env: NodeJS.ProcessEnv,
+  platform: ClangdPlatform,
+  home: string,
+): ClangdLocation[] {
+  const exe = platform === "win32" ? ".exe" : "";
+  const out: ClangdLocation[] = [];
+
+  // ESP-IDF tools: $IDF_TOOLS_PATH, else ~/.espressif. Not C:\Espressif (the Windows
+  // installer's default) unless IDF_TOOLS_PATH names it: any user may create a
+  // folder at the root of C:, so a clangd found there could be someone else's.
+  const idfToolDirs = env.IDF_TOOLS_PATH && env.IDF_TOOLS_PATH.length > 0
+    ? [env.IDF_TOOLS_PATH]
+    : [path.join(home, ".espressif")];
+  for (const idfTools of idfToolDirs) {
+    const clangRoot = path.join(idfTools, "tools", "esp-clang");
+    for (const v of newestFirst(subdirs(clangRoot))) {
+      out.push({ path: path.join(clangRoot, v, "esp-clang", "bin", "clangd" + exe), source: "esp-clang" });
+    }
+  }
+
+  if (env.EMSDK && env.EMSDK.length > 0) {
+    out.push({ path: path.join(env.EMSDK, "upstream", "bin", "clangd" + exe), source: "emsdk" });
+  }
+  out.push({ path: path.join(home, "emsdk", "upstream", "bin", "clangd" + exe), source: "emsdk" });
+
+  if (platform === "darwin") {
+    out.push(
+      { path: "/opt/homebrew/opt/llvm/bin/clangd", source: "homebrew llvm" },
+      { path: "/usr/local/opt/llvm/bin/clangd", source: "homebrew llvm" },
+      { path: "/Library/Developer/CommandLineTools/usr/bin/clangd", source: "Xcode command line tools" },
+      {
+        path: "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clangd",
+        source: "Xcode",
+      },
+    );
+  }
+  if (platform === "win32") {
+    out.push({ path: "C:\\Program Files\\LLVM\\bin\\clangd.exe", source: "LLVM (Program Files)" });
+  }
+
+  const codeDir =
+    platform === "win32"
+      ? path.join(env.APPDATA && env.APPDATA.length > 0 ? env.APPDATA : path.join(home, "AppData", "Roaming"), "Code")
+      : platform === "darwin"
+        ? path.join(home, "Library", "Application Support", "Code")
+        : path.join(home, ".config", "Code");
+  const ext = path.join(codeDir, "User", "globalStorage", "llvm-vs-code-extensions.vscode-clangd", "install");
+  for (const v of newestFirst(subdirs(ext))) {
+    const inst = path.join(ext, v);
+    for (const d of newestFirst(subdirs(inst).filter((n) => n.startsWith("clangd_")))) {
+      out.push({ path: path.join(inst, d, "bin", "clangd" + exe), source: "VS Code clangd extension" });
+    }
+  }
+  return out;
+}
+
+/**
+ * `$CROSSPAD_CLANGD` → the first `clangd*` on `$PATH` → the known toolchain
+ * locations (`clangdCandidates`). Reports where it came from. Null when there
+ * is none; the tool turns that into a typed ENV error (or a text fallback)
+ * rather than spawning a command that does not exist.
+ */
+export function findClangdLocation(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: ClangdPlatform = os.platform() as ClangdPlatform,
+  home: string = env.HOME && env.HOME.length > 0 ? env.HOME : os.homedir(),
+): ClangdLocation | null {
   const explicit = env.CROSSPAD_CLANGD;
-  if (explicit && explicit.length > 0) return isExecutable(explicit) ? explicit : null;
+  if (explicit && explicit.length > 0) return isExecutable(explicit) ? { path: explicit, source: "env:CROSSPAD_CLANGD" } : null;
 
   const exts = IS_WINDOWS ? [".exe", ".bat", ".cmd", ""] : [""];
   for (const dir of (env.PATH ?? "").split(path.delimiter)) {
     if (dir.length === 0) continue;
     for (const name of CLANGD_NAMES) {
-      for (const ext of exts) {
-        const full = path.join(dir, name + ext);
-        if (isExecutable(full)) return full;
+      for (const e of exts) {
+        const full = path.join(dir, name + e);
+        if (isExecutable(full)) return { path: full, source: "PATH" };
       }
     }
   }
+  for (const c of clangdCandidates(env, platform, home)) {
+    if (isExecutable(c.path)) return c;
+  }
   return null;
+}
+
+export function findClangd(env: NodeJS.ProcessEnv = process.env): string | null {
+  return findClangdLocation(env)?.path ?? null;
 }
 
 // ── Locating compile_commands.json ───────────────────────────────────────────
@@ -156,6 +254,56 @@ export function findCompileDb(project?: ProjectId): CompileDb | null {
   const all = projects.flatMap(compileDbCandidates);
   all.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return all[0] ?? null;
+}
+
+/**
+ * Does the database hold any of the project's own sources? A build can leave a
+ * database made only of dependency files (crosspad-pc's simpleble turns the
+ * export on in its own scope), and clangd then answers NOT_FOUND for every
+ * project symbol. An entry counts when its file is under the repo root and not
+ * under a `build*` directory or a `_deps` one. An unreadable database is not
+ * blocked here; clangd reports that itself.
+ */
+const coverageCache = new Map<string, { mtimeMs: number; covers: boolean }>();
+
+export function compileDbCoversProject(db: CompileDb): boolean {
+  // platform-idf's database is several MB: parse it once per write, not once per call.
+  const mtimeMs = statMtime(db.file);
+  const hit = coverageCache.get(db.file);
+  if (hit && hit.mtimeMs === mtimeMs) return hit.covers;
+  const covers = scanCoverage(db);
+  coverageCache.set(db.file, { mtimeMs, covers });
+  return covers;
+}
+
+function scanCoverage(db: CompileDb): boolean {
+  let entries: unknown;
+  try {
+    entries = JSON.parse(fs.readFileSync(db.file, "utf8"));
+  } catch {
+    return true;
+  }
+  if (!Array.isArray(entries)) return true;
+  for (const e of entries as Array<{ file?: unknown; directory?: unknown }>) {
+    if (typeof e?.file !== "string") continue;
+    const abs = path.isAbsolute(e.file) ? e.file : path.resolve(typeof e.directory === "string" ? e.directory : db.dir, e.file);
+    const rel = path.relative(db.root, abs);
+    if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) continue;
+    const segs = rel.split(/[\\/]/);
+    if (segs[0].startsWith("build") || segs.includes("_deps")) continue;
+    return true;
+  }
+  return false;
+}
+
+/** The database exists but holds only dependency files. */
+export function partialCompileDbError(db: CompileDb): ClangdError {
+  return new ClangdError(
+    NO_COMPILE_COMMANDS,
+    `${db.file} holds only dependency files, none of ${db.project === "pc" ? "crosspad-pc" : "platform-idf"}'s own sources — clangd would find nothing`,
+    `rebuild so the project exports its own database: ${BUILD_HINT[db.project]} mode=reconfigure${db.project === "pc" ? " (it now configures with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)" : ""}`,
+    { file: db.file, project: db.project },
+  );
 }
 
 /** Typed "there is no index" error naming the build that would create one. */
@@ -698,7 +846,7 @@ export async function getClangdClient(
   if (!binary) {
     throw new ClangdError(
       CLANGD_MISSING,
-      "clangd is not installed (or not on PATH)",
+      "clangd is not installed (not on PATH, and not in a known toolchain location)",
       CLANGD_INSTALL_HINT,
       { looked_for: CLANGD_NAMES },
     );

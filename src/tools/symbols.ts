@@ -1,6 +1,7 @@
 import fs from "fs";
 import { getRepos } from "../config.js";
-import { git, type GitOpts } from "../utils/git.js";
+import { type GitOpts } from "../utils/git.js";
+import { runArgvStream } from "../utils/exec.js";
 import { mapLimit, DEFAULT_CONCURRENCY } from "../utils/async.js";
 
 export interface SymbolResult {
@@ -122,8 +123,13 @@ export async function crosspadSearchSymbols(
   const clampedContext = Math.min(Math.max(contextLines, 0), 10);
   const useContext = clampedContext > 0;
 
-  const contextFlag = useContext ? `-C ${clampedContext}` : "";
-  const grepCmd = `git grep --recurse-submodules -n ${contextFlag} -E "${escapeForShell(pattern)}" -- "*.hpp" "*.h" "*.cpp" "*.c" "*.py"`;
+  // argv, no shell: the query comes from the client, and cmd.exe on Windows
+  // does not honour \" inside a quoted string.
+  const grepArgs = [
+    "grep", "--recurse-submodules", "-n",
+    ...(useContext ? ["-C", String(clampedContext)] : []),
+    "-E", pattern, "--", "*.hpp", "*.h", "*.cpp", "*.c", "*.py",
+  ];
 
   // One git grep per repo, up to DEFAULT_CONCURRENCY at a time; the greps are
   // independent, and a 6-repo search used to cost the sum of their runtimes on
@@ -136,7 +142,7 @@ export async function crosspadSearchSymbols(
     async ([repoName, repoPath]) => ({
       repoName,
       repoPath,
-      result: await git(grepCmd, repoPath, { timeoutMs: opts.timeoutMs ?? 30_000, signal: opts.signal }),
+      result: await runArgvStream("git", grepArgs, repoPath, () => {}, opts.timeoutMs ?? 30_000, opts.signal),
     }),
     opts.signal,
   );
@@ -261,10 +267,6 @@ export async function crosspadSearchSymbols(
 }
 
 /** @internal exported for testing */
-export function escapeForShell(s: string): string {
-  // Only escape shell metacharacters, NOT backslashes (needed for regex \s \w etc.)
-  return s.replace(/["`$]/g, "\\$&");
-}
 
 /** @internal exported for testing */
 export function escapeForRegex(s: string): string {

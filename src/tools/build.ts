@@ -83,6 +83,9 @@ export async function crosspadBuild(
       "cmake -B build -G Ninja",
       `-DCMAKE_TOOLCHAIN_FILE=${VCPKG_TOOLCHAIN}`,
       `-DCMAKE_BUILD_TYPE=${buildType}`,
+      // crosspad_symbol reads build/compile_commands.json; crosspad-pc's own
+      // CMakeLists never turns the export on (only a dependency does, in its scope).
+      "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
     ].join(" ");
 
     onLine?.("stdout", `[crosspad] Configuring: ${mode} (${buildType})...`);

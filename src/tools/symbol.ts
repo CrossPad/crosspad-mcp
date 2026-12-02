@@ -15,13 +15,22 @@ import type { McpServer, RegisteredTool, ServerContext } from "@modelcontextprot
 import type { ToolContext } from "../tool-context.js";
 import { jsonResponse } from "../tool-result.js";
 import type { ToolResult } from "../tool-result.js";
+import { crosspadSearchSymbols, isVendoredPath, type SymbolSearchResult } from "./symbols.js";
+import { getRepos, CROSSPAD_PC_ROOT, CROSSPAD_IDF_ROOT } from "../config.js";
+import { runArgvStream } from "../utils/exec.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import {
   ClangdError,
+  CLANGD_INSTALL_HINT,
+  CLANGD_MISSING,
+  compileDbCoversProject,
+  findClangdLocation,
   findCompileDb,
   getClangdClient,
   noCompileDbError,
+  partialCompileDbError,
   uriToPath,
+  type ClangdLocation,
   type ClangdClient,
   type CompileDb,
   type ProjectId,
@@ -360,6 +369,13 @@ const outputSchema = {
   action: z.string().optional(),
   project: z.string().optional(),
   compile_commands: z.string().optional(),
+  /** Which engine answered, and which clangd (path + where it was found). */
+  engine: z.enum(["clangd", "text"]).optional(),
+  clangd: z.object({ path: z.string(), source: z.string() }).optional(),
+  /** Text fallback only: the answer is a name match, not a compiler's. */
+  approximate: z.boolean().optional(),
+  note: z.string().optional(),
+  install_hint: z.string().optional(),
   /** Where the query landed — always report it, because a name lookup picks. */
   resolved: z
     .object({
@@ -415,6 +431,113 @@ export interface SymbolArgs {
   limit?: number;
 }
 
+// ── Text fallback (no clangd anywhere) ───────────────────────────────────────
+
+const TEXT_NOTE =
+  "approximate: answered by a text search, not a compiler — overloads, macros and same-named symbols in other scopes are not told apart";
+
+export interface TextDeps {
+  search: (name: string, repos: string[], limit: number, signal?: AbortSignal) => Promise<SymbolSearchResult>;
+  repos: () => Record<string, string>;
+  grep: (repoPath: string, name: string, signal?: AbortSignal) => Promise<string>;
+}
+
+// argv, no shell: the name comes from the client, and a shell string with it
+// quoted is one backslash away from running something else.
+async function gitGrepWord(repoPath: string, name: string, signal?: AbortSignal): Promise<string> {
+  const r = await runArgvStream(
+    "git",
+    ["grep", "--recurse-submodules", "-n", "-w", "-F", "-e", name, "--", "*.hpp", "*.h", "*.hh", "*.cpp", "*.cc", "*.cxx", "*.c"],
+    repoPath,
+    () => {},
+    30_000,
+    signal,
+  );
+  return r.stdout;
+}
+
+/** @internal exported for testing */
+export const textFallbackGrepForTest = gitGrepWord;
+
+const realTextDeps: TextDeps = {
+  search: (name, repos, limit, signal) => crosspadSearchSymbols(name, "all", repos, limit, 0, false, { signal }),
+  repos: getRepos,
+  grep: gitGrepWord,
+};
+
+/** The repos a `project` names, or all of them. */
+function textRepos(all: Record<string, string>, project?: ProjectId): Record<string, string> {
+  if (!project) return all;
+  const root = path.resolve(project === "pc" ? CROSSPAD_PC_ROOT : CROSSPAD_IDF_ROOT);
+  return Object.fromEntries(Object.entries(all).filter(([, p]) => path.resolve(p) === root));
+}
+
+/** definition / references answered from the text index `crosspad_search_symbols` uses. */
+export async function textFallback(
+  args: SymbolArgs,
+  action: "definition" | "references",
+  limit: number,
+  deps: TextDeps = realTextDeps,
+  signal?: AbortSignal,
+): Promise<ToolResult> {
+  if (!args.symbol) {
+    throw new ClangdError(
+      CLANGD_MISSING,
+      "clangd is not installed, and without it only a `symbol` name can be looked up (a file + line position needs a compiler)",
+      CLANGD_INSTALL_HINT,
+    );
+  }
+  const bare = args.symbol.split("::").pop()!;
+  if (!/^~?[A-Za-z_][A-Za-z0-9_]*$/.test(bare)) {
+    throw new ClangdError(
+      CLANGD_MISSING,
+      `without clangd only a plain C/C++ name can be looked up by text, not "${bare.slice(0, 60)}"`,
+      CLANGD_INSTALL_HINT,
+    );
+  }
+  const repos = textRepos(deps.repos(), args.project);
+
+  const defs = (await deps.search(bare, Object.keys(repos), 200, signal)).results.filter((r) => r.symbol === bare);
+  // one separator on both sides: on Windows the index and git's rows disagree
+  const slash = (f: string) => f.replace(/\\/g, "/");
+  const defKey = new Set(defs.map((d) => `${slash(d.file)}:${d.line}`));
+  const toLoc = (file: string, line: number, preview: string): SymbolLocation =>
+    ({ file, line, character: 1, name: bare, preview: preview.trim().slice(0, 200) }) as SymbolLocation;
+
+  let locations: SymbolLocation[];
+  if (action === "definition") {
+    locations = defs.map((d) => toLoc(d.file, d.line, d.context));
+  } else {
+    locations = [];
+    const word = new RegExp(`\\b${bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);
+    for (const [, repoPath] of Object.entries(repos)) {
+      const out = await deps.grep(repoPath, bare, signal);
+      for (const row of out.split("\n")) {
+        const m = row.match(/^([^:]+):(\d+):(.*)$/);
+        if (!m || !word.test(m[3]) || isVendoredPath(m[1])) continue;
+        if (/^\s*(\/\/|\/\*|\*)/.test(m[3])) continue; // a comment line names it, nothing uses it
+        const file = `${repoPath}/${m[1]}`.replace(/\\/g, "/");
+        if (defKey.has(`${file}:${m[2]}`)) continue;
+        locations.push(toLoc(file, parseInt(m[2], 10), m[3]));
+        if (locations.length >= limit) break;
+      }
+      if (locations.length >= limit) break;
+    }
+  }
+  locations = locations.slice(0, limit);
+  return jsonResponse({
+    success: true,
+    action,
+    engine: "text",
+    approximate: true,
+    note: TEXT_NOTE,
+    install_hint: CLANGD_INSTALL_HINT,
+    count: locations.length,
+    truncated: locations.length >= limit,
+    locations,
+  });
+}
+
 /** The whole call, with the clangd lookup injectable so tests need no clangd.
  *
  *  `signal` is the client's cancellation, and it has to reach clangd: a cold
@@ -426,12 +549,29 @@ export async function crosspadSymbol(
   connect: (db: CompileDb, signal?: AbortSignal) => Promise<ClangdClient> = (db, signal) => getClangdClient(db, {}, signal),
   locate: (p?: ProjectId) => CompileDb | null = findCompileDb,
   signal?: AbortSignal,
+  findClangdFn: () => ClangdLocation | null = () => findClangdLocation(),
+  textDeps?: TextDeps,
 ): Promise<ToolResult> {
   const action = args.action ?? "definition";
   const limit = args.limit ?? 30;
   try {
+    const clangd = findClangdFn();
+    // No clangd at all: the two questions a text index can answer still get an
+    // (approximate, labelled) answer; everything else needs a compiler.
+    if (!clangd && (action === "definition" || action === "references")) {
+      return await textFallback(args, action, limit, textDeps, signal);
+    }
+
     const db = locate(args.project);
     if (!db) throw noCompileDbError(args.project);
+    if (!compileDbCoversProject(db)) throw partialCompileDbError(db);
+    if (!clangd) {
+      throw new ClangdError(
+        CLANGD_MISSING,
+        "clangd is not installed (not on PATH, and not in a known toolchain location)",
+        CLANGD_INSTALL_HINT,
+      );
+    }
 
     const client = await connect(db, signal);
 
@@ -462,6 +602,8 @@ export async function crosspadSymbol(
       action,
       project: db.project,
       compile_commands: db.file,
+      engine: "clangd",
+      clangd,
       resolved: {
         file: target.file,
         line: target.position.line + 1,
@@ -490,7 +632,7 @@ export function registerSymbolTool(server: McpServer, _ctx: ToolContext): Regist
     TOOL,
     {
       title: "Ask clangd about a C/C++ symbol",
-      description: "Compiler-backed symbol intelligence via clangd: references, implementations, hover, call hierarchy, definition and a file's symbol outline. It reads the project's compile_commands.json: `references` (who calls this), `implementations` (what overrides this virtual), `hover` (resolved type and doc comment), `call_hierarchy` (incoming callers), `definition`, `document_symbols` (outline of one file). Give a `symbol` name (resolved through clangd's index) or an exact `file` + `line` (+ `character`), 1-based. `project` picks pc or idf; by default whichever was built most recently. Needs clangd and a build that emitted compile_commands.json (crosspad_build); both are reported as typed errors, never a hang. The FIRST call on a cold tree can take a minute or two while the index builds (platform-idf is ~1950 translation units). For a plain 'where is X declared' across every repo, crosspad_search_symbols is cheaper.",
+      description: "Compiler-backed symbol intelligence via clangd: references, implementations, hover, call hierarchy, definition and a file's symbol outline. It reads the project's compile_commands.json: `references` (who calls this), `implementations` (what overrides this virtual), `hover` (resolved type and doc comment), `call_hierarchy` (incoming callers), `definition`, `document_symbols` (outline of one file). Give a `symbol` name (resolved through clangd's index) or an exact `file` + `line` (+ `character`), 1-based. `project` picks pc or idf; by default whichever was built most recently. Needs clangd (found on PATH or in an ESP-IDF, emsdk, Homebrew, Xcode or VS Code install) and a build that emitted compile_commands.json (crosspad_build); both are reported as typed errors, never a hang. With no clangd at all, `definition` and `references` fall back to an approximate text search (`engine: text`). The FIRST call on a cold tree can take a minute or two while the index builds (platform-idf is ~1950 translation units). For a plain 'where is X declared' across every repo, crosspad_search_symbols is cheaper.",
       inputSchema: z.object({
               action: z.enum(SYMBOL_ACTIONS).default("definition").describe("What to ask clangd (default: definition)"),
               symbol: z.string().min(1).optional().describe("Symbol name, optionally qualified: 'PadManager' or 'PadManager::handlePadPress'"),
