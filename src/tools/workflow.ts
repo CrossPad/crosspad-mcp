@@ -306,12 +306,29 @@ function stepsOf(result: unknown): Record<string, unknown> {
   return { recipe: r.recipe, steps: r.steps, ...(r.failed_step ? { failed_step: r.failed_step } : {}), ...(r.firmware_left ? { firmware_left: r.firmware_left } : {}) };
 }
 
+/** The confirmation of a new_app that creates a GitHub repository: headline names the action, owner and visibility. */
+export function summarizeNewAppRepo(id: string, name: string, visibility: "private" | "public" | "local", owner?: string): string {
+  const who = owner ?? "<the gh account>";
+  const slug = `${who}/crosspad-${id}`;
+  const vis = visibility.toUpperCase();
+  return withHeadline(
+    headline(`Create ${vis} GitHub repo `, slug, ` and app ${id}?`),
+    [
+      `Visibility: ${vis}${visibility === "public" ? " (anyone can read it)" : ""}`,
+      `Repo: https://github.com/${slug}`,
+      `App path: components/crosspad-${id} in ${CROSSPAD_IDF_ROOT} (added as a submodule)`,
+      `Pushes: the CrossPad app template rendered as "${name}", one commit, to the new repository's default branch`,
+      `Then: fullclean and build of the firmware with the app (idf.py app-new --${visibility}, run through gh)`,
+    ].join("\n"),
+  );
+}
+
 export function registerWorkflowTool(server: McpServer, ctx: ToolContext): RegisteredTool {
   return server.registerTool(
     TOOL_NAME,
     {
       title: "Run a CrossPad workflow recipe",
-      description: "[ESP HW] Run a whole procedure as one task, each step passing only on a measured fact and the first failure stopping it. recipe=verify_change: claim the bench, build the firmware, OTA flash it, wait out the trial boot until the running slot is confirmed and APP_SHA equals the built ELF, run the HIL scenarios (default smoke), release the bench whatever happened. It flashes, so it asks once before it starts (dry_run=true lists the steps and the preflight, read-only). recipe=new_app {id, name, visibility?}: idf.py app-new, check the registered name is at most 31 characters, fullclean + build. recipe=install_app {app_name, ref?}: install a registry app, check apps.json, fullclean + build. recipe=list shows every recipe with its steps and parameters. A parameter a recipe does not know is refused. It returns a task handle (poll with crosspad_task; the result carries steps [{step, ok, evidence, ms}], failed_step and, for verify_change, firmware_left). Tier: danger for a verify_change run, mutate-host for the app recipes, read for list and dry_run; annotations are advertised at the worst case.",
+      description: "[ESP HW] Run a whole procedure as one task, each step passing only on a measured fact and the first failure stopping it. recipe=verify_change: claim the bench, build the firmware, OTA flash it, wait out the trial boot until the running slot is confirmed and APP_SHA equals the built ELF, run the HIL scenarios (default smoke), release the bench whatever happened. It flashes, so it asks once before it starts (dry_run=true lists the steps and the preflight, read-only). recipe=new_app {id, name, visibility?}: idf.py app-new, check the registered name is at most 31 characters, fullclean + build. recipe=install_app {app_name, ref?}: install a registry app, check apps.json, fullclean + build. recipe=list shows every recipe with its steps and parameters. A parameter a recipe does not know is refused. It returns a task handle (poll with crosspad_task; the result carries steps [{step, ok, evidence, ms}], failed_step and, for verify_change, firmware_left). Tier: danger for a verify_change run and for a new_app that creates a GitHub repo (visibility private or public: it asks once), mutate-host for the other app runs, read for list and dry_run; annotations are advertised at the worst case.",
       inputSchema: InputShape,
       outputSchema: O_Workflow,
       annotations: annotationsFor(tierOf(TOOL_NAME, { recipe: "verify_change" })),
@@ -351,6 +368,16 @@ export function registerWorkflowTool(server: McpServer, ctx: ToolContext): Regis
           }
           const visibility = p.visibility ?? "local";
           if (args.dry_run) return jsonResponse({ success: true, recipe: "new_app", dry_run: true, plan: newAppPlan({ visibility }), params: { ...params, visibility }, ts: Date.now() });
+          if (visibility !== "local") {
+            // The repository is the server's own outward act: one question, as for a flash, before anything is created.
+            const confirmArgs: Record<string, unknown> = { ...(args as Record<string, unknown>) };
+            delete confirmArgs.wait_seconds;
+            const c = await requireConfirmation(server, extra, TOOL_NAME, confirmArgs, summarizeNewAppRepo(p.id, p.name, visibility, p.owner), `new_app#${p.id}#${visibility}#${p.owner ?? ""}`);
+            if (c.status === "input_required") return c.result as ToolResult;
+            if (c.status === "token") return confirmationWith(c.result) as ToolResult;
+            if (c.status === "declined") return refuse("CANCELLED_BY_USER", `${TOOL_NAME} was declined by the user.`, "Do not retry automatically; ask before issuing this call again.");
+            if (c.status !== "approved") return confirmationUnresolved(TOOL_NAME) as ToolResult;
+          }
           return startJob(ctx, args, "new_app", (sig, progress) => runNewApp({ ...p, visibility }, deps.appEnv(ctx), sig, progress));
         }
         const p = params as z.infer<typeof SCHEMAS.install_app>;

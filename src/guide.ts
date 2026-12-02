@@ -59,7 +59,7 @@ const ROWS: Row[] = [
     id: "new-app",
     task: "Create a new app",
     match: [/(new|create|make|scaffold|nowa|nową|stw[óo]rz|utw[óo]rz)\w*.*\b(app|aplikac)/i, /\bapp-new\b/i, /\bapp\b.*(from scratch|od zera|template|szablon)/i],
-    use: ["crosspad_workflow recipe=new_app params={id, name, visibility?} (scaffold, name length check, fullclean + build)"],
+    use: ["crosspad_workflow recipe=new_app params={id, name, visibility?} (scaffold, name length check, fullclean + build; visibility private or public creates a GitHub repo and asks first)"],
     avoid: [
       { tool: "crosspad_apps", why: "it installs apps that already exist in the registry; it creates nothing" },
       { tool: "crosspad_list_apps_source", why: "it lists registered apps, it does not make one" },

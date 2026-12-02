@@ -62,11 +62,16 @@ const usbModeTier: TierFn = (args) => (str(args, "action") === "get" ? "read" : 
 // submodule, so they keep the tier the five v9 tools carried.
 const appsTier: TierFn = (args) => (str(args, "action") === "list" ? "read" : "mutate-host");
 
-// A verify_change run flashes; its dry_run, the recipe list and the guide only read; the app recipes write files.
+// A verify_change run flashes and a private/public new_app creates a GitHub repo; dry_run, the recipe list and the guide only read; the other app recipes write files.
 const workflowTier: TierFn = (args) => {
   const recipe = str(args, "recipe");
   if (recipe === "list" || args.dry_run === true) return "read";
-  if (recipe === "new_app" || recipe === "install_app") return "mutate-host";
+  // A private or public new_app creates a GitHub repository (public = publishing): the server's own outward action.
+  if (recipe === "new_app") {
+    const visibility = (args.params as { visibility?: unknown } | undefined)?.visibility;
+    return visibility === "private" || visibility === "public" ? "danger" : "mutate-host";
+  }
+  if (recipe === "install_app") return "mutate-host";
   return "danger";
 };
 

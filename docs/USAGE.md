@@ -140,7 +140,7 @@ A field the advertised output schema lacks is dropped from the structured conten
 ## Confirmation
 
 A `danger` call (the flash tool, a bootloader or DFU request, a raw `OTA_BEGIN` or `OTA_DELTA`
-line, an SWD write or call, a HIL run with `params.flash`) does nothing until a person approves it.
+line, an SWD write or call, a HIL run with `params.flash`, a `crosspad_workflow` `verify_change` run, a `new_app` with `visibility` `private` or `public`) does nothing until a person approves it.
 Raw `crosspad_cdc` lines and HIL scenarios otherwise run as sent, firmware update
 verbs (`STM_FW_UPDATE`, `FW_SWITCH`) and firmware-switching scenarios included.
 
@@ -197,7 +197,7 @@ and the preflight. A parameter a recipe does not know is refused.
 | Recipe | Steps and gates |
 |---|---|
 | `verify_change` | claim the bench; build (exit 0, ELF readable); the flash preflight and OTA; the trial boot (running slot `confirmed` and `APP_SHA` equal to the sha256 of the built `CrossPad.elf`); each scenario (exit 0; exit 2 is a setup problem, not a verdict); release the bench, always, with `firmware_left`. Danger tier: one confirmation at call time |
-| `new_app` | `idf.py app-new`; the registered name is at most 31 characters; fullclean + build. Mutate-host |
+| `new_app` | `idf.py app-new`; the registered name is at most 31 characters; fullclean + build. Mutate-host; with `visibility` `private` or `public` it also creates the GitHub repository and pushes the template there, so it is danger tier and asks first (owner, repo, visibility) |
 | `install_app` | the apps install; `apps.json` lists it; fullclean + build. Mutate-host |
 
 `crosspad_guide {task}` answers "which tool for this" from a table of use / avoid / not-possible entries.

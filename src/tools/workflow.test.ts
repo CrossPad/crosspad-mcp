@@ -11,7 +11,7 @@ import { tierOf } from "../policy/tiers.js";
 import { HEADLINE_MAX } from "../policy/confirm.js";
 import type { FlashPreflight } from "./flash.js";
 import type { VerifyEnv, AppEnv } from "../workflow/recipes.js";
-import { registerWorkflowTool, setWorkflowDepsForTest, summarizeVerify, TOOL_NAME, O_Workflow } from "./workflow.js";
+import { registerWorkflowTool, setWorkflowDepsForTest, summarizeVerify, summarizeNewAppRepo, TOOL_NAME, O_Workflow } from "./workflow.js";
 import { findMismatches } from "../output-conformance.js";
 import { z } from "zod";
 
@@ -213,6 +213,43 @@ describe("app recipes", () => {
   });
 });
 
+describe("new_app that creates a GitHub repository", () => {
+  const args = (visibility: string, extra: Record<string, unknown> = {}) => ({ recipe: "new_app", params: { id: "tone-demo", name: "Tone Demo", visibility, owner: "acme" }, ...extra });
+  it("public asks first with owner, repo and visibility in the headline; nothing runs", async () => {
+    const r = sc(await call(args("public")));
+    expect(r.outcome).toBe("confirmation_required");
+    const lines: string[] = r.confirmation.summary.split("\n");
+    expect(lines[0]).toBe("Create PUBLIC GitHub repo acme/crosspad-tone-demo and app tone-demo?");
+    expect(lines[0].length).toBeLessThanOrEqual(HEADLINE_MAX);
+    const text = lines.join("\n");
+    for (const want of ["anyone can read it", "https://github.com/acme/crosspad-tone-demo", "components/crosspad-tone-demo", "Pushes: the CrossPad app template", "one commit"]) expect(text).toContain(want);
+    expect(r.task).toBeUndefined();
+  });
+  it("the token runs it once; a changed argument asks again", async () => {
+    const first = sc(await call(args("private")));
+    expect(first.confirmation.summary.split("\n")[0]).toMatch(/^Create PRIVATE GitHub repo acme\/crosspad-tone-demo/);
+    const other = sc(await fs.tools.get(TOOL_NAME)!.cb({ ...args("public"), confirm_token: first.confirmation.token }, fakeExtra()));
+    expect(other.outcome).toBe("confirmation_required");
+    const done = sc(await fs.tools.get(TOOL_NAME)!.cb({ ...args("private", { wait_seconds: 5 }), confirm_token: first.confirmation.token }, fakeExtra()));
+    expect(done.success).toBe(true);
+    expect(done.steps.map((s: any) => s.step)).toEqual(["scaffold", "name", "build"]);
+  });
+  it("local (the default) asks nothing; a dry run asks nothing", async () => {
+    const local = sc(await call({ recipe: "new_app", params: { id: "tone-demo", name: "Tone Demo" }, wait_seconds: 5 }));
+    expect(local.outcome).toBeUndefined();
+    expect(local.success).toBe(true);
+    const dry = sc(await call(args("public", { dry_run: true })));
+    expect(dry).toMatchObject({ success: true, dry_run: true });
+    expect(dry.confirmation).toBeUndefined();
+  });
+  it("a long id and owner keep the headline within 100 characters", () => {
+    expect(summarizeNewAppRepo("a".repeat(30), "N", "public", "o".repeat(39)).split("\n")[0].length).toBeLessThanOrEqual(HEADLINE_MAX);
+  });
+  it("read-only hides it", () => {
+    expect(decide({ mode: "readonly", rules: [] }, TOOL_NAME, args("public"))).toBe("hidden");
+  });
+});
+
 describe("tier and policy", () => {
   it("the tier follows the recipe", () => {
     expect(tierOf(TOOL_NAME, { recipe: "list" })).toBe("read");
@@ -221,6 +258,10 @@ describe("tier and policy", () => {
     expect(tierOf(TOOL_NAME, { recipe: "verify_change", dry_run: false })).toBe("danger");
     expect(tierOf(TOOL_NAME, { recipe: "new_app", params: {} })).toBe("mutate-host");
     expect(tierOf(TOOL_NAME, { recipe: "install_app" })).toBe("mutate-host");
+    expect(tierOf(TOOL_NAME, { recipe: "new_app", params: { visibility: "local" } })).toBe("mutate-host");
+    expect(tierOf(TOOL_NAME, { recipe: "new_app", params: { visibility: "private" } })).toBe("danger");
+    expect(tierOf(TOOL_NAME, { recipe: "new_app", params: { visibility: "public" } })).toBe("danger");
+    expect(tierOf(TOOL_NAME, { recipe: "new_app", params: { visibility: "public" }, dry_run: true })).toBe("read");
     expect(tierOf(TOOL_NAME, {})).toBe("danger");
   });
   it("read-only mode keeps list and dry_run and hides the rest", () => {
