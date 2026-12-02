@@ -454,6 +454,8 @@ const O_RepoStatus = {
     cloned: z.boolean().describe("A git checkout exists at path."),
     path: z.string().describe("Where the server looks for it."),
     path_source: z.enum(["env", "default"]).describe("env: its CROSSPAD_*_ROOT variable named the path; default: the shared git folder plus the repo's name."),
+    submodule_in: z.array(z.string()).optional()
+      .describe("Not cloned on its own, but checked out as a submodule inside these repos (crosspad-core, crosspad-gui usually)."),
     config: z.record(z.string(), z.unknown()).optional()
       .describe("Cloned repos only. platform-idf: build_dirs, board (crosspad.local.json), apps (app submodules); crosspad-pc: mode, built; stm32-r20: build_presets."),
   })).optional().describe("Every repo the server knows, cloned or not."),

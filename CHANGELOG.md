@@ -13,7 +13,9 @@ All notable changes to crosspad-mcp-server. Format follows
   var or the default, `cloned`) with cheap per-repo `config` (platform-idf: build
   dirs, remembered board, app submodule count; crosspad-pc: mode and whether the
   simulator is built; stm32-r20: build presets), and `summary` is one line such
-  as "5 of 7 CrossPad repos cloned (missing: ...)". Existing fields are unchanged.
+  as "5 of 7 CrossPad repos cloned (missing: ...)". A repo that is only checked out
+  as a submodule (crosspad-core, crosspad-gui) is not called missing: `submodule_in`
+  names the repos that carry it. Existing fields are unchanged.
 
 ### Changed
 

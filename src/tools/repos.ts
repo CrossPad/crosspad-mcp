@@ -17,6 +17,8 @@ export interface KnownRepoEntry {
   cloned: boolean;
   path: string;
   path_source: "env" | "default";
+  /** Not cloned on its own but checked out as a submodule inside these cloned repos (crosspad-core, crosspad-gui). */
+  submodule_in?: string[];
   /** Only for a cloned repo that has facts worth saying: see repoConfig(). */
   config?: Record<string, unknown>;
 }
@@ -91,9 +93,19 @@ function repoConfig(name: string, root: string, pcMode: string): Record<string, 
 }
 
 function summaryLine(known: KnownRepoEntry[]): string {
-  const missing = known.filter((k) => !k.cloned).map((k) => k.name);
-  const cloned = known.length - missing.length;
-  return `${cloned} of ${known.length} CrossPad repos cloned${missing.length > 0 ? ` (missing: ${missing.join(", ")})` : ""}`;
+  const missing = known.filter((k) => !k.cloned && !k.submodule_in).map((k) => k.name);
+  const asSub = known.filter((k) => !k.cloned && k.submodule_in).map((k) => `${k.name} (in ${k.submodule_in!.join(", ")})`);
+  const cloned = known.filter((k) => k.cloned).length;
+  const parts = [...(missing.length > 0 ? [`missing: ${missing.join(", ")}`] : []), ...(asSub.length > 0 ? [`as submodules only: ${asSub.join(", ")}`] : [])];
+  return `${cloned} of ${known.length} CrossPad repos cloned${parts.length > 0 ? ` (${parts.join("; ")})` : ""}`;
+}
+
+/** Cloned repos whose .gitmodules check `name` out (a path ending in /<name> with a .git inside). */
+function submoduleHosts(name: string, known: KnownRepoEntry[]): string[] {
+  return known
+    .filter((k) => k.cloned)
+    .filter((k) => gitmodulePaths(k.path).some((p) => path.basename(p) === name && fs.existsSync(path.join(k.path, p, ".git"))))
+    .map((k) => k.name);
 }
 
 export async function crosspadReposStatus(opts: GitOpts = {}): Promise<ReposStatusResult> {
@@ -175,8 +187,13 @@ export async function crosspadReposStatus(opts: GitOpts = {}): Promise<ReposStat
   const known_repos: KnownRepoEntry[] = getKnownRepos().map((k) => {
     const cloned = fs.existsSync(path.join(k.path, ".git"));
     const config = cloned ? repoConfig(k.name, k.path, mode) : undefined;
-    return { name: k.name, role: k.role, cloned, path: k.path, path_source: k.path_source, ...(config ? { config } : {}) };
+    return { name: k.name, role: k.role, cloned, path: k.path, path_source: k.path_source, ...(config ? { config } : {}) } as KnownRepoEntry;
   });
+  for (const k of known_repos) {
+    if (k.cloned) continue;
+    const hosts = submoduleHosts(k.name, known_repos);
+    if (hosts.length > 0) k.submodule_in = hosts;
+  }
 
   return { repos, known_repos, summary: summaryLine(known_repos), crosspad_pc_mode: mode, submodule_sync: submoduleSync };
 }
