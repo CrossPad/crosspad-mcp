@@ -602,7 +602,7 @@ Listens on the board's console for ten seconds and decodes a panic, if one comes
 
 Hardware-in-the-loop scenarios, audio capture and analysis, pad stimulus, host-side BLE.
 
-[`crosspad_hil_run`](#crosspad_hil_run) · [`crosspad_hil_triage`](#crosspad_hil_triage) · [`crosspad_capture`](#crosspad_capture) · [`crosspad_analyze`](#crosspad_analyze) · [`crosspad_stimulus`](#crosspad_stimulus) · [`crosspad_ble`](#crosspad_ble)
+[`crosspad_hil_run`](#crosspad_hil_run) · [`crosspad_capture`](#crosspad_capture) · [`crosspad_analyze`](#crosspad_analyze) · [`crosspad_stimulus`](#crosspad_stimulus) · [`crosspad_ble`](#crosspad_ble)
 
 ### `crosspad_hil_run`
 
@@ -633,28 +633,6 @@ Lists the scenario catalog with the parameters each scenario takes.
 { "name": "crosspad_hil_run", "arguments": { "action": "run", "scenario": "smoke" } }
 ```
 Starts the smoke scenario as a task; poll it with `crosspad_task`. Nothing is flashed without params.flash.
-
-### `crosspad_hil_triage`
-
-**Needs:** — · **Tier:** read · **Toolset:** hil
-
-Advisory second opinion on a finished HIL report: classifies the cause as firmware_regression, bench_environment, known_baseline or inconclusive. The class comes with a probability distribution, and the reply says whether the exit code's attribution agrees with the evidence and whether the board reset unexpectedly. The exit code stays the verdict. Takes the report.json path or a finished crosspad_hil_run task. Sends the report's summary, error, data and the console tail to api.typesafe.ai (needs TYPESAFE_API_KEY in the server's environment); touches nothing on the board or the host.
-
-| Parameter | Type | Required | Default | Allowed values | Description |
-|---|---|---|---|---|---|
-| `report` | string | no | — | — | Path to a scenario's report.json, or to its work directory. Relative paths resolve against the crosspad-hil checkout |
-| `task` | string | no | — | — | A finished crosspad_hil_run task handle; its report artifact is triaged. Either report or task is required |
-| `console_lines` | integer | no | `60` | — | How many lines from the end of console.log to include as evidence |
-| `model` | string | no | `jev-latest` | — | TypeSafe model alias |
-
-**Returns:** `advisory`, `report`, `scenario`, `exit_code`, `verdict`, `cause`, `cause_probabilities`, `cause_confidence`, `exit_code_consistent`, `board_reset`, `model`, `usage`, `ts`
-
-**Example**
-
-```json
-{ "name": "crosspad_hil_triage", "arguments": { "task": "task_7", "console_lines": 60 } }
-```
-Second opinion on a finished run. `task_7` is made up: use the task a hil_run returned.
 
 ### `crosspad_capture`
 
