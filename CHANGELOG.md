@@ -6,9 +6,18 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
-### Removed
+## [12.0.0] — 2026-12-10
 
-- `crosspad_hil_triage` and `eval/hil-triage-live.mjs`. The tool sent a HIL
+**Upgrading.** Plugin users get 12.0.0 when they update the plugin: it installs
+the server package of its own version from npm on first start. Manual installs:
+update the package or checkout and rebuild; the config entry stays the same.
+Prompts, scripts and permission rules that name `crosspad_hil_triage` need that
+name removed (see Breaking), and a `TYPESAFE_API_KEY` in the server's
+environment can go.
+
+### Breaking
+
+- **`crosspad_hil_triage` is gone**, and `eval/hil-triage-live.mjs` with it. The tool sent a HIL
   report's summary, error, data and console tail to an outside service
   (`api.typesafe.ai`) for an advisory second opinion; the project no longer
   uses that service. Nothing replaces it: the exit code of a HIL run was
