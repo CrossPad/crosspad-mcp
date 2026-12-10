@@ -1,6 +1,6 @@
 # Which tool for which task
 
-54 tools, all listed from the start (nothing to enable). Every tool, with what
+53 tools, all listed from the start (nothing to enable). Every tool, with what
 it needs and its safety tier, generated from the server itself:
 [the tool reference](../../../docs/USAGE.md#tools); each tool's parameters and a
 valid call: [the per-tool reference](../../../docs/TOOLS.md). This page only routes.

@@ -70,7 +70,6 @@ export const TOOL_EXAMPLES: Record<string, ToolExample[]> = {
     { note: "Lists the scenario catalog with the parameters each scenario takes.", arguments: { action: "list" } },
     { note: "Starts the smoke scenario as a task; poll it with `crosspad_task`. Nothing is flashed without params.flash.", arguments: { action: "run", scenario: "smoke" } },
   ],
-  crosspad_hil_triage: [{ note: "Second opinion on a finished run. `task_7` is made up: use the task a hil_run returned.", arguments: { task: "task_7", console_lines: 60 } }],
   crosspad_capture: [{ note: "Records five seconds of what the board plays, over its own USB audio, into a WAV.", arguments: { action: "start", seconds: 5, preset: "headphone" } }],
   crosspad_analyze: [{ note: "Checks a recording for silence. The path is the one `crosspad_capture` returns on stop.", arguments: { kind: "silence", wav: "hil_logs/cap_1.wav" } }],
   crosspad_stimulus: [{ note: "Plays pads 0 to 3 in turn, four hits a second for five seconds, as a background job.", arguments: { action: "start", pads: [0, 1, 2, 3], rate_hz: 4, seconds: 5 } }],

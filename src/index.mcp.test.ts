@@ -153,7 +153,7 @@ afterAll(async () => {
   await server.close();
 });
 
-const COUNT = 54;
+const COUNT = 53;
 
 describe("createServer factory", () => {
   it("two servers from one SharedState list the same tools", async () => {

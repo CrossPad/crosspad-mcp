@@ -6,6 +6,15 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
+### Removed
+
+- `crosspad_hil_triage` and `eval/hil-triage-live.mjs`. The tool sent a HIL
+  report's summary, error, data and console tail to an outside service
+  (`api.typesafe.ai`) for an advisory second opinion; the project no longer
+  uses that service. Nothing replaces it: the exit code of a HIL run was
+  always the verdict (0 passed, 1 firmware, 2 setup). `TYPESAFE_API_KEY` is
+  no longer read. 53 tools.
+
 ### Security
 
 - `crosspad_search_symbols` and the new text fallback run `git grep` with an

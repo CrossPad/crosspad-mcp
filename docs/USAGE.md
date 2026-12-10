@@ -3,7 +3,7 @@
 What the server offers and how to configure it. New here: the [README](../README.md);
 installing: the [install guide](../skills/crosspad/reference/install.md); history: the [CHANGELOG](../CHANGELOG.md).
 
-**54 tools in 8 toolsets · resources · 6 prompts · 4 skills · stdio and HTTP** —
+**53 tools in 8 toolsets · resources · 6 prompts · 4 skills · stdio and HTTP** —
 [Tools](#tools) · [Results](#results) · [Confirmation](#confirmation) · [Shared bench](#shared-bench) ·
 [Resources and prompts](#resources-and-prompts) · [Configuration](#configuration) · [Updating](#updating) ·
 [Transport](#transport) · [crosspad-trace](#crosspad-trace) · [Development](#development)
@@ -61,7 +61,6 @@ left out is a protocol error.
 | Tool | Needs | Tier | What it does |
 |---|---|---|---|
 | [`crosspad_hil_run`](TOOLS.md#crosspad_hil_run) | ESP HW | by action | Run a hardware-in-the-loop (HIL) test scenario on a real CrossPad board; these are the firmware test suite (there are no firmware unit tests). |
-| [`crosspad_hil_triage`](TOOLS.md#crosspad_hil_triage) | — | read | Advisory second opinion on a finished HIL report: classifies the cause as firmware_regression, bench_environment, known_baseline or inconclusive. |
 | [`crosspad_capture`](TOOLS.md#crosspad_capture) | ESP HW | stimulus | Record the audio a CrossPad plays, through its own UAC2 endpoint (one cable, no external interface). |
 | [`crosspad_analyze`](TOOLS.md#crosspad_analyze) | — | read | Analyze a recorded WAV offline (no hardware) with the check you pick, and return what it measured. |
 | [`crosspad_stimulus`](TOOLS.md#crosspad_stimulus) | ESP HW | stimulus | Play the CrossPad's pads from the host: a rate across a pad set, or a pattern with real timings ({t_ms, pad, vel, gate_ms}) to play something. |
@@ -234,7 +233,7 @@ is not on disk has none.
 | `CROSSPAD_IDF_ROOT` | `$CROSSPAD_GIT_DIR/platform-idf` | ESP-IDF firmware repo (the plugin uses the project Claude Code was opened in, when that is a platform-idf checkout) |
 | `CROSSPAD_PC_ROOT` | `$CROSSPAD_GIT_DIR/crosspad-pc` | PC simulator repo |
 | `CROSSPAD_STM_ROOT` | `$CROSSPAD_GIT_DIR/CrossPad_STM32_r2` (`…_r20` if only that exists) | STM32 firmware repo |
-| `CROSSPAD_ARDUINO_ROOT`, `CROSSPAD_CORE_ROOT`, `CROSSPAD_GUI_ROOT`, `CROSSPAD_HIL_ROOT` | `$CROSSPAD_GIT_DIR/ESP32-S3`, `…/crosspad-core`, `…/crosspad-gui`, `…/crosspad-hil` | Arduino firmware, standalone core and gui, crosspad-hil (relative `crosspad_hil_triage` report paths) |
+| `CROSSPAD_ARDUINO_ROOT`, `CROSSPAD_CORE_ROOT`, `CROSSPAD_GUI_ROOT`, `CROSSPAD_HIL_ROOT` | `$CROSSPAD_GIT_DIR/ESP32-S3`, `…/crosspad-core`, `…/crosspad-gui`, `…/crosspad-hil` | Arduino firmware, standalone core and gui, crosspad-hil |
 | `CROSSPAD_HIL_PYTHON` | config `hil_python`, else the tracer's Python, else `python3` | Python with `crosspad-hil[all]`, which runs the device daemon |
 | `IDF_PATH` | `~/esp/esp-idf` if present | ESP-IDF SDK |
 | `VCPKG_ROOT`, `VCVARSALL` | `~/vcpkg` (`C:/vcpkg`), VS 2022 Community's `vcvarsall.bat` | PC build dependencies; `VCVARSALL` on Windows only |

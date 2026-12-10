@@ -26,7 +26,7 @@ for a global install, or `<crosspad-mcp>/skills/crosspad/scripts/` in the repo/p
 
 ```
                         ┌─────────────────────────┐
-   you (LLM session) ── │   crosspad-mcp server   │ ── 54 tools + resources
+   you (LLM session) ── │   crosspad-mcp server   │ ── 53 tools + resources
                         └────────────┬────────────┘
                                      │ resolves repos from CROSSPAD_*_ROOT
         ┌──────────────┬─────────────┼─────────────┬───────────────┐
