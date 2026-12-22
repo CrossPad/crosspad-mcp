@@ -2,9 +2,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import fs from "fs";
 import path from "path";
 
-// Captures land under <crosspad-pc>/screenshots: never a real checkout's.
-vi.hoisted(() => { process.env.CROSSPAD_PC_ROOT = `${process.env.TMPDIR ?? "/tmp"}/crosspad-mcp-test-pc`; });
-
 vi.mock("../utils/remote-client.js", () => ({
   isSimulatorRunning: vi.fn(async () => true),
   sendRemoteCommand: vi.fn(),
@@ -12,6 +9,7 @@ vi.mock("../utils/remote-client.js", () => ({
 
 import { sendRemoteCommand } from "../utils/remote-client.js";
 import { crosspadScreenshot, LCD_RECT } from "./screenshot.js";
+import { CROSSPAD_PC_ROOT } from "../config.js";
 import { encodePng, decodePng, RgbImage } from "../utils/png.js";
 
 // The emulator window, with a pixel planted at the LCD's top-left corner so a
@@ -120,6 +118,28 @@ describe("crosspadScreenshot region", () => {
     expect(path.basename(r.file_path!)).toBe("escape.png");
     expect(r.size).toBe(fs.statSync(r.file_path!).size);
     fs.rmSync(r.file_path!, { force: true });
+  });
+
+  it.each([
+    ["..\\..\\escape.png", /^escape\.png$/],
+    ["../escape.png", /^escape\.png$/],
+    ["/abs.png", /^abs\.png$/],
+    ["C:\\x.png", /^x\.png$/],
+    ["a b.png", /^screenshot_\d+\.png$/],
+    ["plain", /^plain\.png$/],
+    ["..", /^screenshot_\d+\.png$/],
+  ])("keeps %j inside screenshots/", async (given, name) => {
+    const r = await crosspadScreenshot(true, given);
+    expect(path.dirname(r.file_path!)).toBe(path.resolve(CROSSPAD_PC_ROOT, "screenshots"));
+    expect(path.basename(r.file_path!)).toMatch(name);
+    fs.rmSync(r.file_path!, { force: true });
+  });
+
+  it("writes nothing when the reply is not a PNG", async () => {
+    send.mockImplementation(async () => ({ ok: true, width: 1, height: 1, data: Buffer.from("#!/bin/sh\n").toString("base64") }));
+    const r = await crosspadScreenshot(true, "not-a-picture.png");
+    expect(r.success).toBe(false);
+    expect(fs.existsSync(path.join(CROSSPAD_PC_ROOT, "screenshots", "not-a-picture.png"))).toBe(false);
   });
 
   it("saves the crop under the path it returns", async () => {

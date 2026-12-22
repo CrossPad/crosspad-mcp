@@ -86,14 +86,22 @@ export interface ScreenshotResult {
   error?: string;
 }
 
-/** <crosspad-pc>/screenshots/<basename>; any directory part of the name is dropped. */
+/**
+ * <crosspad-pc>/screenshots/<name>. Both kinds of separator count, whatever the
+ * host, and a name that is not a plain one gets the generated name instead.
+ */
 function screenshotPath(filename: string | undefined): string {
-  let name = path.basename(filename || "");
-  if (!name || name === "." || name === "..") name = `screenshot_${Date.now()}.png`;
-  const dir = path.join(CROSSPAD_PC_ROOT, "screenshots");
+  const base = path.posix.basename((filename ?? "").replace(/\\/g, "/"));
+  const named = /\.png$/i.test(base) ? base : `${base}.png`;
+  const name = base && /^(?!\.)[\w.-]+\.png$/i.test(named) ? named : `screenshot_${Date.now()}.png`;
+  const dir = path.resolve(CROSSPAD_PC_ROOT, "screenshots");
+  const file = path.resolve(dir, name);
+  if (path.dirname(file) !== dir) throw new Error(`screenshot name leaves ${dir}`);
   fs.mkdirSync(dir, { recursive: true });
-  return path.join(dir, name).replace(/\\/g, "/");
+  return file;
 }
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /**
  * Take a screenshot of the simulator window.
@@ -127,6 +135,10 @@ export async function crosspadScreenshot(
     const geometry = lcdGeometryOf(resp as Record<string, unknown>);
     let { width, height } = parsed.data;
     let png: Buffer = Buffer.from(parsed.data.data, "base64");
+    // Whoever answers on the port chose these bytes: only a PNG goes further.
+    if (!png.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+      return { success: false, error: "Simulator returned malformed screenshot response: the data is not a PNG" };
+    }
     let origin: [number, number] = [geometry.x, geometry.y];
     if (region === "lcd") {
       try {
