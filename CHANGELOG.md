@@ -33,6 +33,9 @@ All notable changes to crosspad-mcp-server. Format follows
   simulator**, as documented and as on the board; before it turned the other way.
 - No fixed window coordinates: a simulator that does not report `lcd_origin`
   gives no `region="lcd"` crop.
+- `before-after`: `esp_tour.py` and `esp_tour_diff.py` measure every app on the
+  board (screens, opening times, memory, scroll cost, encoder focus) on two
+  builds and say what differs.
 - The `before-after` skill shoots every screen in its own headless instance
   (`sim_ctl.sh`, `sim_kit_shot.py` are gone) and covers the firmware size.
 
