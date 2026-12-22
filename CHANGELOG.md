@@ -6,6 +6,14 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
+### Security
+
+- `crosspad_screenshot` no longer asks the simulator to write the PNG to a path:
+  it takes the picture from the reply and writes the file itself (same
+  directory, name sanitising and result). The simulator's control port is open
+  to every local user, and its `screenshot` `file` option is being removed; this
+  version works with simulators before and after that.
+
 ## [12.0.0] — 2026-12-10
 
 **Upgrading.** Plugin users get 12.0.0 when they update the plugin: it installs

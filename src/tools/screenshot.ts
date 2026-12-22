@@ -1,9 +1,8 @@
 /**
  * MCP tool: capture a screenshot from the running CrossPad simulator.
- * The simulator encodes PNG natively via stb_image_write.
- *
- * When saving to file, the simulator writes the PNG directly to disk
- * (no base64 round-trip over TCP). Otherwise returns inline base64.
+ * The simulator encodes the PNG and sends it in the reply; this server writes
+ * the file. The simulator is never given a path: its control port is open to
+ * every local user.
  */
 
 import { sendRemoteCommand, isSimulatorRunning } from "../utils/remote-client.js";
@@ -64,13 +63,7 @@ function cropToLcd(png: Buffer, g: LcdGeometry): Buffer {
 
 // Validate the simulator's screenshot response — sim is in-process C++ but
 // could ship malformed data after a crash. Better an error than NaN width.
-const ScreenshotFileResponseSchema = z.object({
-  ok: z.literal(true),
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
-  size: z.number().int().nonnegative().optional(),
-});
-const ScreenshotInlineResponseSchema = z.object({
+const ScreenshotResponseSchema = z.object({
   ok: z.literal(true),
   width: z.number().int().positive(),
   height: z.number().int().positive(),
@@ -93,11 +86,20 @@ export interface ScreenshotResult {
   error?: string;
 }
 
+/** <crosspad-pc>/screenshots/<basename>; any directory part of the name is dropped. */
+function screenshotPath(filename: string | undefined): string {
+  let name = path.basename(filename || "");
+  if (!name || name === "." || name === "..") name = `screenshot_${Date.now()}.png`;
+  const dir = path.join(CROSSPAD_PC_ROOT, "screenshots");
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, name).replace(/\\/g, "/");
+}
+
 /**
  * Take a screenshot of the simulator window.
- * @param save_to_file If true, simulator writes PNG directly to disk (fast path).
+ * @param save_to_file If true, write the PNG under screenshots/ and return its path.
  * @param filename     Custom filename (default: screenshot_<timestamp>.png)
- * @param region       "full" = whole window; "lcd" = the 320x240 panel only.
+ * @param region       "full" = whole window; "lcd" = the panel only.
  */
 export async function crosspadScreenshot(
   saveToFile: boolean = true,
@@ -105,8 +107,7 @@ export async function crosspadScreenshot(
   region: ScreenshotRegion = "full",
   port?: number
 ): Promise<ScreenshotResult> {
-  const running = await isSimulatorRunning(port);
-  if (!running) {
+  if (!(await isSimulatorRunning(port))) {
     return {
       success: false,
       error: "Simulator is not running. Use crosspad_run to start it.",
@@ -114,123 +115,34 @@ export async function crosspadScreenshot(
   }
 
   try {
-    if (saveToFile) {
-      // Fast path: simulator writes PNG directly to disk
-      // Sanitize filename to prevent path traversal: strip any directory
-      // components, keep only the basename. Reject empty/invalid names.
-      let fname = filename || `screenshot_${Date.now()}.png`;
-      fname = path.basename(fname);
-      if (!fname || fname === "." || fname === "..") {
-        fname = `screenshot_${Date.now()}.png`;
-      }
-      const screenshotsDir = path.join(CROSSPAD_PC_ROOT, "screenshots");
-      if (!fs.existsSync(screenshotsDir)) {
-        fs.mkdirSync(screenshotsDir, { recursive: true });
-      }
-      const filePath = path.join(screenshotsDir, fname).replace(/\\/g, "/");
-
-      const resp = await sendRemoteCommand({ cmd: "screenshot", file: filePath }, { port });
-
-      if (!resp.ok) {
-        return {
-          success: false,
-          error: (resp.error as string) || "Screenshot failed",
-        };
-      }
-
-      const parsed = ScreenshotFileResponseSchema.safeParse(resp);
-      if (!parsed.success) {
-        return {
-          success: false,
-          error: `Simulator returned malformed screenshot response: ${parsed.error.message}`,
-        };
-      }
-
-      const geometry = lcdGeometryOf(resp as Record<string, unknown>);
-
-      if (region === "lcd") {
-        // The simulator has already written the full window; re-cut it in
-        // place so the caller still gets exactly the path it was promised.
-        try {
-          const cropped = cropToLcd(fs.readFileSync(filePath), geometry);
-          fs.writeFileSync(filePath, cropped);
-          return {
-            success: true,
-            width: geometry.width,
-            height: geometry.height,
-            format: "png",
-            file_path: filePath,
-            size: cropped.length,
-            region,
-            lcd_origin: [0, 0],
-            scale: geometry.scale,
-          };
-        } catch (e: any) {
-          return { success: false, error: `Could not crop the LCD out of ${filePath}: ${e.message}` };
-        }
-      }
-
-      return {
-        success: true,
-        width: parsed.data.width,
-        height: parsed.data.height,
-        format: "png",
-        file_path: filePath,
-        size: parsed.data.size,
-        region,
-        lcd_origin: [geometry.x, geometry.y],
-        scale: geometry.scale,
-      };
-    }
-
-    // Inline path: returns base64-encoded PNG
     const resp = await sendRemoteCommand({ cmd: "screenshot" }, { port });
-
     if (!resp.ok) {
-      return {
-        success: false,
-        error: (resp.error as string) || "Screenshot failed",
-      };
+      return { success: false, error: (resp.error as string) || "Screenshot failed" };
     }
-
-    const parsed = ScreenshotInlineResponseSchema.safeParse(resp);
+    const parsed = ScreenshotResponseSchema.safeParse(resp);
     if (!parsed.success) {
-      return {
-        success: false,
-        error: `Simulator returned malformed screenshot response: ${parsed.error.message}`,
-      };
+      return { success: false, error: `Simulator returned malformed screenshot response: ${parsed.error.message}` };
     }
 
     const geometry = lcdGeometryOf(resp as Record<string, unknown>);
-
+    let { width, height } = parsed.data;
+    let png: Buffer = Buffer.from(parsed.data.data, "base64");
+    let origin: [number, number] = [geometry.x, geometry.y];
     if (region === "lcd") {
       try {
-        const cropped = cropToLcd(Buffer.from(parsed.data.data, "base64"), geometry);
-        return {
-          success: true,
-          width: geometry.width,
-          height: geometry.height,
-          format: "png",
-          data_base64: cropped.toString("base64"),
-          region,
-          lcd_origin: [0, 0],
-          scale: geometry.scale,
-        };
+        png = cropToLcd(png, geometry);
       } catch (e: any) {
         return { success: false, error: `Could not crop the LCD out of the capture: ${e.message}` };
       }
+      ({ width, height } = geometry);
+      origin = [0, 0];
     }
 
-    return {
-      success: true,
-      width: parsed.data.width,
-      height: parsed.data.height,
-      format: "png",
-      data_base64: parsed.data.data,
-      region,
-      lcd_origin: [geometry.x, geometry.y],
-      scale: geometry.scale,
-    };
+    const result: ScreenshotResult = { success: true, width, height, format: "png", region, lcd_origin: origin, scale: geometry.scale };
+    if (!saveToFile) return { ...result, data_base64: png.toString("base64") };
+    const filePath = screenshotPath(filename);
+    fs.writeFileSync(filePath, png);
+    return { ...result, file_path: filePath, size: png.length };
   } catch (err: any) {
     return {
       success: false,

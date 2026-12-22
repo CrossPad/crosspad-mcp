@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import fs from "fs";
 import path from "path";
 
+// Captures land under <crosspad-pc>/screenshots: never a real checkout's.
+vi.hoisted(() => { process.env.CROSSPAD_PC_ROOT = `${process.env.TMPDIR ?? "/tmp"}/crosspad-mcp-test-pc`; });
+
 vi.mock("../utils/remote-client.js", () => ({
   isSimulatorRunning: vi.fn(async () => true),
   sendRemoteCommand: vi.fn(),
@@ -44,15 +47,8 @@ const send = vi.mocked(sendRemoteCommand);
 
 beforeEach(() => {
   send.mockReset();
-  // Stand in for the simulator: writes the full window wherever it is told to.
-  send.mockImplementation(async (cmd: Record<string, unknown>) => {
-    const png = window_();
-    if (typeof cmd.file === "string") {
-      fs.writeFileSync(cmd.file, png);
-      return { ok: true, width: WIN_W, height: WIN_H, size: png.length, file: cmd.file };
-    }
-    return { ok: true, width: WIN_W, height: WIN_H, data: png.toString("base64") };
-  });
+  // Stand in for the simulator: the picture comes back in the reply.
+  send.mockImplementation(async () => ({ ok: true, width: WIN_W, height: WIN_H, data: window_().toString("base64") }));
 });
 
 
@@ -117,9 +113,16 @@ describe("crosspadScreenshot region", () => {
     );
   });
 
-  it("re-cuts the saved file in place, so file_path still names the crop", async () => {
-    // The saved path is under <crosspad-pc>/screenshots, which the tool
-    // creates itself; the fake simulator just writes the window there.
+  it("never hands the simulator a path, and keeps the file name inside screenshots/", async () => {
+    const r = await crosspadScreenshot(true, "../../escape.png");
+    expect(send.mock.calls[0][0]).toEqual({ cmd: "screenshot" });
+    expect(path.basename(path.dirname(r.file_path!))).toBe("screenshots");
+    expect(path.basename(r.file_path!)).toBe("escape.png");
+    expect(r.size).toBe(fs.statSync(r.file_path!).size);
+    fs.rmSync(r.file_path!, { force: true });
+  });
+
+  it("saves the crop under the path it returns", async () => {
     const r = await crosspadScreenshot(true, "crosspad-mcp-test-shot.png", "lcd");
     expect(r.success).toBe(true);
     expect([r.width, r.height]).toEqual([LCD_RECT.width, LCD_RECT.height]);
