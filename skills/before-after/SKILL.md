@@ -1,6 +1,6 @@
 ---
 name: before-after
-description: "Prove a CrossPad change did or did not regress the UI and its rendering speed, by capturing the same screens and the same benchmark on the build before the change and the build after it. Use this whenever a change could move pixels or cost frames — fonts, themes, styles, LVGL widgets, launcher or app layout, draw code, kit selector, status bar — and whenever anyone asks \"did this break the layout\", \"is it slower\", \"screenshot every app\", \"show me before and after\", \"check FPS before and after\", or \"did I introduce a regression\". Also use it when a change is expected to be invisible and you want evidence that it is. Covers three questions: per-app screenshots from the crosspad-pc simulator (layout, and nothing lost to the encoder), an LVGL_STATS scroll benchmark on the board (speed) and the firmware size against the app slot, because the simulator is far too fast to show a rendering cost and the board cannot hand back its framebuffer."
+description: "Prove a CrossPad change did or did not regress the UI and its rendering speed, by capturing the same screens and the same benchmark on the build before the change and the build after it. Use this whenever a change could move pixels or cost frames — fonts, themes, styles, LVGL widgets, launcher or app layout, draw code, kit selector, status bar — and whenever anyone asks \"did this break the layout\", \"is it slower\", \"screenshot every app\", \"show me before and after\", \"check FPS before and after\", or \"did I introduce a regression\". Also use it when a change is expected to be invisible and you want evidence that it is. Covers three questions: per-app screenshots from the crosspad-pc simulator (layout, and nothing lost to the encoder), an LVGL_STATS scroll benchmark on the board (speed) and the firmware size against the app slot, because the simulator is far too fast to show a rendering cost, and the board is where a regression counts."
 ---
 
 # Before/after on CrossPad
@@ -9,7 +9,7 @@ Three questions, three instruments, and they do not substitute for each other:
 
 | question | instrument | why not the other one |
 |---|---|---|
-| did anything move on screen? | crosspad-pc simulator, one screenshot per app | the board has no framebuffer readback |
+| did anything move on screen? | crosspad-pc simulator, one screenshot per app; on the board `esp_tour.py` | the simulator is quicker, the board is the proof (its own LVGL version, card and memory) |
 | did drawing get more expensive? | `LVGL_STATS` on the board while scrolling | the host is orders of magnitude faster than an ESP32-S3; a real cost vanishes into it |
 | did it get bigger? | the two builds' `.bin` and `.map` | the simulator's binary says nothing about flash or internal RAM |
 
@@ -88,6 +88,10 @@ differ between runs; dividing render time by flushed pixels removes both. When
 the after spread sits inside the before spread, there is no regression this
 benchmark can see — say exactly that, rather than claiming an improvement from
 a median that moved 3 %.
+
+The whole board in one go -- every app's first screen and the ones behind it, opening times, free memory, scroll
+cost, the encoder's focus (one step at a time and in a quick spin) -- is `esp_tour.py OUT.json` on each build (boot it first, about 15 min) and
+`esp_tour_diff.py --before b1.json b2.json --after a1.json a2.json`; `--only scroll,walk` for a part, `--shots` for pictures.
 
 Run the harness through `crosspad-hil`'s interpreter (it owns the CDC link):
 `~/GIT/crosspad-hil/.venv/bin/python scripts/esp_scroll_fps.py …`.

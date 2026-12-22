@@ -97,7 +97,7 @@ describe("before-after skill", () => {
 
   it.skipIf(process.platform === "win32")("ships executable scripts for both halves (no execute bit on Windows)", () => {
     for (const f of [
-      "sim_tour.py", "compare_shots.py", "esp_scroll_fps.py", "esp_fps_report.py",
+      "sim_tour.py", "compare_shots.py", "esp_scroll_fps.py", "esp_fps_report.py", "esp_tour.py", "esp_tour_diff.py",
     ]) {
       const p = resolve(root, dir, "scripts", f);
       expect(existsSync(p)).toBe(true);
