@@ -132,6 +132,8 @@ export function assertOwnPath(
 ): string | undefined {
   const resolved = assertAllowedPath(param, given, env);
   if (resolved === undefined || uid === undefined) return resolved;
+  // The system's own: whoever owns "/" (0, or the overflow uid inside a user namespace).
+  const system = [0, fs.statSync(path.parse(resolved).root).uid];
   for (let p = resolved; p !== path.dirname(p); p = path.dirname(p)) {
     let owner: number;
     try {
@@ -139,7 +141,7 @@ export function assertOwnPath(
     } catch {
       continue; // not there yet
     }
-    if (owner !== uid && owner !== 0) {
+    if (owner !== uid && !system.includes(owner)) {
       throw new HilError(PATH_NOT_ALLOWED, `${param}="${given}": ${p} belongs to another user.`);
     }
   }
