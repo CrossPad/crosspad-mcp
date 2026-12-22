@@ -58,10 +58,10 @@ export const AppsInputShape = {
   platform: Platform,
   show_all: z.boolean().optional().describe("list: include apps incompatible with every detected platform"),
   app_name: AppName.optional().describe("install/remove/update: app ID from the registry, e.g. 'sampler'; runtime: the app's id (new, remove)"),
-  path: z.string().min(1).max(1000).optional().describe("runtime: new = the folder to create; install = the app folder or .zip (runs with your rights)"),
+  path: z.string().min(1).max(1000).optional().describe("runtime: new = the folder to create; install = the app folder or .zip, a program that will run with your rights"),
   port: z.number().int().min(1).max(65535).optional().describe("runtime list: a running simulator's control port"),
   profile_dir: z.string().min(1).optional().describe("runtime: the CrossPad profile to work on (crosspad_run isolated=true returns it); default ~/.crosspad"),
-  binary: z.string().min(1).optional().describe("runtime: which CrossPad binary (default the build, else the installed one)"),
+  binary: z.string().min(1).optional().describe("runtime: which CrossPad binary (your own file in the allowed paths; default the build, else the installed one)"),
   ref: GitRef.optional().describe("install: git ref to check out (default 'main')"),
   force: z.boolean().optional().describe("install: install even if the registry marks the app incompatible"),
   update_all: z.boolean().optional().describe("update: update every installed app instead of one named app"),
@@ -351,7 +351,7 @@ export function registerAppsTool(server: McpServer, ctx: ToolContext): Registere
     TOOL_NAME,
     {
       title: "CrossPad app package manager",
-      description: "Manage CrossPad apps: the crosspad-apps registry (git submodules), and a desktop CrossPad's runtime apps (platform=runtime). Registry: action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to <repo>/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. platform=runtime: list, new {app_name, path} (from the Python example), install {path}, remove {app_name}; no rebuild, a running CrossPad picks them up. Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.",
+      description: "Manage CrossPad apps: the crosspad-apps registry (git submodules), and a desktop CrossPad's runtime apps (platform=runtime). Registry: action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to <repo>/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. platform=runtime: list, new {app_name, path} (from the Python example), install {path}, remove {app_name}; no rebuild, a running CrossPad picks them up. An installed app is a program with your rights; path, profile_dir and binary must be your own, in the allowed paths. Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.",
       inputSchema: AppsInputShape,
       outputSchema: O_Apps,
       // Deliberately the worst action this tool has, not a representative one:

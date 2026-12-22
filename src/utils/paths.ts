@@ -117,3 +117,31 @@ export function assertAllowedPath(
     { param, given, resolved, allowed_roots: roots },
   );
 }
+
+/**
+ * assertAllowedPath for something that gets run, or that CrossPad loads apps
+ * from: nothing on the way to it may belong to another user. The temp-dir
+ * scratch names are open to everyone on the machine, so a location alone does
+ * not say whose file it is. Windows has no owner to compare.
+ */
+export function assertOwnPath(
+  param: string,
+  given: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  uid: number | undefined = process.getuid?.(),
+): string | undefined {
+  const resolved = assertAllowedPath(param, given, env);
+  if (resolved === undefined || uid === undefined) return resolved;
+  for (let p = resolved; p !== path.dirname(p); p = path.dirname(p)) {
+    let owner: number;
+    try {
+      owner = fs.statSync(p).uid;
+    } catch {
+      continue; // not there yet
+    }
+    if (owner !== uid && owner !== 0) {
+      throw new HilError(PATH_NOT_ALLOWED, `${param}="${given}": ${p} belongs to another user.`);
+    }
+  }
+  return resolved;
+}

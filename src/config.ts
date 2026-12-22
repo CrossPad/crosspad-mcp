@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
+import { userConfigPath } from "./utils/userConfig.js";
 
 export const IS_WINDOWS = process.platform === "win32";
 export const IS_MAC = process.platform === "darwin";
@@ -145,11 +146,17 @@ export function resolveSimBinary(explicit?: string): string {
   return [BIN_EXE, ...installedSimPaths()].find((p) => fs.existsSync(p)) ?? BIN_EXE;
 }
 
-/** Where the simulator's logs and screenshots go: the checkout, or a temp dir with an installed build only. */
-export function simWorkDir(): string {
+/**
+ * Where the simulator's logs and screenshots go: the checkout, or with an
+ * installed build only a directory of this user's beside the server's config.
+ */
+export function simWorkDir(uid: number | undefined = process.getuid?.()): string {
   if (fs.existsSync(CROSSPAD_PC_ROOT)) return CROSSPAD_PC_ROOT;
-  const dir = path.join(os.tmpdir(), "crosspad-mcp");
-  fs.mkdirSync(dir, { recursive: true });
+  const dir = path.join(path.dirname(userConfigPath()), "sim");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = fs.lstatSync(dir);
+  if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) throw new Error(`${dir} is not a directory of this user's`);
+  fs.chmodSync(dir, 0o700);
   return dir;
 }
 

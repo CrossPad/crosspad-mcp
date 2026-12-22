@@ -46,7 +46,9 @@ export const UiInput = z.discriminatedUnion("action", [
   z.object({ action: z.literal("press"), ms: z.number().int().min(1).max(5000).optional(), ...Common }),
   z.object({ action: z.literal("rotate"), delta: z.number().int().min(-64).max(64).refine((d) => d !== 0, "delta must be non-zero"), ...Common }),
   z.object({ action: z.literal("back"), ...Common }),
-  z.object({ action: z.literal("start_app"), name: z.string().min(1).max(31).regex(/^[A-Za-z0-9_-]+$/), wait_s: z.number().min(0).max(30).optional(), ...Common }),
+  z.object({ action: z.literal("start_app"), name: z.string().min(1).max(32), wait_s: z.number().min(0).max(30).optional(), ...Common })
+    // The board takes the name on a command line; a simulator's runtime apps may have spaces.
+    .refine((a) => a.target === "sim" || /^[A-Za-z0-9_-]{1,31}$/.test(a.name), { path: ["name"], message: "a board app's name is 1-31 of A-Z a-z 0-9 _ -" }),
   z.object({ action: z.literal("stop_app"), ...Common }),
   z.object({ action: z.literal("tree"), ...Common }),
 ]);

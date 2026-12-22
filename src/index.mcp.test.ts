@@ -1240,3 +1240,17 @@ describe("update notice over the wire", () => {
     expect(d.structuredContent.notice).toBeUndefined();
   });
 });
+
+describe("crosspad_run refuses what it may not start", () => {
+  it.each([
+    [{ binary: "/bin/sh" }],
+    [{ profile_dir: "/etc" }],
+    [{ follow: "tcp:example.com:80" }],
+  ])("%j", async (args) => {
+    const { crosspadRun } = await import("./tools/build.js");
+    vi.mocked(crosspadRun).mockClear();
+    const res = await client.callTool({ name: "crosspad_run", arguments: args }) as any;
+    expect(res.isError).toBe(true);
+    expect(vi.mocked(crosspadRun)).not.toHaveBeenCalled();
+  });
+});

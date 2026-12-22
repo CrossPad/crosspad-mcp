@@ -5,7 +5,7 @@ import fs from "fs";
 import path from "path";
 import { CROSSPAD_PC_ROOT, resolveSimBinary, simWorkDir } from "../config.js";
 import { runArgvStream } from "../utils/exec.js";
-import { assertAllowedPath } from "../utils/paths.js";
+import { assertAllowedPath, assertOwnPath } from "../utils/paths.js";
 import { isSimulatorRunning, sendRemoteCommand } from "../utils/remote-client.js";
 import { binaryHasOption } from "./build.js";
 
@@ -31,7 +31,13 @@ async function commandLine(a: RuntimeAppsArgs, option: string, value?: string): 
   if (!fs.existsSync(exe)) return fail(a.action, "NO_BINARY", `no CrossPad at ${exe}`, "crosspad_build platform=pc, or install CrossPad");
   // A build without the option would start a simulator instead of answering.
   if (!binaryHasOption(exe, option)) return fail(a.action, "TOO_OLD", `${exe} has no ${option}`, "rebuild or update crosspad-pc");
-  const env = { ...process.env, ...(a.profile_dir ? { CROSSPAD_PROFILE_DIR: path.resolve(a.profile_dir) } : {}) } as Record<string, string>;
+  const env = {
+    ...process.env,
+    // These verbs need no devices: keep the start-up noise and the sound card out of it.
+    CROSSPAD_NO_MIDI: "1",
+    CROSSPAD_AUDIO: "off",
+    ...(a.profile_dir ? { CROSSPAD_PROFILE_DIR: a.profile_dir } : {}),
+  } as Record<string, string>;
   const lines: string[] = [];
   const r = await runArgvStream(exe, value === undefined ? [option] : [option, value], simWorkDir(), (_s, l) => { lines.push(l); }, 60_000, undefined, env);
   return { ok: r.success, lines };
@@ -53,27 +59,31 @@ export function newApp(a: RuntimeAppsArgs, checkout: string = CROSSPAD_PC_ROOT):
   return done("new", { path: dir, name, files: fs.readdirSync(dir) }, `edit ${path.join(dir, "main.py")}, then crosspad_apps platform=runtime action=install path=${dir}`);
 }
 
-export async function runRuntimeApps(a: RuntimeAppsArgs): Promise<Payload> {
+export async function runRuntimeApps(args: RuntimeAppsArgs): Promise<Payload> {
+  // Before anything happens: what gets run, or says which apps are, is the user's own.
+  const a = { ...args, binary: assertOwnPath("binary", args.binary), profile_dir: assertOwnPath("profile_dir", args.profile_dir) };
   switch (a.action) {
     case "new":
       return newApp(a);
     case "list": {
       // A running CrossPad says more: each app's state and its last lines.
-      if (!a.profile_dir && (await isSimulatorRunning(a.port))) {
+      if (!a.profile_dir && !a.binary && (await isSimulatorRunning(a.port))) {
         const { ok, ...r } = await sendRemoteCommand({ cmd: "runtime_apps" }, { port: a.port });
         if (ok) return done("list", r);
       }
       const r = await commandLine(a, "--list-apps");
       if (!("lines" in r)) return r;
-      return done("list", { installed: r.lines });
+      // --list-apps: "<id> process|native <name> <version or why not>".
+      return done("list", { installed: (r as { lines: string[] }).lines.filter((l) => /^\S+\s+(process|native)\s/.test(l)) });
     }
     case "install":
     case "remove": {
-      const value = a.action === "install" ? assertAllowedPath("path", a.path) : a.app_name;
+      const value = a.action === "install" ? assertOwnPath("path", a.path) : a.app_name;
       if (!value) return fail(a.action, "INVALID_ARGS", a.action === "install" ? "install needs path: the app's folder or a .zip of it" : "remove needs app_name");
       const r = await commandLine(a, a.action === "install" ? "--install-app" : "--remove-app", value);
       if (!("lines" in r)) return r;
-      const output = (r as { lines: string[] }).lines.join("\n");
+      // Its answer is the last thing it says; libraries may talk before it.
+      const output = (r as { lines: string[] }).lines.filter((l) => l.trim()).slice(-3).join("\n");
       return (r as { ok: boolean }).ok ? done(a.action, { output }) : fail(a.action, "REFUSED", output || "CrossPad refused");
     }
     default:

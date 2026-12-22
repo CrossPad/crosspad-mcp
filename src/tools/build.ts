@@ -268,8 +268,12 @@ function isolatedProfile(dir: string | undefined): string {
     "preferences.json": { "cfg_system/usb_autoconn": 0 },
   };
   for (const [name, content] of Object.entries(seed)) {
-    const file = path.join(profile, name);
-    if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify(content) + "\n");
+    try {
+      // wx: keeps a profile's own settings, and writes through no link.
+      fs.writeFileSync(path.join(profile, name), JSON.stringify(content) + "\n", { flag: "wx" });
+    } catch (e: any) {
+      if (e?.code !== "EEXIST") throw e;
+    }
   }
   return profile;
 }

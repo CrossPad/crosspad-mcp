@@ -69,7 +69,7 @@ left out is a protocol error.
 ### `sim`
 | Tool | Needs | Tier | What it does |
 |---|---|---|---|
-| [`crosspad_run`](TOOLS.md#crosspad_run) | PC | stimulus | Launch the PC simulator in the background: the crosspad-pc build, else an installed CrossPad (CROSSPAD_BIN picks another). |
+| [`crosspad_run`](TOOLS.md#crosspad_run) | PC | by action | Launch the PC simulator in the background: the crosspad-pc build, else an installed CrossPad (CROSSPAD_BIN picks another). |
 | [`crosspad_kill`](TOOLS.md#crosspad_kill) | PC sim | stimulus | Stop one PC simulator: the process listening on the control port (`port`, default 19840 / CROSSPAD_REMOTE_PORT) or the exact `pid`. |
 | [`crosspad_check`](TOOLS.md#crosspad_check) | PC | read | Check whether the PC simulator build is current: detects a stale exe, new sources missing from the build system and dirty submodules. |
 | [`crosspad_screenshot`](TOOLS.md#crosspad_screenshot) | PC sim | read | Screenshot of the running PC simulator as a PNG: the whole window or the LCD panel, saved to disk or returned inline. |
