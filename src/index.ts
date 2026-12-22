@@ -42,7 +42,6 @@ const { version } = require("../package.json");
 import { crosspadBuild, crosspadRun, crosspadKill } from "./tools/build.js";
 import { crosspadBuildCheck } from "./tools/build-check.js";
 import { BIN_EXE as _BIN_EXE } from "./config.js";
-import { assertOwnPath } from "./utils/paths.js";
 import { crosspadLog } from "./tools/log.js";
 import { crosspadIdfBuild } from "./tools/idf-build.js";
 import { crosspadStmBuild } from "./tools/stm-build.js";
@@ -302,6 +301,7 @@ const O_Run = {
   already_running: z.boolean().optional(),
   port: z.number().int().optional(),
   responsive: z.boolean().optional(),
+  instance: z.string().optional(),
   profile_dir: z.string().optional(),
   log_path: z.string().optional(),
   log_tail: z.array(z.string()).optional(),
@@ -589,7 +589,7 @@ registerLegacy(
     inputSchema: {
       platform: PlatformPcOnly,
       isolated: z.boolean().default(false)
-        .describe("Run beside a person's CrossPad without disturbing it: free port, fresh profile (profile_dir in the reply), sound off, no MIDI, no serial port."),
+        .describe("Run beside a person's CrossPad without disturbing it: free port, a profile of its own (instance in the reply), sound off, no MIDI, no serial port."),
       view: z.enum(["window", "lcd", "fullscreen"]).default("window")
         .describe("window = the device with its pads and knob; lcd = the panel alone (--lcd); fullscreen = the panel over the monitor, 16:9."),
       hires: z.boolean().default(false).describe("lcd|fullscreen: draw at the window's own pixels (--hires)."),
@@ -598,10 +598,12 @@ registerLegacy(
         .refine((s) => !s.startsWith("-") && (!s.startsWith("tcp:") || /^tcp:(127\.0\.0\.1|localhost):\d{1,5}$/.test(s)), "a MIDI port name or tcp:127.0.0.1:<port>")]).optional()
         .describe("Show a connected CrossPad live instead of simulating one (--follow): true, or part of its MIDI port's name, or tcp:127.0.0.1:<port> (another simulator)."),
       audio: z.enum(["on", "isolated", "off"]).optional().describe("CROSSPAD_AUDIO. isolated = real sound under suffixed device names."),
-      profile_dir: z.string().min(1).optional().describe("Settings and apps folder instead of ~/.crosspad (your own, in the allowed paths); reuse an isolated run's to keep its state."),
+      instance: z.string().regex(/^[a-z0-9-]{1,32}$/).optional()
+        .describe("Name of an isolated instance (implies isolated): reuse it to keep its settings and apps."),
       fake_battery: z.string().regex(/^(ac|\d{1,3}\+?)$/).optional().describe("Power reading: ac, 57 (on battery) or 57+ (on mains)."),
       headless: z.boolean().default(false).describe("No window on the desktop; screenshots still work."),
-      binary: z.string().min(1).optional().describe("Another CrossPad binary (a kit build, a copy from before a change): your own file, in the allowed paths."),
+      binary: z.string().regex(/^[a-z0-9_-]{1,32}$/).optional()
+        .describe("Which simulator: build (crosspad-pc's bin/CrossPad), installed, or <name> = bin/CrossPad-<name> there (a kit, a copy kept from before a change)."),
       force: z.boolean().default(false)
         .describe("Spawn even if something already answers on the port. Only useful together with a different `port`."),
       port: SimPort,
@@ -611,16 +613,10 @@ registerLegacy(
     outputSchema: O_Run,
     annotations: ANN_SIDE_EFFECT,
   },
-  async ({ force, port, no_midi, isolated, view, hires, resolution, follow, audio, profile_dir, fake_battery, headless, binary }) => {
-    try {
-      binary = assertOwnPath("binary", binary);
-      profile_dir = assertOwnPath("profile_dir", profile_dir);
-    } catch (e) {
-      return err((e as Error).message, { exe_path: binary ?? _BIN_EXE });
-    }
+  async ({ force, port, no_midi, isolated, view, hires, resolution, follow, audio, instance, fake_battery, headless, binary }) => {
     const result = await crosspadRun({
       force, port, noMidi: no_midi, isolated, view, hires, resolution, follow: follow || undefined,
-      audio, profileDir: profile_dir, fakeBattery: fake_battery, headless, binary,
+      audio, instance, fakeBattery: fake_battery, headless, binary,
     });
     if (result.already_running) {
       return err(result.error ?? "Simulator already running.", { exe_path: result.exe_path, already_running: true });
@@ -644,7 +640,7 @@ registerLegacy(
       );
     }
     return withSimLog(
-      ok({ pid: result.pid, exe_path: result.exe_path, port: result.port, responsive: result.responsive, profile_dir: result.profile_dir, log_path: result.log_path }),
+      ok({ pid: result.pid, exe_path: result.exe_path, port: result.port, responsive: result.responsive, instance: result.instance, profile_dir: result.profile_dir, log_path: result.log_path }),
       result.log_path,
     );
   }

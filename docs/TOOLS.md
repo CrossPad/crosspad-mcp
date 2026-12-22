@@ -761,30 +761,28 @@ PC simulator: run/kill/check, screenshot, input, stats, settings, test runner.
 
 ### `crosspad_run`
 
-**Needs:** PC · **Tier:** by action · **Toolset:** sim
+**Needs:** PC · **Tier:** stimulus · **Toolset:** sim
 
 Launch the PC simulator in the background: the crosspad-pc build, else an installed CrossPad (CROSSPAD_BIN picks another). Returns pid, exe_path and port; pass that port to the other sim tools. A plain start is the person's CrossPad: their profile, their sound. For testing use isolated=true. Refuses a duplicate on a taken port (a simulator that cannot bind exits with code 3, and the reply carries its log tail).
-
-**Asks first:** depends on the arguments of the call.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `platform` | string | no | `pc` | `pc` | Platform — currently only 'pc' is supported here. |
-| `isolated` | boolean | no | `false` | — | Run beside a person's CrossPad without disturbing it: free port, fresh profile (profile_dir in the reply), sound off, no MIDI, no serial port. |
+| `isolated` | boolean | no | `false` | — | Run beside a person's CrossPad without disturbing it: free port, a profile of its own (instance in the reply), sound off, no MIDI, no serial port. |
 | `view` | string | no | `window` | `window`, `lcd`, `fullscreen` | window = the device with its pads and knob; lcd = the panel alone (--lcd); fullscreen = the panel over the monitor, 16:9. |
 | `hires` | boolean | no | `false` | — | lcd\|fullscreen: draw at the window's own pixels (--hires). |
 | `resolution` | string | no | — | — | fullscreen: display size WxH (default 480x270, at least 320x240). |
 | `follow` | boolean \| string | no | — | — | Show a connected CrossPad live instead of simulating one (--follow): true, or part of its MIDI port's name, or tcp:127.0.0.1:&lt;port&gt; (another simulator). |
 | `audio` | string | no | — | `on`, `isolated`, `off` | CROSSPAD_AUDIO. isolated = real sound under suffixed device names. |
-| `profile_dir` | string | no | — | — | Settings and apps folder instead of ~/.crosspad (your own, in the allowed paths); reuse an isolated run's to keep its state. |
+| `instance` | string | no | — | — | Name of an isolated instance (implies isolated): reuse it to keep its settings and apps. |
 | `fake_battery` | string | no | — | — | Power reading: ac, 57 (on battery) or 57+ (on mains). |
 | `headless` | boolean | no | `false` | — | No window on the desktop; screenshots still work. |
-| `binary` | string | no | — | — | Another CrossPad binary (a kit build, a copy from before a change): your own file, in the allowed paths. |
+| `binary` | string | no | — | — | Which simulator: build (crosspad-pc's bin/CrossPad), installed, or &lt;name&gt; = bin/CrossPad-&lt;name&gt; there (a kit, a copy kept from before a change). |
 | `force` | boolean | no | `false` | — | Spawn even if something already answers on the port. Only useful together with a different `port`. |
 | `port` | integer | no | — | — | Simulator control port (default: CROSSPAD_REMOTE_PORT of this server, else 19840). Needed to address a second instance. |
 | `no_midi` | boolean | no | `false` | — | Open no MIDI port (CROSSPAD_NO_MIDI=1). A scripted run should, or it can play a real CrossPad on USB. |
 
-**Returns:** `pid`, `exe_path`, `already_running`, `port`, `responsive`, `profile_dir`, `log_path`, `log_tail`
+**Returns:** `pid`, `exe_path`, `already_running`, `port`, `responsive`, `instance`, `profile_dir`, `log_path`, `log_tail`
 
 **Example**
 
@@ -1278,7 +1276,7 @@ App package manager (crosspad-apps registry): list/install/remove/update/sync.
 
 **Needs:** — · **Tier:** by action · **Toolset:** apps
 
-Manage CrossPad apps: the crosspad-apps registry (git submodules), and a desktop CrossPad's runtime apps (platform=runtime). Registry: action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to &lt;repo&gt;/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. platform=runtime: list, new {app_name, path} (from the Python example), install {path}, remove {app_name}; no rebuild, a running CrossPad picks them up. An installed app is a program with your rights; path, profile_dir and binary must be your own, in the allowed paths. Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.
+Manage CrossPad apps: the crosspad-apps registry (git submodules), and a desktop CrossPad's runtime apps (platform=runtime). Registry: action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to &lt;repo&gt;/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. platform=runtime: list, new {app_name, path} (from the Python example), install {path}, remove {app_name}; no rebuild, a running CrossPad picks them up. An installed app is a program with your rights; path must be in a repo or CROSSPAD_MCP_ALLOWED_PATHS (not the temp dir). Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.
 
 **Asks first:** no confirmation. Tier by `action`: mutate-host: `install`, `remove`, `update`, `sync`, `new`; read: `list`.
 
@@ -1291,8 +1289,8 @@ Manage CrossPad apps: the crosspad-apps registry (git submodules), and a desktop
 | `app_name` | string | no | — | — | install/remove/update: app ID from the registry, e.g. 'sampler'; runtime: the app's id (new, remove) |
 | `path` | string | no | — | — | runtime: new = the folder to create; install = the app folder or .zip, a program that will run with your rights |
 | `port` | integer | no | — | — | runtime list: a running simulator's control port |
-| `profile_dir` | string | no | — | — | runtime: the CrossPad profile to work on (crosspad_run isolated=true returns it); default ~/.crosspad |
-| `binary` | string | no | — | — | runtime: which CrossPad binary (your own file in the allowed paths; default the build, else the installed one) |
+| `instance` | string | no | — | — | runtime: the isolated instance to work on (crosspad_run returns it); default the person's CrossPad |
+| `binary` | string | no | — | — | runtime: which simulator: build, installed or &lt;name&gt; (crosspad_run binary) |
 | `ref` | string | no | — | — | install: git ref to check out (default 'main') |
 | `force` | boolean | no | — | — | install: install even if the registry marks the app incompatible |
 | `update_all` | boolean | no | — | — | update: update every installed app instead of one named app |

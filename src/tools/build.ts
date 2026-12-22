@@ -1,9 +1,9 @@
 import fs from "fs";
 import path from "path";
-import os from "os";
 import net from "net";
+import { randomBytes } from "crypto";
 import { spawnSync } from "child_process";
-import { CROSSPAD_PC_ROOT, BUILD_DIR, BIN_EXE, VCPKG_TOOLCHAIN, resolveSimBinary, simWorkDir } from "../config.js";
+import { CROSSPAD_PC_ROOT, BUILD_DIR, BIN_EXE, VCPKG_TOOLCHAIN, resolveSimBinary, simWorkDir, instanceProfile } from "../config.js";
 import { runBuild, runBuildStream, spawnDetached, OnLine } from "../utils/exec.js";
 import { isSimulatorRunning, closeSimConnection, simPort } from "../utils/remote-client.js";
 import { findPortOwnerPids } from "../utils/port-owner.js";
@@ -159,7 +159,8 @@ export interface RunResult {
   /** The control port this instance was asked to bind. */
   port?: number;
   responsive?: boolean;
-  /** CROSSPAD_PROFILE_DIR of this instance, when one was set. */
+  /** An isolated run's name and its CROSSPAD_PROFILE_DIR. */
+  instance?: string;
   profile_dir?: string;
   /** Where the simulator's stdout and stderr are being appended. */
   log_path?: string;
@@ -240,10 +241,12 @@ export interface RunOptions {
   /** --follow: a live view of a connected CrossPad; a string picks it (part of the MIDI port's name, or tcp:host:port). */
   follow?: boolean | string;
   audio?: "on" | "isolated" | "off";
-  profileDir?: string;
+  /** Name of an isolated instance: its profile is kept under this name. Implies isolated. */
+  instance?: string;
   fakeBattery?: string;
   /** No window at all (SDL's dummy video driver); screenshots still work. */
   headless?: boolean;
+  /** Which of the found simulators (resolveSimBinary). */
   binary?: string;
 }
 
@@ -260,8 +263,8 @@ function freePort(): Promise<number> {
 }
 
 /** A profile of its own that reaches nothing of the person's: no default-sink takeover, no serial port. */
-function isolatedProfile(dir: string | undefined): string {
-  const profile = dir ? path.resolve(dir) : fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-sim-"));
+function isolatedProfile(instance: string): string {
+  const profile = instanceProfile(instance);
   fs.mkdirSync(path.join(profile, "card"), { recursive: true });
   const seed: Record<string, object> = {
     "device_preferences.json": { sdcard_path: path.join(profile, "card"), pw_takeover_default: false, fullscreen_hint_shown: true },
@@ -269,7 +272,7 @@ function isolatedProfile(dir: string | undefined): string {
   };
   for (const [name, content] of Object.entries(seed)) {
     try {
-      // wx: keeps a profile's own settings, and writes through no link.
+      // wx: keeps the instance's own settings from an earlier run.
       fs.writeFileSync(path.join(profile, name), JSON.stringify(content) + "\n", { flag: "wx" });
     } catch (e: any) {
       if (e?.code !== "EEXIST") throw e;
@@ -289,7 +292,8 @@ export function binaryHasOption(binary: string, option: string): boolean {
 
 export async function crosspadRun(opts: RunOptions | boolean = {}): Promise<RunResult> {
   const o: RunOptions = typeof opts === "boolean" ? { force: opts } : opts;
-  const port = o.isolated && o.port === undefined ? await freePort() : simPort(o.port);
+  const isolated = o.isolated || o.instance !== undefined;
+  const port = isolated && o.port === undefined ? await freePort() : simPort(o.port);
   const exe = resolveSimBinary(o.binary);
 
   if (!fs.existsSync(exe)) {
@@ -321,12 +325,13 @@ export async function crosspadRun(opts: RunOptions | boolean = {}): Promise<RunR
     CROSSPAD_REMOTE_PORT: String(port),
     CROSSPAD_REMOTE_REQUIRED: "1",
   };
-  const profile = o.isolated ? isolatedProfile(o.profileDir) : o.profileDir && path.resolve(o.profileDir);
+  const instance = isolated ? o.instance ?? `run-${randomBytes(4).toString("hex")}` : undefined;
+  const profile = instance === undefined ? undefined : isolatedProfile(instance);
   if (profile) env.CROSSPAD_PROFILE_DIR = profile;
-  if (o.noMidi || (o.isolated && !o.follow)) env.CROSSPAD_NO_MIDI = "1";
-  const audio = o.audio ?? (o.isolated ? "off" : undefined);
+  if (o.noMidi || (isolated && !o.follow)) env.CROSSPAD_NO_MIDI = "1";
+  const audio = o.audio ?? (isolated ? "off" : undefined);
   if (audio) env.CROSSPAD_AUDIO = audio;
-  if (o.isolated) env.CROSSPAD_NO_SPLASH = "1";
+  if (isolated) env.CROSSPAD_NO_SPLASH = "1";
   if (o.fakeBattery) env.CROSSPAD_FAKE_BATTERY = o.fakeBattery;
   if (o.resolution) env.CROSSPAD_FULLSCREEN_RES = o.resolution;
   if (o.headless) Object.assign(env, { SDL_VIDEODRIVER: "dummy", SDL_RENDER_DRIVER: "software" });
@@ -339,7 +344,7 @@ export async function crosspadRun(opts: RunOptions | boolean = {}): Promise<RunR
 
   const logPath = simLogPath();
   const pid = spawnDetached(exe, args, simWorkDir(), logPath, env);
-  const started = { pid, exe_path: exe, ...(profile ? { profile_dir: profile } : {}), log_path: logPath };
+  const started = { pid, exe_path: exe, ...(profile ? { instance, profile_dir: profile } : {}), log_path: logPath };
   if (pid === null) return started;
 
   // Poll for TCP readiness so callers know if the sim actually came up. A

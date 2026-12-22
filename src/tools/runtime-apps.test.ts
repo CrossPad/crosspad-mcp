@@ -1,15 +1,20 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { newApp, runRuntimeApps } from "./runtime-apps.js";
+import * as build from "./build.js";
 
-/** A directory of this test's own; the OS cleans the temp dir. */
-const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-runtime-"));
+/** A directory of this test's own, allowed through the environment; the OS cleans the temp dir. */
+const scratch = () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-runtime-")));
+  process.env.CROSSPAD_MCP_ALLOWED_PATHS = dir;
+  return dir;
+};
 
 describe("runtime apps", () => {
   it("creates an app from the checkout's Python example, under the new id", () => {
-    const checkout = scratch();
+    const checkout = fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-checkout-"));
     const example = path.join(checkout, "sdk", "examples", "hello");
     fs.mkdirSync(example, { recursive: true });
     fs.writeFileSync(path.join(example, "manifest.json"), JSON.stringify({ id: "hello", name: "Hello", entry: "main.py" }));
@@ -21,8 +26,8 @@ describe("runtime apps", () => {
   });
 
   it("never runs a binary that does not know the option", async () => {
-    const binary = path.join(scratch(), "CrossPad");
-    fs.writeFileSync(binary, "an older build", { mode: 0o755 });
-    expect(await runRuntimeApps({ action: "remove", app_name: "x", binary })).toMatchObject({ success: false, error: { code: "TOO_OLD" } });
+    vi.spyOn(fs, "existsSync").mockReturnValue(true);
+    vi.spyOn(build, "binaryHasOption").mockReturnValue(false);
+    expect(await runRuntimeApps({ action: "remove", app_name: "x", binary: "old" })).toMatchObject({ success: false, error: { code: "TOO_OLD" } });
   });
 });

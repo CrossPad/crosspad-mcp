@@ -60,8 +60,7 @@ const audioRouteTier: TierFn = (args) => (str(args, "action") === "query" ? "rea
 const usbModeTier: TierFn = (args) => (str(args, "action") === "get" ? "read" : "stimulus");
 // Listing the registry only reads JSON off disk; the other four rewrite a
 // submodule, so they keep the tier the five v9 tools carried.
-// A list that names the binary to ask starts a program of the caller's choosing.
-const appsTier: TierFn = (args) => (str(args, "action") === "list" && args.binary === undefined ? "read" : "mutate-host");
+const appsTier: TierFn = (args) => (str(args, "action") === "list" ? "read" : "mutate-host");
 
 // A verify_change run flashes and a private/public new_app creates a GitHub repo; dry_run, the recipe list and the guide only read; the other app recipes write files.
 const workflowTier: TierFn = (args) => {
@@ -116,8 +115,7 @@ export const TOOL_TIERS: Record<string, Tier | TierFn> = {
   crosspad_usb_mode: usbModeTier,
   crosspad_audio_route: audioRouteTier,
   // sim
-  // Another binary runs a program of the caller's choosing; a profile_dir gets files written and apps loaded.
-  crosspad_run: (args) => (args.binary !== undefined || args.profile_dir !== undefined ? "mutate-host" : "stimulus"),
+  crosspad_run: "stimulus",
   crosspad_kill: "stimulus",
   crosspad_check: "read",
   crosspad_screenshot: "read",

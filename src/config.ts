@@ -139,25 +139,45 @@ export function installedSimPaths(
   return ["/usr/bin/CrossPad"];
 }
 
-/** The simulator to start: the one asked for, CROSSPAD_BIN, the checkout's build, an installed one. */
-export function resolveSimBinary(explicit?: string): string {
-  const chosen = explicit || process.env.CROSSPAD_BIN;
-  if (chosen) return path.resolve(chosen);
-  return [BIN_EXE, ...installedSimPaths()].find((p) => fs.existsSync(p)) ?? BIN_EXE;
+/** A simulator the server finds itself, by name: never a path from a caller. */
+export const SIM_NAME = /^[a-z0-9_-]{1,32}$/;
+
+/**
+ * "build" is the checkout's bin/CrossPad, "installed" an installed copy, another
+ * name bin/CrossPad-<name> there (a firmware kit, a copy kept from before a
+ * change). Without a name: CROSSPAD_BIN, the build, an installed one.
+ */
+export function resolveSimBinary(name?: string): string {
+  const installed = () => installedSimPaths().find((p) => fs.existsSync(p));
+  if (name === undefined) return process.env.CROSSPAD_BIN || (fs.existsSync(BIN_EXE) ? BIN_EXE : installed() ?? BIN_EXE);
+  if (!SIM_NAME.test(name)) throw new Error(`not a simulator's name: ${name}`);
+  if (name === "build") return BIN_EXE;
+  if (name === "installed") return installed() ?? installedSimPaths()[0] ?? BIN_EXE;
+  return path.join(CROSSPAD_PC_ROOT, "bin", `CrossPad-${name}${EXE_EXT}`);
 }
 
 /**
- * Where the simulator's logs and screenshots go: the checkout, or with an
- * installed build only a directory of this user's beside the server's config.
+ * A directory of this user's alone beside the server's config: a name under the
+ * temp dir could be prepared by somebody else.
  */
-export function simWorkDir(uid: number | undefined = process.getuid?.()): string {
-  if (fs.existsSync(CROSSPAD_PC_ROOT)) return CROSSPAD_PC_ROOT;
-  const dir = path.join(path.dirname(userConfigPath()), "sim");
+export function privateDir(name: string, uid: number | undefined = process.getuid?.()): string {
+  const dir = path.join(path.dirname(userConfigPath()), name);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const st = fs.lstatSync(dir);
   if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) throw new Error(`${dir} is not a directory of this user's`);
   fs.chmodSync(dir, 0o700);
   return dir;
+}
+
+/** The profile of a test instance (CROSSPAD_PROFILE_DIR), by its name. */
+export function instanceProfile(name: string): string {
+  if (!/^[a-z0-9-]{1,32}$/.test(name)) throw new Error(`not an instance name: ${name}`);
+  return privateDir(path.join("instances", name));
+}
+
+/** Where the simulator's logs and screenshots go: the checkout, or with an installed build only a private directory. */
+export function simWorkDir(): string {
+  return fs.existsSync(CROSSPAD_PC_ROOT) ? CROSSPAD_PC_ROOT : privateDir("sim");
 }
 
 // ═══════════════════════════════════════════════════════════════════════

@@ -3,51 +3,32 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { decide } from "../policy/policy.js";
-import { assertOwnPath } from "../utils/paths.js";
+import { instanceProfile, privateDir, resolveSimBinary } from "../config.js";
 import { runRuntimeApps } from "./runtime-apps.js";
 
-/** A directory of this test's own, under the allowed temp-dir prefix. */
-const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "crosspad-policy-"));
 const readOnly = { mode: "readonly" as const, rules: [] };
 
 describe("what a caller may have run or written", () => {
-  it("--read-only starts no program of the caller's choosing", () => {
+  it("--read-only installs, removes and creates no app", () => {
     expect(decide(readOnly, "crosspad_apps", { action: "list", platform: "runtime" })).toBe("allow");
-    expect(decide(readOnly, "crosspad_apps", { action: "list", platform: "runtime", binary: "/x" })).toBe("hidden");
-    expect(decide(readOnly, "crosspad_apps", { action: "install", platform: "runtime" })).toBe("hidden");
-    expect(decide(readOnly, "crosspad_run", { binary: "/x" })).toBe("hidden");
+    for (const action of ["install", "remove", "new"]) expect(decide(readOnly, "crosspad_apps", { action, platform: "runtime" })).toBe("hidden");
+    expect(decide(readOnly, "crosspad_run", {})).toBe("hidden");
   });
 
-  it.each([
-    ["binary", { action: "list" as const, binary: "/bin/sh" }],
-    ["profile_dir", { action: "remove" as const, app_name: "x", profile_dir: "/etc", binary: process.execPath }],
-    ["path", { action: "install" as const, path: "/etc" }],
-    ["path", { action: "new" as const, app_name: "x", path: "/etc/x" }],
-  ])("refuses a %s outside the allowed paths", async (_name, args) => {
-    const run = async () => {
-      const own = scratch();
-      const binary = path.join(own, "CrossPad");
-      fs.writeFileSync(binary, "--install-app --remove-app --list-apps", { mode: 0o755 });
-      return runRuntimeApps({ binary, ...args } as Parameters<typeof runRuntimeApps>[0]);
-    };
-    // "new" looks for its template first, which this machine has not got.
-    if (args.action === "new") expect(await run()).toMatchObject({ error: { code: "NO_TEMPLATE" } });
-    else await expect(run()).rejects.toMatchObject({ code: "PATH_NOT_ALLOWED" });
+  it("takes a simulator by name only", () => {
+    for (const given of ["/bin/sh", "../CrossPad", "..\\x", "a/b"]) expect(() => resolveSimBinary(given)).toThrow(/not a simulator's name/);
+    expect(path.basename(resolveSimBinary("doom"))).toMatch(/^CrossPad-doom(\.exe)?$/);
   });
 
-  it.skipIf(!process.getuid)("refuses another user's file in an allowed place", () => {
-    const file = path.join(scratch(), "CrossPad");
-    fs.writeFileSync(file, "x");
-    expect(assertOwnPath("binary", file)).toBe(fs.realpathSync(file));
-    expect(() => assertOwnPath("binary", file, process.env, process.getuid!() + 1)).toThrow(/belongs to another user/);
+  it.each([["/etc"], [path.join(os.tmpdir(), "crosspad-anyone", "app")]])("installs and creates nothing from %s", async (given) => {
+    await expect(runRuntimeApps({ action: "install", path: given })).rejects.toMatchObject({ code: "PATH_NOT_ALLOWED" });
   });
 
-  it.skipIf(!process.getuid)("keeps logs and screenshots in a directory of the user's own, mode 0700", async () => {
-    const { simWorkDir, CROSSPAD_PC_ROOT } = await import("../config.js");
-    expect(fs.existsSync(CROSSPAD_PC_ROOT)).toBe(false);
-    const dir = simWorkDir();
-    expect(dir.startsWith(os.tmpdir() + path.sep + "crosspad-mcp" + path.sep)).toBe(false);
+  it.skipIf(!process.getuid)("keeps instances, logs and screenshots in directories of the user's own, mode 0700", () => {
+    const dir = instanceProfile("policy-test");
+    expect(dir.startsWith(path.join(os.tmpdir(), "crosspad-mcp") + path.sep)).toBe(false);
     expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
-    expect(() => simWorkDir(process.getuid!() + 1)).toThrow(/not a directory of this user's/);
+    expect(() => privateDir("sim", process.getuid!() + 1)).toThrow(/not a directory of this user's/);
+    expect(() => instanceProfile("../escape")).toThrow(/not an instance name/);
   });
 });

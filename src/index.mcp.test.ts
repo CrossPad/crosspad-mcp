@@ -1244,7 +1244,8 @@ describe("update notice over the wire", () => {
 describe("crosspad_run refuses what it may not start", () => {
   it.each([
     [{ binary: "/bin/sh" }],
-    [{ profile_dir: "/etc" }],
+    [{ binary: "../CrossPad" }],
+    [{ instance: "../x" }],
     [{ follow: "tcp:example.com:80" }],
   ])("%j", async (args) => {
     const { crosspadRun } = await import("./tools/build.js");
