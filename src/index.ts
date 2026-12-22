@@ -596,7 +596,7 @@ registerLegacy(
       resolution: z.string().regex(/^\d{3,4}x\d{3,4}$/).optional().describe("fullscreen: display size WxH (default 480x270, at least 320x240)."),
       follow: z.union([z.boolean(), z.string().min(1).max(100)
         .refine((s) => !s.startsWith("-") && (!s.startsWith("tcp:") || /^tcp:(127\.0\.0\.1|localhost):\d{1,5}$/.test(s)), "a MIDI port name or tcp:127.0.0.1:<port>")]).optional()
-        .describe("Show a connected CrossPad live instead of simulating one (--follow): true, or part of its MIDI port's name, or tcp:127.0.0.1:<port> (another simulator)."),
+        .describe("Show a connected CrossPad live instead of simulating one (--follow): true, or part of its MIDI port's name, or tcp:127.0.0.1:<port> (another simulator). It holds the board's MIDI port: claim the bench first on a shared board."),
       audio: z.enum(["on", "isolated", "off"]).optional().describe("CROSSPAD_AUDIO. isolated = real sound under suffixed device names."),
       instance: z.string().regex(/^[a-z0-9-]{1,32}$/).optional()
         .describe("Name of an isolated instance (implies isolated): reuse it to keep its settings and apps."),

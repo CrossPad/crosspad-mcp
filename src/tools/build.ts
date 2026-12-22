@@ -532,7 +532,7 @@ function exeOf(pid: number): string | null {
  */
 function isSimProcess(pid: number): boolean {
   const exe = exeOf(pid);
-  return exe !== null && /^CrossPad(-[\w.]+)?(\.exe)?$/i.test(path.basename(exe));
+  return exe !== null && /^CrossPad(-[\w.-]+)?(\.exe)?$/i.test(path.basename(exe));
 }
 
 /** Still the process we meant (a recycled PID has another exe, a zombie none). */

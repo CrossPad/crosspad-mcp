@@ -772,7 +772,7 @@ Launch the PC simulator in the background: the crosspad-pc build, else an instal
 | `view` | string | no | `window` | `window`, `lcd`, `fullscreen` | window = the device with its pads and knob; lcd = the panel alone (--lcd); fullscreen = the panel over the monitor, 16:9. |
 | `hires` | boolean | no | `false` | — | lcd\|fullscreen: draw at the window's own pixels (--hires). |
 | `resolution` | string | no | — | — | fullscreen: display size WxH (default 480x270, at least 320x240). |
-| `follow` | boolean \| string | no | — | — | Show a connected CrossPad live instead of simulating one (--follow): true, or part of its MIDI port's name, or tcp:127.0.0.1:&lt;port&gt; (another simulator). |
+| `follow` | boolean \| string | no | — | — | Show a connected CrossPad live instead of simulating one (--follow): true, or part of its MIDI port's name, or tcp:127.0.0.1:&lt;port&gt; (another simulator). It holds the board's MIDI port: claim the bench first on a shared board. |
 | `audio` | string | no | — | `on`, `isolated`, `off` | CROSSPAD_AUDIO. isolated = real sound under suffixed device names. |
 | `instance` | string | no | — | — | Name of an isolated instance (implies isolated): reuse it to keep its settings and apps. |
 | `fake_battery` | string | no | — | — | Power reading: ac, 57 (on battery) or 57+ (on mains). |
