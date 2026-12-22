@@ -301,6 +301,8 @@ const O_Run = {
   already_running: z.boolean().optional(),
   port: z.number().int().optional(),
   responsive: z.boolean().optional(),
+  instance: z.string().optional(),
+  profile_dir: z.string().optional(),
   log_path: z.string().optional(),
   log_tail: z.array(z.string()).optional(),
   ...ErrorField,
@@ -583,11 +585,27 @@ registerLegacy(
 registerLegacy(
   "crosspad_run",
   {
-    description: "[PC] Launch the built PC simulator (crosspad-pc) in the background. Returns pid, exe_path and port. Refuses to start a duplicate when one already answers on the control port; a second instance needs its own `port` (the simulator exits with code 3 when it cannot bind, and the reply carries its log tail). Fails if the binary is not built: call crosspad_build first. The simulator manipulates the desktop's audio sinks on start, so do not launch one beside a user's session without need.",
+    description: "[PC] Launch the PC simulator in the background: the crosspad-pc build, else an installed CrossPad (CROSSPAD_BIN picks another). Returns pid, exe_path and port; pass that port to the other sim tools. A plain start is the person's CrossPad: their profile, their sound. For testing use isolated=true. Refuses a duplicate on a taken port (a simulator that cannot bind exits with code 3, and the reply carries its log tail).",
     inputSchema: {
       platform: PlatformPcOnly,
+      isolated: z.boolean().default(false)
+        .describe("Run beside a person's CrossPad without disturbing it: free port, a profile of its own (instance in the reply), sound off, no MIDI, no serial port."),
+      view: z.enum(["window", "lcd", "fullscreen"]).default("window")
+        .describe("window = the device with its pads and knob; lcd = the panel alone (--lcd); fullscreen = the panel over the monitor, 16:9."),
+      hires: z.boolean().default(false).describe("lcd|fullscreen: draw at the window's own pixels (--hires)."),
+      resolution: z.string().regex(/^\d{3,4}x\d{3,4}$/).optional().describe("fullscreen: display size WxH (default 480x270, at least 320x240)."),
+      follow: z.union([z.boolean(), z.string().min(1).max(100)
+        .refine((s) => !s.startsWith("-") && (!s.startsWith("tcp:") || /^tcp:(127\.0\.0\.1|localhost):\d{1,5}$/.test(s)), "a MIDI port name or tcp:127.0.0.1:<port>")]).optional()
+        .describe("Show a connected CrossPad live instead of simulating one (--follow): true, or part of its MIDI port's name, or tcp:127.0.0.1:<port> (another simulator). It holds the board's MIDI port: claim the bench first on a shared board."),
+      audio: z.enum(["on", "isolated", "off"]).optional().describe("CROSSPAD_AUDIO. isolated = real sound under suffixed device names."),
+      instance: z.string().regex(/^[a-z0-9-]{1,32}$/).optional()
+        .describe("Name of an isolated instance (implies isolated): reuse it to keep its settings and apps."),
+      fake_battery: z.string().regex(/^(ac|\d{1,3}\+?)$/).optional().describe("Power reading: ac, 57 (on battery) or 57+ (on mains)."),
+      headless: z.boolean().default(false).describe("No window on the desktop; screenshots still work."),
+      binary: z.string().regex(/^[a-z0-9_-]{1,32}$/).optional()
+        .describe("Which simulator: build (crosspad-pc's bin/CrossPad), installed, or <name> = bin/CrossPad-<name> there (a kit, a copy kept from before a change)."),
       force: z.boolean().default(false)
-        .describe("Spawn even if something already answers on the port. Only useful together with a different `port`. Default: false."),
+        .describe("Spawn even if something already answers on the port. Only useful together with a different `port`."),
       port: SimPort,
       no_midi: z.boolean().default(false)
         .describe("Open no MIDI port (CROSSPAD_NO_MIDI=1). A scripted run should, or it can play a real CrossPad on USB."),
@@ -595,13 +613,16 @@ registerLegacy(
     outputSchema: O_Run,
     annotations: ANN_SIDE_EFFECT,
   },
-  async ({ force, port, no_midi }) => {
-    const result = await crosspadRun({ force, port, noMidi: no_midi });
+  async ({ force, port, no_midi, isolated, view, hires, resolution, follow, audio, instance, fake_battery, headless, binary }) => {
+    const result = await crosspadRun({
+      force, port, noMidi: no_midi, isolated, view, hires, resolution, follow: follow || undefined,
+      audio, instance, fakeBattery: fake_battery, headless, binary,
+    });
     if (result.already_running) {
       return err(result.error ?? "Simulator already running.", { exe_path: result.exe_path, already_running: true });
     }
     if (result.pid === null) {
-      return err(`Binary not found: ${result.exe_path}. Run crosspad_build first.`, { exe_path: result.exe_path });
+      return err(result.error ?? `Binary not found: ${result.exe_path}. Run crosspad_build first.`, { exe_path: result.exe_path });
     }
     if (result.responsive === false) {
       const why = result.error ?? `TCP control port did not respond within 3s. Process may have crashed during startup.`;
@@ -619,7 +640,7 @@ registerLegacy(
       );
     }
     return withSimLog(
-      ok({ pid: result.pid, exe_path: result.exe_path, port: result.port, responsive: result.responsive, log_path: result.log_path }),
+      ok({ pid: result.pid, exe_path: result.exe_path, port: result.port, responsive: result.responsive, instance: result.instance, profile_dir: result.profile_dir, log_path: result.log_path }),
       result.log_path,
     );
   }
@@ -1053,14 +1074,14 @@ registerLegacy(
 registerLegacy(
   "crosspad_screenshot",
   {
-    description: "[PC sim] Screenshot of the running PC simulator as a PNG, of the whole window or the 320x240 LCD, saved to disk or returned inline as an image block. By default it is saved under <crosspad-pc>/screenshots/ and the reply carries metadata and file_path; set `return_inline` to get the image block instead. The reply carries `lcd_origin` [x, y] and `scale`, where the 320x240 panel sits in the image: a pixel (px, py) of a region='full' capture is LCD coordinate ((px - x) / scale, (py - y) / scale), what crosspad_input action=click takes by default; a region='lcd' capture is already in LCD space (origin [0, 0]).",
+    description: "[PC sim] Screenshot of the running PC simulator as a PNG: the whole window or the LCD panel, saved to disk or returned inline. The panel is 320x240 in the device window and with --lcd, larger with --fullscreen/--hires. By default it is saved under <crosspad-pc>/screenshots/ and the reply carries metadata and file_path; set `return_inline` to get the image block instead. The reply carries `lcd_origin` [x, y] and `scale`, where the panel sits in the image: a pixel (px, py) is LCD coordinate ((px - x) / scale, (py - y) / scale), what crosspad_input action=click takes by default (a region='lcd' capture has origin [0, 0]).",
     inputSchema: {
       filename: z.string().optional()
         .describe("Custom filename (saved under <crosspad-pc>/screenshots/). Default: screenshot_<timestamp>.png. Ignored when return_inline=true."),
       return_inline: z.boolean().default(false)
         .describe("false (default) = save to disk and return file_path. true = return the PNG as an image block you can see, with the metadata as compact JSON beside it; no file is written."),
       region: z.enum(["full", "lcd"]).default("full")
-        .describe("'full' (default) = the whole emulator window. 'lcd' = only the 320x240 screen, cropped by this server (the simulator's own lcd crop is 18 px stale)."),
+        .describe("'full' (default) = the whole window. 'lcd' = only the panel."),
       port: SimPort,
     },
     outputSchema: O_Screenshot,
@@ -1108,22 +1129,23 @@ registerLegacy(
 registerLegacy(
   "crosspad_input",
   {
-    description: "[PC sim] Send one input event to the running PC simulator (crosspad_run first): pad_press / pad_release, encoder_rotate / encoder_press / encoder_release, click, drag, key. `action` picks the event; fields it does not use are ignored. x, y (click) and x1..y2 (drag) are in LCD space by default (the 320x240 panel, as in a region='lcd' screenshot and the ENC_GROUP labels); space='window' means pixels of a region='full' capture. A click's reply reports where it landed in both spaces (`window`, `lcd`, `in_lcd`) and `hit`, the LVGL object class and LCD-space rect the press is delivered to (null = nothing under the pointer), so a click on empty background is not mistaken for one on a widget. A drag's reply comes at once, before the drag finishes (it takes ms + rest_ms); swipes (the top bar, the drawer) are drags, read the result with crosspad_stats view=top_bar.",
+    description: "[PC sim] Send one input event to the running PC simulator: pads, encoder, power button, pointer or key. Actions: pad_press / pad_release, encoder_rotate / encoder_press / encoder_release, power_click / power_hold, click, drag, key. `action` picks the event; fields it does not use are ignored. x, y (click) and x1..y2 (drag) are in LCD space by default (the panel's pixels, as crosspad_ui action=tree and a region='lcd' screenshot of an unzoomed window give them); space='window' means pixels of a region='full' capture. A click's reply reports where it landed in both spaces (`window`, `lcd`, `in_lcd`) and `hit`, the LVGL object class and LCD-space rect the press is delivered to (null = nothing under the pointer), so a click on empty background is not mistaken for one on a widget. A drag's reply comes at once, before the drag finishes (it takes ms + rest_ms); swipes (the top bar, the drawer) are drags, read the result with crosspad_stats view=top_bar.",
     inputSchema: {
       action: z.enum([
         "pad_press", "pad_release",
         "encoder_rotate", "encoder_press", "encoder_release",
+        "power_click", "power_hold",
         "click", "drag", "key",
-      ]).describe("Which input event to dispatch. Required params — pad_press: pad (velocity?); pad_release: pad; encoder_rotate: delta; encoder_press/encoder_release: (none); click: x,y; drag: x1,y1,x2,y2; key: keycode."),
+      ]).describe("Which input event to dispatch. Required params — pad_press: pad (velocity?); pad_release: pad; encoder_rotate: delta; encoder_press: (hold_ms: hold that long, then release; without it the button stays down); encoder_release, power_click (back), power_hold (the drawer): (none); click: x,y; drag: x1,y1,x2,y2; key: keycode."),
       pad: PadIndex.optional().describe("Required for action=pad_press|pad_release. Pad index 0-15."),
       velocity: Velocity.optional().describe("Optional for action=pad_press (default 127). Ignored for other actions."),
-      delta: z.number().int().optional().describe("Required for action=encoder_rotate. Positive=CW, negative=CCW. Typical range -10..10."),
+      delta: z.number().int().optional().describe("Required for action=encoder_rotate. Positive=CW (the focus moves on), negative=CCW. Typical range -10..10."),
       x: z.number().int().min(0).optional().describe("Required for action=click. X coordinate (0 = left) in `space`."),
       y: z.number().int().min(0).optional().describe("Required for action=click. Y coordinate (0 = top) in `space`."),
       space: z.enum(["lcd", "window"]).default("lcd")
-        .describe("For action=click: which space x,y are in. 'lcd' (default) = the 320x240 panel, as in a region='lcd' screenshot. 'window' = the whole emulator window, as in a region='full' screenshot."),
-      hold_ms: z.number().int().min(0).max(5000).default(120)
-        .describe("For action=click: how long the button stays down. The simulator polls the pointer every ~30 ms, so 0 (press and release in one tick) is usually not seen as a click at all."),
+        .describe("For action=click: which space x,y are in. 'lcd' (default) = the panel, as in a region='lcd' screenshot. 'window' = the whole emulator window, as in a region='full' screenshot."),
+      hold_ms: z.number().int().min(0).max(5000).optional()
+        .describe("click: how long the button stays down (default 120; the simulator polls every ~30 ms, so 0 is usually not seen). encoder_press: hold the knob this long, then release (500+ is a long press)."),
       x1: z.number().int().min(0).optional().describe("Required for action=drag. Start X in `space`."),
       y1: z.number().int().min(0).optional().describe("Required for action=drag. Start Y in `space`."),
       x2: z.number().int().min(0).optional().describe("Required for action=drag. End X in `space`."),
@@ -1172,6 +1194,8 @@ registerLegacy(
         ? { action, x1: x1!, y1: y1!, x2: x2!, y2: y2!, space, ms, steps, rest_ms }
         : action === "key"
         ? { action, keycode: keycode! }
+        : action === "encoder_press"
+        ? { action, hold_ms }
         : { action };
     return jsonResponse((await crosspadInput(params, port)));
   }

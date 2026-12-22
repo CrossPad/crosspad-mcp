@@ -20,7 +20,7 @@ vi.mock("./utils/remote-client.js", async (orig) => {
     ...real,
     isSimulatorRunning: vi.fn(async () => fakeSim.png !== null),
     sendRemoteCommand: vi.fn(async () =>
-      fakeSim.png ? { ok: true, width: 490, height: 714, data: fakeSim.png } : { ok: false, error: "simulator not running (no simulator in tests)" }),
+      fakeSim.png ? { ok: true, width: 800, height: 942, data: fakeSim.png, lcd_origin: [260, 155], lcd_size: [320, 240], scale: 1 } : { ok: false, error: "simulator not running (no simulator in tests)" }),
   };
 });
 
@@ -316,8 +316,8 @@ describe("instructions and descriptions fit the clients", () => {
 
   it("an inline screenshot is an image block, never base64 in text", async () => {
     const { encodePng } = await import("./utils/png.js");
-    const data = Buffer.alloc(490 * 714 * 3, 7);
-    fakeSim.png = encodePng({ width: 490, height: 714, data }).toString("base64");
+    const data = Buffer.alloc(800 * 942 * 3, 7);
+    fakeSim.png = encodePng({ width: 800, height: 942, data }).toString("base64");
     try {
       const res = await client.callTool({ name: "crosspad_screenshot", arguments: { return_inline: true, region: "lcd" } }) as any;
       expect(res.content[0]).toMatchObject({ type: "image", mimeType: "image/png" });
@@ -994,7 +994,7 @@ describe("sim toolset input schemas", () => {
     const props = (await schemaOf("crosspad_input")).properties;
     expect(props.space.enum).toEqual(["lcd", "window"]);
     expect(props.space.default).toBe("lcd");
-    expect(props.hold_ms.default).toBe(120);
+    expect(props.hold_ms.default).toBeUndefined();   // 120 for a click; encoder_press releases only when given one
   });
 });
 
@@ -1238,5 +1238,20 @@ describe("update notice over the wire", () => {
     const d = await callTool(createServer(shared), "crosspad_doctor", {});
     expect(d.structuredContent.update).toEqual(UPDATE);
     expect(d.structuredContent.notice).toBeUndefined();
+  });
+});
+
+describe("crosspad_run refuses what it may not start", () => {
+  it.each([
+    [{ binary: "/bin/sh" }],
+    [{ binary: "../CrossPad" }],
+    [{ instance: "../x" }],
+    [{ follow: "tcp:example.com:80" }],
+  ])("%j", async (args) => {
+    const { crosspadRun } = await import("./tools/build.js");
+    vi.mocked(crosspadRun).mockClear();
+    const res = await client.callTool({ name: "crosspad_run", arguments: args }) as any;
+    expect(res.isError).toBe(true);
+    expect(vi.mocked(crosspadRun)).not.toHaveBeenCalled();
   });
 });

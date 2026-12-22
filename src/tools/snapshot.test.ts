@@ -92,7 +92,7 @@ describe("crosspad_snapshot sim", () => {
     vi.mocked(sendRemoteCommand).mockResolvedValue({ ok: true, ...SIM_STATS });
     const t = mk({});
     const res = await t.call({ target: "sim" });
-    expect(vi.mocked(sendRemoteCommand)).toHaveBeenCalledWith({ cmd: "stats" });
+    expect(vi.mocked(sendRemoteCommand)).toHaveBeenCalledWith({ cmd: "stats" }, { port: undefined });
     expect(String(res.structuredContent.snapshot_id)).toMatch(/^snap_sim_\d+$/);
     expect(res.structuredContent.device).toBe("sim");
     expect(res.structuredContent.ui).toBeNull();

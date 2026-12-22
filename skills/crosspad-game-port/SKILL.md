@@ -111,8 +111,7 @@ README.md              controls, data on the card, layout, licences
   (PSRAM on the board), never `lv_malloc` (LVGL's heap is 1 MB on the PC).
   Size everything from what the app gets (`lv_obj_update_layout(parent);
   lv_obj_get_content_height(parent)`, never a constant): a kit without a top
-  bar gets the whole panel (240 on the board; the simulator's bezel may take
-  a few lines).
+  bar gets the whole panel, 240 lines.
 - **Pads**: `IPadLogicHandler` -- index 0 = bottom left ("PAD 1"), 15 = top
   right ("PAD 16"). Press/release into a FreeRTOS queue the game task drains.
   Colour the pads by role in `onActivate` and on press/release
@@ -250,8 +249,7 @@ text.
 To *play* (a level change, a melody to its end), drive the game from a
 Python script that imports `sim_drive` (see its docstring): a control round
 trip takes ~11 ms and an LCD screenshot ~25 ms, so a loop can find the ball
-or the tile with PIL (the app's area is 316x236 from (2,2) of the 320x240
-shot) or read the LEDs, and answer with `encoder_rotate`/`pad_press` -- and
+or the tile with PIL (the shot is the 320x240 panel) or read the LEDs, and answer with `encoder_rotate`/`pad_press` -- and
 watch the log lines of 3. Check a menu's selection (shot or log) before
 each click: `enc +1` goes UP a list.
 

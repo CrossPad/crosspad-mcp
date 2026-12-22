@@ -540,3 +540,28 @@ describe("crosspadBuild configure line", () => {
     }
   });
 });
+
+describe("crosspadRun options", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("isolated: own port and profile, no sound, no MIDI, the view's flags", async () => {
+    vi.spyOn(fs, "existsSync").mockReturnValue(true);
+    let spawned: { args: string[]; env: NodeJS.ProcessEnv } | undefined;
+    vi.spyOn(exec, "spawnDetached").mockImplementation(((_e: string, args: string[], _c: string, _l: string, env: NodeJS.ProcessEnv) => {
+      spawned = { args, env };
+      return 4244;
+    }) as never);
+    vi.spyOn(remote, "closeSimConnection").mockImplementation(() => {});
+    let calls = 0;
+    vi.spyOn(remote, "isSimulatorRunning").mockImplementation(async () => ++calls > 1);
+
+    const r = await crosspadRun({ instance: "tour-1", view: "fullscreen", hires: true, fakeBattery: "57+" });
+
+    expect(spawned!.args).toEqual(["--fullscreen", "--hires"]);
+    expect(spawned!.env).toMatchObject({ CROSSPAD_AUDIO: "off", CROSSPAD_NO_MIDI: "1", CROSSPAD_FAKE_BATTERY: "57+", CROSSPAD_PROFILE_DIR: r.profile_dir });
+    expect(r.instance).toBe("tour-1");
+    expect(path.basename(r.profile_dir!)).toBe("tour-1");
+    expect(r.port).not.toBe(19840);
+    expect(JSON.parse(fs.readFileSync(path.join(r.profile_dir!, "preferences.json"), "utf-8"))).toEqual({ "cfg_system/usb_autoconn": 0 });
+  }, 10000);
+});

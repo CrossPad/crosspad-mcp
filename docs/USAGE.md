@@ -51,7 +51,7 @@ left out is a protocol error.
 |---|---|---|---|
 | [`crosspad_cdc`](TOOLS.md#crosspad_cdc) | ESP HW | by action | Send typed CDC control verbs (main/hil_control.cpp) to a CrossPad through the crosspad-hil daemon and return the parsed replies. |
 | [`crosspad_console`](TOOLS.md#crosspad_console) | ESP HW | by action | Read the STM32-bridge console of a CrossPad (boot log, panics, PerfMon) through the crosspad-hil daemon. |
-| [`crosspad_ui`](TOOLS.md#crosspad_ui) | ESP HW | stimulus | Drive the CrossPad's on-screen UI by snapshot refs and, by default, return a fresh snapshot after each action. |
+| [`crosspad_ui`](TOOLS.md#crosspad_ui) | ESP HW \| PC sim | stimulus | Drive the on-screen UI of the board (target=device) or the simulator (target=sim) by snapshot refs and, by default, return a fresh snapshot after each action. |
 | [`crosspad_midi`](TOOLS.md#crosspad_midi) | PC sim \| ESP HW | stimulus | Send MIDI to a CrossPad board (target='device', through the crosspad-hil daemon) or to the running PC simulator (target='sim', over its TCP remote control). |
 | [`crosspad_usb_mode`](TOOLS.md#crosspad_usb_mode) | ESP HW | by action | Read or switch the CrossPad's USB profile through the crosspad-hil daemon. |
 | [`crosspad_audio_route`](TOOLS.md#crosspad_audio_route) | ESP HW | by action | Read or set the runtime audio routing of a CrossPad (the ES8388 codecs' ADC inputs, DAC outputs, volumes and mutes) over USB MIDI SysEx. |
@@ -69,11 +69,11 @@ left out is a protocol error.
 ### `sim`
 | Tool | Needs | Tier | What it does |
 |---|---|---|---|
-| [`crosspad_run`](TOOLS.md#crosspad_run) | PC | stimulus | Launch the built PC simulator (crosspad-pc) in the background. |
+| [`crosspad_run`](TOOLS.md#crosspad_run) | PC | stimulus | Launch the PC simulator in the background: the crosspad-pc build, else an installed CrossPad (CROSSPAD_BIN picks another). |
 | [`crosspad_kill`](TOOLS.md#crosspad_kill) | PC sim | stimulus | Stop one PC simulator: the process listening on the control port (`port`, default 19840 / CROSSPAD_REMOTE_PORT) or the exact `pid`. |
 | [`crosspad_check`](TOOLS.md#crosspad_check) | PC | read | Check whether the PC simulator build is current: detects a stale exe, new sources missing from the build system and dirty submodules. |
-| [`crosspad_screenshot`](TOOLS.md#crosspad_screenshot) | PC sim | read | Screenshot of the running PC simulator as a PNG, of the whole window or the 320x240 LCD, saved to disk or returned inline as an image block. |
-| [`crosspad_input`](TOOLS.md#crosspad_input) | PC sim | stimulus | Send one input event to the running PC simulator (crosspad_run first): pad_press / pad_release, encoder_rotate / encoder_press / encoder_release, click, drag, key. |
+| [`crosspad_screenshot`](TOOLS.md#crosspad_screenshot) | PC sim | read | Screenshot of the running PC simulator as a PNG: the whole window or the LCD panel, saved to disk or returned inline. |
+| [`crosspad_input`](TOOLS.md#crosspad_input) | PC sim | stimulus | Send one input event to the running PC simulator: pads, encoder, power button, pointer or key. |
 | [`crosspad_stats`](TOOLS.md#crosspad_stats) | PC sim | read | Read runtime state from the running PC simulator: pad state, capabilities, heap, apps and active pad logic (view='stats', default), or the top bar (view='top_bar'). |
 | [`crosspad_settings_get`](TOOLS.md#crosspad_settings_get) | PC sim | read | Read settings from the running PC simulator (all, or one category). |
 | [`crosspad_settings_set`](TOOLS.md#crosspad_settings_set) | PC sim | mutate-host | Write one setting on the running PC simulator by key and return the key and the value it now holds. |
@@ -102,7 +102,7 @@ left out is a protocol error.
 ### `apps`
 | Tool | Needs | Tier | What it does |
 |---|---|---|---|
-| [`crosspad_apps`](TOOLS.md#crosspad_apps) | — | by action | Manage CrossPad apps from the crosspad-apps registry (git submodules under components/). |
+| [`crosspad_apps`](TOOLS.md#crosspad_apps) | — | by action | Manage CrossPad apps: the crosspad-apps registry (git submodules), and a desktop CrossPad's runtime apps (platform=runtime). |
 | [`crosspad_apps_list`](TOOLS.md#crosspad_apps_list) | — | read | List apps from the crosspad-apps registry with their installation status across all detected platform repos. |
 | [`crosspad_apps_install`](TOOLS.md#crosspad_apps_install) | — | mutate-host | Install an app from the crosspad-apps registry as a git submodule. |
 | [`crosspad_apps_remove`](TOOLS.md#crosspad_apps_remove) | — | mutate-host | Remove an installed app submodule from a platform repo and return the app manager's output, with a reminder to fullclean before the next build. |
@@ -238,6 +238,7 @@ is not on disk has none.
 | `IDF_PATH` | `~/esp/esp-idf` if present | ESP-IDF SDK |
 | `VCPKG_ROOT`, `VCVARSALL` | `~/vcpkg` (`C:/vcpkg`), VS 2022 Community's `vcvarsall.bat` | PC build dependencies; `VCVARSALL` on Windows only |
 | `CROSSPAD_CLANGD`, `STM32_PROG` | on `PATH` | clangd for `crosspad_symbol`; `STM32_Programmer_CLI` for STM flashing (config `stm_programmer_cli` wins) |
+| `CROSSPAD_BIN` | the build in `CROSSPAD_PC_ROOT`, else an installed CrossPad | The simulator `crosspad_run` and the runtime app actions start |
 | `CROSSPAD_REMOTE_HOST`, `CROSSPAD_REMOTE_PORT` | `127.0.0.1`, `19840` | The simulator's control port |
 | `CROSSPAD_TOOLSETS` | every toolset | As `--toolsets` |
 | `CROSSPAD_MCP_POLICY`, `CROSSPAD_MCP_POLICY_FILE` | unset, `~/.config/crosspad-mcp/policy.json` | Policy mode (only stricter) and file ([Confirmation](#confirmation)) |

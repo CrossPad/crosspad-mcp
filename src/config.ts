@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
+import { userConfigPath } from "./utils/userConfig.js";
 
 export const IS_WINDOWS = process.platform === "win32";
 export const IS_MAC = process.platform === "darwin";
@@ -123,6 +124,61 @@ export const BUILD_DIR = path.join(CROSSPAD_PC_ROOT, "build");
 
 const EXE_EXT = IS_WINDOWS ? ".exe" : "";
 export const BIN_EXE = path.join(CROSSPAD_PC_ROOT, "bin", `CrossPad${EXE_EXT}`);
+
+/** Where crosspad-pc's installers put CrossPad. */
+export function installedSimPaths(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  if (platform === "darwin") {
+    return ["/Applications", path.join(os.homedir(), "Applications")].map((d) => `${d}/CrossPad.app/Contents/MacOS/CrossPad`);
+  }
+  if (platform === "win32") {
+    return env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, "Programs", "CrossPad", "CrossPad.exe")] : [];
+  }
+  return ["/usr/bin/CrossPad"];
+}
+
+/** A simulator the server finds itself, by name: never a path from a caller. */
+export const SIM_NAME = /^[a-z0-9_-]{1,32}$/;
+
+/**
+ * "build" is the checkout's bin/CrossPad, "installed" an installed copy, another
+ * name bin/CrossPad-<name> there (a firmware kit, a copy kept from before a
+ * change). Without a name: CROSSPAD_BIN, the build, an installed one.
+ */
+export function resolveSimBinary(name?: string): string {
+  const installed = () => installedSimPaths().find((p) => fs.existsSync(p));
+  if (name === undefined) return process.env.CROSSPAD_BIN || (fs.existsSync(BIN_EXE) ? BIN_EXE : installed() ?? BIN_EXE);
+  if (!SIM_NAME.test(name)) throw new Error(`not a simulator's name: ${name}`);
+  if (name === "build") return BIN_EXE;
+  if (name === "installed") return installed() ?? installedSimPaths()[0] ?? BIN_EXE;
+  return path.join(CROSSPAD_PC_ROOT, "bin", `CrossPad-${name}${EXE_EXT}`);
+}
+
+/**
+ * A directory of this user's alone beside the server's config: a name under the
+ * temp dir could be prepared by somebody else.
+ */
+export function privateDir(name: string, uid: number | undefined = process.getuid?.()): string {
+  const dir = path.join(path.dirname(userConfigPath()), name);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = fs.lstatSync(dir);
+  if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) throw new Error(`${dir} is not a directory of this user's`);
+  fs.chmodSync(dir, 0o700);
+  return dir;
+}
+
+/** The profile of a test instance (CROSSPAD_PROFILE_DIR), by its name. */
+export function instanceProfile(name: string): string {
+  if (!/^[a-z0-9-]{1,32}$/.test(name)) throw new Error(`not an instance name: ${name}`);
+  return privateDir(path.join("instances", name));
+}
+
+/** Where the simulator's logs and screenshots go: the checkout, or with an installed build only a private directory. */
+export function simWorkDir(): string {
+  return fs.existsSync(CROSSPAD_PC_ROOT) ? CROSSPAD_PC_ROOT : privateDir("sim");
+}
 
 // ═══════════════════════════════════════════════════════════════════════
 // REPOS — dynamic discovery from per-repo paths, cached

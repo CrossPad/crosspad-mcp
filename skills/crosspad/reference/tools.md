@@ -17,7 +17,8 @@ valid call: [the per-tool reference](../../../docs/TOOLS.md). This page only rou
 | State of the board at a glance | `crosspad_snapshot` | `crosspad_cdc` for one command, `crosspad_ui` to drive the screen |
 | Boot log, panic | `crosspad_console` | `crosspad_diagnose_crash` |
 | Does it sound right? | `crosspad_stimulus` / `crosspad_capture` | `crosspad_analyze` |
-| Simulator | `crosspad_check` → `crosspad_build platform=pc` → `crosspad_run` | `crosspad_screenshot`, `crosspad_input`, `crosspad_stats`; `crosspad_kill` when done |
+| Simulator | `crosspad_check` → `crosspad_build platform=pc` → `crosspad_run isolated=true` | `crosspad_ui target=sim`, `crosspad_screenshot`, `crosspad_input`, `crosspad_stats`; `crosspad_kill port=` when done |
+| A desktop CrossPad app without a build | `crosspad_apps platform=runtime action=new` | `action=install\|list\|remove` ([walkthrough](role-user.md)) |
 | Unit tests (crosspad-pc) | `crosspad_test_run` | |
 | Where is it in the code? | `crosspad_search_symbols`, `crosspad_docs_search` | `crosspad_symbol` (clangd), `crosspad_architecture` |
 | Repos and submodules | `crosspad_repo_status`, `crosspad_repo_diff` | `crosspad_submodule_update`, `crosspad_commit` (never pushes) |

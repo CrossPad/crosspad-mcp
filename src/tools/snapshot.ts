@@ -1,7 +1,6 @@
 // src/tools/snapshot.ts — crosspad_snapshot: one call, ~300 tokens, what the device
 // (or the sim) is doing right now. Device → daemon snapshot.take; sim → the
-// remote `stats` command mapped onto the same Snapshot shape (ui is null there
-// until the sim grows ENC_GROUP — spec §11).
+// remote `stats` command mapped onto the same Snapshot shape, its ui from enc_group.
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
 import { SnapshotSchema, type Snapshot } from "../hil/schemas.js";
@@ -10,6 +9,7 @@ import { decide } from "../policy/policy.js";
 import { annotationsFor, tierOf } from "../policy/tiers.js";
 import { jsonResponse, toolError, type ToolResult, ErrorSchema } from "../tool-result.js";
 import { sendRemoteCommand, isSimulatorRunning } from "../utils/remote-client.js";
+import { simUiSection } from "./sim-ui.js";
 
 export const TOOL_NAME = "crosspad_snapshot";
 /** Spec §3.7: snap_* — last 20 kept; unknown diff_from → full snapshot. */
@@ -115,13 +115,13 @@ export async function takeDeviceSnapshot(
   return snap;
 }
 
-export async function takeSimSnapshot(ctx: ToolContext, diffFrom: string | undefined): Promise<Snapshot> {
-  if (!(await isSimulatorRunning())) {
+export async function takeSimSnapshot(ctx: ToolContext, diffFrom: string | undefined, port?: number): Promise<Snapshot> {
+  if (!(await isSimulatorRunning(port))) {
     const e = new Error("Simulator is not running. Use crosspad_run to start it.") as Error & { code: string };
     e.code = "SIM_NOT_RUNNING";
     throw e;
   }
-  const resp = await sendRemoteCommand({ cmd: "stats" });
+  const resp = await sendRemoteCommand({ cmd: "stats" }, { port });
   if (!resp.ok) {
     const e = new Error((resp.error as string) || "stats failed") as Error & { code: string };
     e.code = "SIM_STATS_FAILED";
@@ -130,6 +130,9 @@ export async function takeSimSnapshot(ctx: ToolContext, diffFrom: string | undef
   const { ok: _ok, ...stats } = resp;
   simSeq += 1;
   const snap = simStatsToSnapshot(stats, `snap_sim_${simSeq}`);
+  snap.ui = await simUiSection(port);
+  // The pad logic's name is not the app's: the screen says which app is in front.
+  if (snap.ui) snap.apps = { ...snap.apps, running: snap.ui.app };
   const previous = diffFrom ? snapshots.get(diffFrom) : undefined;
   if (previous) snap.changed = changedKeys(previous, snap);
   snapshots.put(snap);
@@ -140,7 +143,8 @@ export async function takeSimSnapshot(ctx: ToolContext, diffFrom: string | undef
 export const SnapshotInputShape = {
   target: z.enum(["device", "sim"]).default("device").describe(
     "Defaults to the attached board — the common case, and a snapshot with no arguments should not be a validation error. " +
-    "device = a connected CrossPad via the daemon; sim = the running PC simulator (ui is null there)"),
+    "device = a connected CrossPad via the daemon; sim = the running PC simulator"),
+  port: z.number().int().min(1).max(65535).optional().describe("sim: control port (default CROSSPAD_REMOTE_PORT or 19840)"),
   device: z.string().min(1).optional().describe("Device id or port; omit when exactly one CrossPad is connected. Ignored for sim."),
   include: z.array(z.enum(INCLUDE_KEYS)).optional().describe("Sections to fill (default all). Fewer sections = fewer CDC round-trips."),
   diff_from: z.string().regex(/^snap_/).optional().describe("Earlier snapshot_id; result.changed lists the top-level keys that differ. Unknown id → full snapshot."),
@@ -172,7 +176,7 @@ export function registerSnapshotTool(server: McpServer, ctx: ToolContext): Regis
   return server.registerTool(
     TOOL_NAME,
     {
-      description: "[ESP HW | PC sim] One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory (mem), BLE (ble) and console counters. The apps field is {running, available}; ui is {focus {ref,label}, group [{ref,label}], drawer, theme, app}. Refs `e<i>` are ENC_GROUP indices for crosspad_ui focus; any UI action invalidates them and the next snapshot re-mints them. diff_from=<snapshot_id> adds `changed`. target=sim maps the simulator's stats onto the same shape (ui is null).",
+      description: "[ESP HW | PC sim] One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory (mem), BLE (ble) and console counters. The apps field is {running, available}; ui is {focus {ref,label}, group [{ref,label}], drawer, theme, app}. Refs `e<i>` are ENC_GROUP indices for crosspad_ui focus; any UI action invalidates them and the next snapshot re-mints them. diff_from=<snapshot_id> adds `changed`. target=sim maps the simulator onto the same shape.",
       inputSchema: SnapshotInputShape,
       outputSchema: O_Snapshot,
       annotations: annotationsFor(tierOf(TOOL_NAME, {})),
@@ -191,7 +195,7 @@ export function registerSnapshotTool(server: McpServer, ctx: ToolContext): Regis
       }
       try {
         const snap = args.target === "sim"
-          ? await takeSimSnapshot(ctx, args.diff_from)
+          ? await takeSimSnapshot(ctx, args.diff_from, args.port)
           : await takeDeviceSnapshot(ctx, args.device, args.include, args.diff_from, extra.mcpReq.signal);
         return jsonResponse({ success: true, ...snap });
       } catch (e) {

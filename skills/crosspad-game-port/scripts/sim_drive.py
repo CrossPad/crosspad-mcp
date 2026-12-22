@@ -17,8 +17,7 @@ Commands:
   leds                                  the 16 pads' LED colours (index 0 = bottom left), as a 4x4 grid
   pkg EXE                               make_fw_package.py onto THIS card (never the user's)
   shot NAME [--full]                    screenshot (LCD, or the whole window) -> shots/NAME.png
-                                        (the LCD shot is 320x240; in the simulator the app's area
-                                        is 316x236 from (2,2), inside the panel's bezel)
+                                        (the LCD shot is 320x240, as on the board)
   snap NAME                             shot NAME plus shots/NAME.leds (the pads' colours, same moment)
   pad N [--hold S]                      press and release pad N (0 = bottom left)
   press N | release N                   pad down / up
@@ -39,6 +38,7 @@ import sim_drive as sd; sd.cmd(cmd="encoder_rotate", delta=1); sd.shot_png("x")
 -> path of the LCD PNG (~20 ms), readable with PIL to find what is on screen.
 """
 import argparse
+import base64
 import json
 import os
 import shutil
@@ -54,8 +54,9 @@ PC = Path(os.environ.get("SIM_PC", ".")).resolve()
 
 
 def env():
+    # isolated: the game's sound, under its own device names; CROSSPAD_AUDIO=off in the environment silences it.
     return dict(os.environ, CROSSPAD_PROFILE_DIR=str(SIM_DIR / "profile"), CROSSPAD_REMOTE_PORT=str(PORT),
-                CROSSPAD_NO_MIDI="1")
+                CROSSPAD_NO_MIDI="1", CROSSPAD_AUDIO=os.environ.get("CROSSPAD_AUDIO", "isolated"))
 
 
 def port_up():
@@ -111,11 +112,12 @@ def leds_grid(colors):
 
 def shot_png(name, full=False):
     """A screenshot; returns its path (None when the simulator did not answer)."""
+    r = cmd(cmd="screenshot") if full else cmd(cmd="screenshot", region="lcd")
+    if not r or "data" not in r:
+        return None
     path = SIM_DIR / "shots" / f"{name}.png"
-    kw = {"cmd": "screenshot", "file": str(path)}
-    if not full:
-        kw["region"] = "lcd"
-    return path if cmd(**kw) else None
+    path.write_bytes(base64.b64decode(r["data"]))
+    return path
 
 
 def out(r):
@@ -153,7 +155,8 @@ def main():
         (SIM_DIR / "card").mkdir(parents=True, exist_ok=True)
         (SIM_DIR / "shots").mkdir(parents=True, exist_ok=True)
         prefs = SIM_DIR / "profile" / "device_preferences.json"
-        prefs.write_text(json.dumps({"sdcard_path": str(SIM_DIR / "card")}) + "\n")
+        prefs.write_text(json.dumps({"sdcard_path": str(SIM_DIR / "card"), "pw_takeover_default": False}) + "\n")
+        (SIM_DIR / "profile" / "preferences.json").write_text('{"cfg_system/usb_autoconn": 0}\n')
         if a.card_data:
             dst = SIM_DIR / "card" / "crosspad" / (a.game or Path(a.card_data).name)
             dst.mkdir(parents=True, exist_ok=True)
@@ -181,7 +184,7 @@ def main():
         c = leds()
         print(leds_grid(c) if c else "no answer")
     elif a.c == "snap":
-        out(cmd(cmd="screenshot", file=str(SIM_DIR / "shots" / f"{a.name}.png"), region="lcd"))
+        print(shot_png(a.name) or "no answer")
         c = leds()
         (SIM_DIR / "shots" / f"{a.name}.leds").write_text((leds_grid(c) if c else "no answer") + "\n")
     elif a.c == "pkg":
@@ -190,10 +193,7 @@ def main():
         subprocess.run([sys.executable, str(PC / "scripts" / "make_fw_package.py"), str(exe), "--card",
                         str(SIM_DIR / "card")], check=True)
     elif a.c == "shot":
-        kw = {"cmd": "screenshot", "file": str(SIM_DIR / "shots" / f"{a.name}.png")}
-        if not a.full:
-            kw["region"] = "lcd"
-        out(cmd(**kw))
+        print(shot_png(a.name, a.full) or "no answer")
     elif a.c == "pad":
         cmd(cmd="pad_press", pad=a.n)
         time.sleep(a.hold)

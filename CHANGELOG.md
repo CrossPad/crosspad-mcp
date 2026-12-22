@@ -6,6 +6,44 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
+### Security
+
+- `crosspad_screenshot` no longer asks the simulator to write the PNG to a path:
+  it takes the picture from the reply and writes the file itself (same
+  directory, name sanitising and result). The simulator's control port is open
+  to every local user, and its `screenshot` `file` option is being removed; this
+  version works with simulators before and after that.
+
+### Added
+
+- `crosspad_run`: `isolated`/`instance` (own port and profile, silent, beside a
+  person's CrossPad), `view`, `hires`, `resolution`, `follow`, `audio`,
+  `fake_battery`, `headless`, `binary` (by name), and installed CrossPad copies.
+- `crosspad_ui` and `crosspad_snapshot` work on the simulator (`target=sim`);
+  `crosspad_ui action=tree` lists the screen's widgets in LCD pixels.
+- `crosspad_input`: `power_click`, `power_hold`, `encoder_press` with `hold_ms`.
+- `crosspad_apps platform=runtime`: `list`, `new`, `install`, `remove`.
+- `crosspad_doctor`: the simulator's build tools, SDL2, Python and submodules,
+  including the worktree that rewrote `core.worktree`.
+- `port` on `crosspad_midi` (sim) and `crosspad_snapshot`.
+
+### Changed
+
+- **`crosspad_input action=encoder_rotate`: `delta` > 0 now is clockwise on the
+  simulator**, as documented and as on the board; before it turned the other way.
+- No fixed window coordinates: a simulator that does not report `lcd_origin`
+  gives no `region="lcd"` crop.
+- `before-after`: `esp_tour.py` and `esp_tour_diff.py` measure every app on the
+  board (screens, opening times, memory, scroll cost, encoder focus) on two
+  builds and say what differs.
+- The `before-after` skill shoots every screen in its own headless instance
+  (`sim_ctl.sh`, `sim_kit_shot.py` are gone) and covers the firmware size.
+
+### Fixed
+
+- `crosspad_kill` on Windows (`netstat`), and on kit builds holding a port.
+- `crosspad_build platform=pc` no longer names a vcpkg toolchain that is not there.
+
 ## [12.0.0] — 2026-12-10
 
 **Upgrading.** Plugin users get 12.0.0 when they update the plugin: it installs

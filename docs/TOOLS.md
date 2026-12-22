@@ -37,7 +37,7 @@ Lists the attached boards and which one is picked implicitly; the first call of 
 
 **Needs:** — · **Tier:** by action · **Toolset:** core
 
-Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. Host checks cover the hil_python interpreter, the crosspad-hil version against what this server needs, the platform-idf and crosspad-pc roots, which CrossPad repos are cloned (or only checked out as submodules, or missing), the ESP-IDF env, per-revision build dirs, firmware age and the remembered board, and simulator binary staleness. Daemon checks cover udev/dialout, port locks with holder PID and purpose, and rtmidi/ALSA/sounddevice; the daemon itself reports uptime, ops served, open handles, ALSA clients and fds. `ok` is false when any fails. Run it first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon, which is how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.
+Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. Host checks cover the hil_python interpreter, the crosspad-hil version against what this server needs, the platform-idf and crosspad-pc roots, which CrossPad repos are cloned (or only checked out as submodules, or missing), the ESP-IDF env, per-revision build dirs, firmware age and the remembered board, and simulator binary staleness, plus the simulator's build tools, SDL2, Python (runtime apps) and submodules on Linux, macOS and Windows. Daemon checks cover udev/dialout, port locks with holder PID and purpose, and rtmidi/ALSA/sounddevice; the daemon itself reports uptime, ops served, open handles, ALSA clients and fds. `ok` is false when any fails. Run it first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon, which is how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.
 
 **Asks first:** only `restart_daemon`, and only while the daemon holds open console or capture handles (they are dropped): a confirmation naming the action (form, or one-time token + `crosspad_confirm`). `check` never asks.
 
@@ -59,11 +59,12 @@ Runs every environment check; each failed check carries the command that fixes i
 
 **Needs:** ESP HW | PC sim · **Tier:** read · **Toolset:** core
 
-One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory (mem), BLE (ble) and console counters. The apps field is {running, available}; ui is {focus {ref,label}, group [{ref,label}], drawer, theme, app}. Refs `e<i>` are ENC_GROUP indices for crosspad_ui focus; any UI action invalidates them and the next snapshot re-mints them. diff_from=&lt;snapshot_id&gt; adds `changed`. target=sim maps the simulator's stats onto the same shape (ui is null).
+One-call state snapshot of the board or the simulator (~300 tokens): apps, ui, kit, leds, pads, memory (mem), BLE (ble) and console counters. The apps field is {running, available}; ui is {focus {ref,label}, group [{ref,label}], drawer, theme, app}. Refs `e<i>` are ENC_GROUP indices for crosspad_ui focus; any UI action invalidates them and the next snapshot re-mints them. diff_from=&lt;snapshot_id&gt; adds `changed`. target=sim maps the simulator onto the same shape.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
-| `target` | string | no | `device` | `device`, `sim` | Defaults to the attached board — the common case, and a snapshot with no arguments should not be a validation error. device = a connected CrossPad via the daemon; sim = the running PC simulator (ui is null there) |
+| `target` | string | no | `device` | `device`, `sim` | Defaults to the attached board — the common case, and a snapshot with no arguments should not be a validation error. device = a connected CrossPad via the daemon; sim = the running PC simulator |
+| `port` | integer | no | — | — | sim: control port (default CROSSPAD_REMOTE_PORT or 19840) |
 | `device` | string | no | — | — | Device id or port; omit when exactly one CrossPad is connected. Ignored for sim. |
 | `include` | string[] | no | — | `apps`, `ui`, `kit`, `leds`, `pads`, `mem`, `ble`, `console` | Sections to fill (default all). Fewer sections = fewer CDC round-trips. |
 | `diff_from` | string | no | — | — | Earlier snapshot_id; result.changed lists the top-level keys that differ. Unknown id → full snapshot. |
@@ -454,18 +455,20 @@ Opens the STM console and reboots the board so the log starts at boot; the reply
 
 ### `crosspad_ui`
 
-**Needs:** ESP HW · **Tier:** stimulus · **Toolset:** device
+**Needs:** ESP HW | PC sim · **Tier:** stimulus · **Toolset:** device
 
-Drive the CrossPad's on-screen UI by snapshot refs and, by default, return a fresh snapshot after each action. focus ref=e&lt;i&gt; moves the encoder focus to that group entry, press clicks the encoder, rotate turns it, back is the app's own Back, start_app name opens an app, stop_app closes it and rebuilds the launcher. Every action returns a fresh snapshot by default; use its ui.group refs for the next step, old refs are invalid.
+Drive the on-screen UI of the board (target=device) or the simulator (target=sim) by snapshot refs and, by default, return a fresh snapshot after each action. focus ref=e&lt;i&gt; moves the encoder focus to that group entry, press clicks the encoder, rotate turns it, back is the app's own Back, start_app name opens an app, stop_app closes it and rebuilds the launcher, tree lists the screen's widgets (no snapshot). Every action returns a fresh snapshot by default; use its ui.group refs for the next step, old refs are invalid.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
-| `action` | string | yes | — | `focus`, `press`, `rotate`, `back`, `start_app`, `stop_app` | focus ref=e&lt;i&gt;; press [ms]; rotate delta; back; start_app name; stop_app |
+| `action` | string | yes | — | `focus`, `press`, `rotate`, `back`, `start_app`, `stop_app`, `tree` | focus ref=e&lt;i&gt;; press [ms]; rotate delta; back; start_app name; stop_app; tree = every widget with text or input, with its box in LCD pixels |
 | `ref` | string | no | — | — | focus: a ref from a snapshot's ui.group, e.g. e2 |
 | `ms` | integer | no | — | — | press: encoder button hold (default 80) |
-| `delta` | integer | no | — | — | rotate: detents, non-zero, may be negative |
+| `delta` | integer | no | — | — | rotate: detents, non-zero; + = clockwise |
 | `name` | string | no | — | — | start_app: app name as listed by crosspad_cdc verb=app action=list |
 | `wait_s` | number | no | — | — | start_app: wait for the device to confirm (default 3) |
+| `target` | string | no | — | `device`, `sim` | Default device; sim = the running PC simulator |
+| `port` | integer | no | — | — | sim: control port (default CROSSPAD_REMOTE_PORT or 19840) |
 | `device` | string | no | — | — | Device id or port; omit when exactly one CrossPad is connected |
 | `return_snapshot` | boolean | no | — | — | Take a fresh crosspad_snapshot after the action (default true) |
 | `include` | string[] | no | — | `apps`, `ui`, `kit`, `leds`, `pads`, `mem`, `ble`, `console` | Snapshot sections (default all) |
@@ -502,6 +505,7 @@ Send MIDI to a CrossPad board (target='device', through the crosspad-hil daemon)
 | `cc_num` | integer | no | — | — | sim/cc: controller number. |
 | `value` | integer | no | — | — | sim/cc: controller value. |
 | `program` | integer | no | — | — | sim/program_change: program number. |
+| `port` | integer | no | — | — | sim: control port (default CROSSPAD_REMOTE_PORT or 19840). |
 
 **Returns:** `tool`, `hint`, `target`, `action`, `device`, `role`, `result`, `type`, `channel`, `details`, `ts`
 
@@ -759,16 +763,26 @@ PC simulator: run/kill/check, screenshot, input, stats, settings, test runner.
 
 **Needs:** PC · **Tier:** stimulus · **Toolset:** sim
 
-Launch the built PC simulator (crosspad-pc) in the background. Returns pid, exe_path and port. Refuses to start a duplicate when one already answers on the control port; a second instance needs its own `port` (the simulator exits with code 3 when it cannot bind, and the reply carries its log tail). Fails if the binary is not built: call crosspad_build first. The simulator manipulates the desktop's audio sinks on start, so do not launch one beside a user's session without need.
+Launch the PC simulator in the background: the crosspad-pc build, else an installed CrossPad (CROSSPAD_BIN picks another). Returns pid, exe_path and port; pass that port to the other sim tools. A plain start is the person's CrossPad: their profile, their sound. For testing use isolated=true. Refuses a duplicate on a taken port (a simulator that cannot bind exits with code 3, and the reply carries its log tail).
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `platform` | string | no | `pc` | `pc` | Platform — currently only 'pc' is supported here. |
-| `force` | boolean | no | `false` | — | Spawn even if something already answers on the port. Only useful together with a different `port`. Default: false. |
+| `isolated` | boolean | no | `false` | — | Run beside a person's CrossPad without disturbing it: free port, a profile of its own (instance in the reply), sound off, no MIDI, no serial port. |
+| `view` | string | no | `window` | `window`, `lcd`, `fullscreen` | window = the device with its pads and knob; lcd = the panel alone (--lcd); fullscreen = the panel over the monitor, 16:9. |
+| `hires` | boolean | no | `false` | — | lcd\|fullscreen: draw at the window's own pixels (--hires). |
+| `resolution` | string | no | — | — | fullscreen: display size WxH (default 480x270, at least 320x240). |
+| `follow` | boolean \| string | no | — | — | Show a connected CrossPad live instead of simulating one (--follow): true, or part of its MIDI port's name, or tcp:127.0.0.1:&lt;port&gt; (another simulator). It holds the board's MIDI port: claim the bench first on a shared board. |
+| `audio` | string | no | — | `on`, `isolated`, `off` | CROSSPAD_AUDIO. isolated = real sound under suffixed device names. |
+| `instance` | string | no | — | — | Name of an isolated instance (implies isolated): reuse it to keep its settings and apps. |
+| `fake_battery` | string | no | — | — | Power reading: ac, 57 (on battery) or 57+ (on mains). |
+| `headless` | boolean | no | `false` | — | No window on the desktop; screenshots still work. |
+| `binary` | string | no | — | — | Which simulator: build (crosspad-pc's bin/CrossPad), installed, or &lt;name&gt; = bin/CrossPad-&lt;name&gt; there (a kit, a copy kept from before a change). |
+| `force` | boolean | no | `false` | — | Spawn even if something already answers on the port. Only useful together with a different `port`. |
 | `port` | integer | no | — | — | Simulator control port (default: CROSSPAD_REMOTE_PORT of this server, else 19840). Needed to address a second instance. |
 | `no_midi` | boolean | no | `false` | — | Open no MIDI port (CROSSPAD_NO_MIDI=1). A scripted run should, or it can play a real CrossPad on USB. |
 
-**Returns:** `pid`, `exe_path`, `already_running`, `port`, `responsive`, `log_path`, `log_tail`
+**Returns:** `pid`, `exe_path`, `already_running`, `port`, `responsive`, `instance`, `profile_dir`, `log_path`, `log_tail`
 
 **Example**
 
@@ -822,13 +836,13 @@ Says whether the simulator build is stale before a rebuild is spent on it.
 
 **Needs:** PC sim · **Tier:** read · **Toolset:** sim
 
-Screenshot of the running PC simulator as a PNG, of the whole window or the 320x240 LCD, saved to disk or returned inline as an image block. By default it is saved under &lt;crosspad-pc&gt;/screenshots/ and the reply carries metadata and file_path; set `return_inline` to get the image block instead. The reply carries `lcd_origin` [x, y] and `scale`, where the 320x240 panel sits in the image: a pixel (px, py) of a region='full' capture is LCD coordinate ((px - x) / scale, (py - y) / scale), what crosspad_input action=click takes by default; a region='lcd' capture is already in LCD space (origin [0, 0]).
+Screenshot of the running PC simulator as a PNG: the whole window or the LCD panel, saved to disk or returned inline. The panel is 320x240 in the device window and with --lcd, larger with --fullscreen/--hires. By default it is saved under &lt;crosspad-pc&gt;/screenshots/ and the reply carries metadata and file_path; set `return_inline` to get the image block instead. The reply carries `lcd_origin` [x, y] and `scale`, where the panel sits in the image: a pixel (px, py) is LCD coordinate ((px - x) / scale, (py - y) / scale), what crosspad_input action=click takes by default (a region='lcd' capture has origin [0, 0]).
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `filename` | string | no | — | — | Custom filename (saved under &lt;crosspad-pc&gt;/screenshots/). Default: screenshot_&lt;timestamp&gt;.png. Ignored when return_inline=true. |
 | `return_inline` | boolean | no | `false` | — | false (default) = save to disk and return file_path. true = return the PNG as an image block you can see, with the metadata as compact JSON beside it; no file is written. |
-| `region` | string | no | `full` | `full`, `lcd` | 'full' (default) = the whole emulator window. 'lcd' = only the 320x240 screen, cropped by this server (the simulator's own lcd crop is 18 px stale). |
+| `region` | string | no | `full` | `full`, `lcd` | 'full' (default) = the whole window. 'lcd' = only the panel. |
 | `port` | integer | no | — | — | Simulator control port (default: CROSSPAD_REMOTE_PORT of this server, else 19840). Needed to address a second instance. |
 
 **Returns:** `width`, `height`, `format`, `file_path`, `size`, `region`, `lcd_origin`, `scale`
@@ -844,18 +858,18 @@ Saves the 320x240 screen of the running simulator as launcher.png under the repo
 
 **Needs:** PC sim · **Tier:** stimulus · **Toolset:** sim
 
-Send one input event to the running PC simulator (crosspad_run first): pad_press / pad_release, encoder_rotate / encoder_press / encoder_release, click, drag, key. `action` picks the event; fields it does not use are ignored. x, y (click) and x1..y2 (drag) are in LCD space by default (the 320x240 panel, as in a region='lcd' screenshot and the ENC_GROUP labels); space='window' means pixels of a region='full' capture. A click's reply reports where it landed in both spaces (`window`, `lcd`, `in_lcd`) and `hit`, the LVGL object class and LCD-space rect the press is delivered to (null = nothing under the pointer), so a click on empty background is not mistaken for one on a widget. A drag's reply comes at once, before the drag finishes (it takes ms + rest_ms); swipes (the top bar, the drawer) are drags, read the result with crosspad_stats view=top_bar.
+Send one input event to the running PC simulator: pads, encoder, power button, pointer or key. Actions: pad_press / pad_release, encoder_rotate / encoder_press / encoder_release, power_click / power_hold, click, drag, key. `action` picks the event; fields it does not use are ignored. x, y (click) and x1..y2 (drag) are in LCD space by default (the panel's pixels, as crosspad_ui action=tree and a region='lcd' screenshot of an unzoomed window give them); space='window' means pixels of a region='full' capture. A click's reply reports where it landed in both spaces (`window`, `lcd`, `in_lcd`) and `hit`, the LVGL object class and LCD-space rect the press is delivered to (null = nothing under the pointer), so a click on empty background is not mistaken for one on a widget. A drag's reply comes at once, before the drag finishes (it takes ms + rest_ms); swipes (the top bar, the drawer) are drags, read the result with crosspad_stats view=top_bar.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
-| `action` | string | yes | — | `pad_press`, `pad_release`, `encoder_rotate`, `encoder_press`, `encoder_release`, `click`, `drag`, `key` | Which input event to dispatch. Required params — pad_press: pad (velocity?); pad_release: pad; encoder_rotate: delta; encoder_press/encoder_release: (none); click: x,y; drag: x1,y1,x2,y2; key: keycode. |
+| `action` | string | yes | — | `pad_press`, `pad_release`, `encoder_rotate`, `encoder_press`, `encoder_release`, `power_click`, `power_hold`, `click`, `drag`, `key` | Which input event to dispatch. Required params — pad_press: pad (velocity?); pad_release: pad; encoder_rotate: delta; encoder_press: (hold_ms: hold that long, then release; without it the button stays down); encoder_release, power_click (back), power_hold (the drawer): (none); click: x,y; drag: x1,y1,x2,y2; key: keycode. |
 | `pad` | integer | no | — | — | Required for action=pad_press\|pad_release. Pad index 0-15. |
 | `velocity` | integer | no | — | — | Optional for action=pad_press (default 127). Ignored for other actions. |
-| `delta` | integer | no | — | — | Required for action=encoder_rotate. Positive=CW, negative=CCW. Typical range -10..10. |
+| `delta` | integer | no | — | — | Required for action=encoder_rotate. Positive=CW (the focus moves on), negative=CCW. Typical range -10..10. |
 | `x` | integer | no | — | — | Required for action=click. X coordinate (0 = left) in `space`. |
 | `y` | integer | no | — | — | Required for action=click. Y coordinate (0 = top) in `space`. |
-| `space` | string | no | `lcd` | `lcd`, `window` | For action=click: which space x,y are in. 'lcd' (default) = the 320x240 panel, as in a region='lcd' screenshot. 'window' = the whole emulator window, as in a region='full' screenshot. |
-| `hold_ms` | integer | no | `120` | — | For action=click: how long the button stays down. The simulator polls the pointer every ~30 ms, so 0 (press and release in one tick) is usually not seen as a click at all. |
+| `space` | string | no | `lcd` | `lcd`, `window` | For action=click: which space x,y are in. 'lcd' (default) = the panel, as in a region='lcd' screenshot. 'window' = the whole emulator window, as in a region='full' screenshot. |
+| `hold_ms` | integer | no | — | — | click: how long the button stays down (default 120; the simulator polls every ~30 ms, so 0 is usually not seen). encoder_press: hold the knob this long, then release (500+ is a long press). |
 | `x1` | integer | no | — | — | Required for action=drag. Start X in `space`. |
 | `y1` | integer | no | — | — | Required for action=drag. Start Y in `space`. |
 | `x2` | integer | no | — | — | Required for action=drag. End X in `space`. |
@@ -1262,17 +1276,21 @@ App package manager (crosspad-apps registry): list/install/remove/update/sync.
 
 **Needs:** — · **Tier:** by action · **Toolset:** apps
 
-Manage CrossPad apps from the crosspad-apps registry (git submodules under components/). action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to &lt;repo&gt;/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.
+Manage CrossPad apps: the crosspad-apps registry (git submodules), and a desktop CrossPad's runtime apps (platform=runtime). Registry: action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to &lt;repo&gt;/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. platform=runtime: list, new {app_name, path} (from the Python example), install {path}, remove {app_name}; no rebuild, a running CrossPad picks them up. An installed app is a program with your rights; path must be in a repo or CROSSPAD_MCP_ALLOWED_PATHS (not the temp dir). Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.
 
-**Asks first:** no confirmation. Tier by `action`: mutate-host: `install`, `remove`, `update`, `sync`; read: `list`.
+**Asks first:** no confirmation. Tier by `action`: mutate-host: `install`, `remove`, `update`, `sync`, `new`; read: `list`.
 
 | Parameter | Type | Required | Default | Allowed values | Description |
 |---|---|---|---|---|---|
-| `action` | string | yes | — | `list`, `install`, `remove`, `update`, `sync` | list reads the registry (no Python needed); install/remove/update/sync mutate a checkout |
+| `action` | string | yes | — | `list`, `install`, `remove`, `update`, `sync`, `new` | list reads the registry (no Python needed); install/remove/update/sync mutate a checkout; new (runtime) creates an app folder from the Python example |
 | `confirm_token` | string | no | — | — | Echo the token from a confirmation_required reply to proceed |
-| `platform` | string | no | `idf` | `idf`, `pc`, `arduino` | Platform repo: idf=platform-idf (default), pc=crosspad-pc, arduino=ESP32-S3 |
+| `platform` | string | no | `idf` | `idf`, `pc`, `arduino`, `runtime` | Platform repo: idf=platform-idf (default), pc=crosspad-pc, arduino=ESP32-S3; runtime = apps installed into a desktop CrossPad without a build (list, new, install, remove) |
 | `show_all` | boolean | no | — | — | list: include apps incompatible with every detected platform |
-| `app_name` | string | no | — | — | install/remove/update: app ID from the registry, e.g. 'sampler' |
+| `app_name` | string | no | — | — | install/remove/update: app ID from the registry, e.g. 'sampler'; runtime: the app's id (new, remove) |
+| `path` | string | no | — | — | runtime: new = the folder to create; install = the app folder or .zip, a program that will run with your rights |
+| `port` | integer | no | — | — | runtime list: a running simulator's control port |
+| `instance` | string | no | — | — | runtime: the isolated instance to work on (crosspad_run returns it); default the person's CrossPad |
+| `binary` | string | no | — | — | runtime: which simulator: build, installed or &lt;name&gt; (crosspad_run binary) |
 | `ref` | string | no | — | — | install: git ref to check out (default 'main') |
 | `force` | boolean | no | — | — | install: install even if the registry marks the app incompatible |
 | `update_all` | boolean | no | — | — | update: update every installed app instead of one named app |

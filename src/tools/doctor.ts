@@ -3,6 +3,7 @@
 import fs from "fs";
 import path from "path";
 import { createRequire } from "module";
+import { simHostChecks, realSimHost } from "./doctor-sim.js";
 import { findClangdLocation, type ClangdLocation } from "../utils/clangd.js";
 import { z } from "zod";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
@@ -18,7 +19,7 @@ import { resolveConfigValue } from "../utils/userConfig.js";
 import { knownUpdate } from "../update-check.js";
 import { resolvedPython } from "./trace-symbols.js";
 import { runArgvStream } from "../utils/exec.js";
-import { CROSSPAD_IDF_ROOT, CROSSPAD_PC_ROOT, IDF_PATH, BIN_EXE, IS_WINDOWS, getKnownRepos, type KnownRepo } from "../config.js";
+import { CROSSPAD_IDF_ROOT, CROSSPAD_PC_ROOT, IDF_PATH, resolveSimBinary, IS_WINDOWS, getKnownRepos, type KnownRepo } from "../config.js";
 
 export const TOOL_NAME = "crosspad_doctor";
 
@@ -43,6 +44,8 @@ export interface DoctorProbe {
   knownRepos(): KnownRepo[];
   /** A small text file's contents, or null when it cannot be read. */
   readText(p: string): string | null;
+  /** What building and running the simulator needs on this OS (doctor-sim). */
+  simHost?(): DoctorCheck[];
 }
 
 export const O_Doctor = {
@@ -267,6 +270,9 @@ export async function runDoctorChecks(
     });
   }
 
+  // 7a. toolchain and checkout of the simulator
+  checks.push(...(p.simHost?.() ?? []));
+
   // 8. daemon-side checks (udev/dialout, locks, rtmidi, sounddevice, …)
   try {
     const dc = await daemonChecks();
@@ -372,9 +378,10 @@ export function realProbe(): DoctorProbe {
     exists: (p) => fs.existsSync(p),
     mtimeMs: (p) => { try { return fs.statSync(p).mtimeMs; } catch { return null; } },
     newestSourceMtimeMs: (root) => newestMtimeUnder(path.join(root, "src")),
-    simBinary: () => BIN_EXE,
+    simBinary: () => resolveSimBinary(),
     clangdPath: () => findClangdLocation(),
     knownRepos: () => getKnownRepos(),
+    simHost: () => simHostChecks(CROSSPAD_PC_ROOT, realSimHost()),
     readText: (p) => { try { return fs.readFileSync(p, "utf-8"); } catch { return null; } },
   };
 }
@@ -383,7 +390,7 @@ export function registerDoctorTool(server: McpServer, ctx: ToolContext, probe: D
   return server.registerTool(
     TOOL_NAME,
     {
-      description: "Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. Host checks cover the hil_python interpreter, the crosspad-hil version against what this server needs, the platform-idf and crosspad-pc roots, which CrossPad repos are cloned (or only checked out as submodules, or missing), the ESP-IDF env, per-revision build dirs, firmware age and the remembered board, and simulator binary staleness. Daemon checks cover udev/dialout, port locks with holder PID and purpose, and rtmidi/ALSA/sounddevice; the daemon itself reports uptime, ops served, open handles, ALSA clients and fds. `ok` is false when any fails. Run it first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon, which is how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.",
+      description: "Environment doctor: check the CrossPad toolchain, bench and crosspad-hil daemon, and return each check as {name, ok, detail, fix}. Host checks cover the hil_python interpreter, the crosspad-hil version against what this server needs, the platform-idf and crosspad-pc roots, which CrossPad repos are cloned (or only checked out as submodules, or missing), the ESP-IDF env, per-revision build dirs, firmware age and the remembered board, and simulator binary staleness, plus the simulator's build tools, SDL2, Python (runtime apps) and submodules on Linux, macOS and Windows. Daemon checks cover udev/dialout, port locks with holder PID and purpose, and rtmidi/ALSA/sounddevice; the daemon itself reports uptime, ops served, open handles, ALSA clients and fds. `ok` is false when any fails. Run it first when a device tool errors. action=restart_daemon restarts the crosspad-hil daemon, which is how a newly installed crosspad-hil or a new scenario becomes visible without restarting this server.",
       inputSchema: InputShape,
       _meta: { "anthropic/alwaysLoad": true },
       outputSchema: O_Doctor,

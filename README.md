@@ -73,7 +73,8 @@ by side under `~/GIT/`? [Set their paths](docs/USAGE.md#configuration).
   profile, MIDI, audio routing; a crash explained down to source lines.
 - **Hardware-in-the-loop tests**: the firmware's test scenarios, pads played
   with real timing, the board's audio recorded over its own USB and judged.
-- **The PC simulator**: pads, encoder, MIDI, screenshots, settings, unit tests.
+- **The desktop CrossPad** (PC simulator): window, full screen or a silent test
+  instance, pads, encoder, MIDI, screenshots, settings, runtime apps, unit tests.
 - **The STM32 co-processor** over an ST-Link: build, flash, live variables, no halt.
 - **The code** across CrossPad's repos: symbols and clangd queries, interfaces
   and implementations, the docs, submodule drift, commits.

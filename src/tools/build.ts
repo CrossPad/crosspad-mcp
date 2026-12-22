@@ -1,7 +1,9 @@
 import fs from "fs";
 import path from "path";
+import net from "net";
+import { randomBytes } from "crypto";
 import { spawnSync } from "child_process";
-import { CROSSPAD_PC_ROOT, BUILD_DIR, BIN_EXE, VCPKG_TOOLCHAIN } from "../config.js";
+import { CROSSPAD_PC_ROOT, BUILD_DIR, BIN_EXE, VCPKG_TOOLCHAIN, resolveSimBinary, simWorkDir, instanceProfile } from "../config.js";
 import { runBuild, runBuildStream, spawnDetached, OnLine } from "../utils/exec.js";
 import { isSimulatorRunning, closeSimConnection, simPort } from "../utils/remote-client.js";
 import { findPortOwnerPids } from "../utils/port-owner.js";
@@ -81,7 +83,8 @@ export async function crosspadBuild(
   if (mode === "clean" || mode === "reconfigure") {
     const configCmd = [
       "cmake -B build -G Ninja",
-      `-DCMAKE_TOOLCHAIN_FILE=${VCPKG_TOOLCHAIN}`,
+      // vcpkg is how Windows gets SDL2; a system without it uses its own.
+      ...(fs.existsSync(VCPKG_TOOLCHAIN) ? [`-DCMAKE_TOOLCHAIN_FILE=${VCPKG_TOOLCHAIN}`] : []),
       `-DCMAKE_BUILD_TYPE=${buildType}`,
       // crosspad_symbol reads build/compile_commands.json; crosspad-pc's own
       // CMakeLists never turns the export on (only a dependency does, in its scope).
@@ -157,6 +160,9 @@ export interface RunResult {
   /** The control port this instance was asked to bind. */
   port?: number;
   responsive?: boolean;
+  /** An isolated run's name and its CROSSPAD_PROFILE_DIR. */
+  instance?: string;
+  profile_dir?: string;
   /** Where the simulator's stdout and stderr are being appended. */
   log_path?: string;
   /** Last lines of that file, filled in only when the sim failed to come up. */
@@ -174,7 +180,7 @@ export const RUN_LOG_TAIL_LINES = 30;
 /** Where this launch's stdout/stderr goes: <crosspad-pc>/hil_logs/sim_<ts>.log */
 export function simLogPath(now: number = Date.now()): string {
   const stamp = new Date(now).toISOString().replace(/[-:]/g, "").replace(/\..+$/, "").replace("T", "_");
-  return path.join(CROSSPAD_PC_ROOT, "hil_logs", `sim_${stamp}.log`);
+  return path.join(simWorkDir(), "hil_logs", `sim_${stamp}.log`);
 }
 
 /** Last `n` non-empty lines of a log file, or [] if there is nothing to read. */
@@ -221,24 +227,88 @@ export function processAlive(pid: number): boolean {
 export interface RunOptions {
   /** Spawn even if something already answers on the port (only useful with a different `port`). */
   force?: boolean;
-  /** Control port for this instance (CROSSPAD_REMOTE_PORT). Default: the server's own env, else 19840. */
+  /** Control port for this instance (CROSSPAD_REMOTE_PORT). Default: the server's own env, else 19840; a free one when isolated. */
   port?: number;
   /** Open no MIDI port (CROSSPAD_NO_MIDI=1) — a scripted run must not play a real CrossPad on USB. */
   noMidi?: boolean;
+  /** Beside a person's CrossPad: own port and profile, no sound, no MIDI, no serial port taken. */
+  isolated?: boolean;
+  /** "lcd" = the panel alone, "fullscreen" = the panel over the monitor; default the device window. */
+  view?: "window" | "lcd" | "fullscreen";
+  /** The window's or monitor's own pixels (--hires). */
+  hires?: boolean;
+  /** CROSSPAD_FULLSCREEN_RES, WxH. */
+  resolution?: string;
+  /** --follow: a live view of a connected CrossPad; a string picks it (part of the MIDI port's name, or tcp:host:port). */
+  follow?: boolean | string;
+  audio?: "on" | "isolated" | "off";
+  /** Name of an isolated instance: its profile is kept under this name. Implies isolated. */
+  instance?: string;
+  fakeBattery?: string;
+  /** No window at all (SDL's dummy video driver); screenshots still work. */
+  headless?: boolean;
+  /** Which of the found simulators (resolveSimBinary). */
+  binary?: string;
+}
+
+/** A free TCP port for an instance that did not ask for one. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address() as net.AddressInfo;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+/** A profile of its own that reaches nothing of the person's: no default-sink takeover, no serial port. */
+function isolatedProfile(instance: string): string {
+  const profile = instanceProfile(instance);
+  fs.mkdirSync(path.join(profile, "card"), { recursive: true });
+  const seed: Record<string, object> = {
+    "device_preferences.json": { sdcard_path: path.join(profile, "card"), pw_takeover_default: false, fullscreen_hint_shown: true },
+    "preferences.json": { "cfg_system/usb_autoconn": 0 },
+  };
+  for (const [name, content] of Object.entries(seed)) {
+    try {
+      // wx: keeps the instance's own settings from an earlier run.
+      fs.writeFileSync(path.join(profile, name), JSON.stringify(content) + "\n", { flag: "wx" });
+    } catch (e: any) {
+      if (e?.code !== "EEXIST") throw e;
+    }
+  }
+  return profile;
+}
+
+/** Whether this build knows a command line option: one that does not would start a normal simulator instead. */
+export function binaryHasOption(binary: string, option: string): boolean {
+  try {
+    return fs.readFileSync(binary).includes(option);
+  } catch {
+    return false;
+  }
 }
 
 export async function crosspadRun(opts: RunOptions | boolean = {}): Promise<RunResult> {
-  const { force = false, port: portOpt, noMidi = false } = typeof opts === "boolean" ? { force: opts } : opts;
-  const port = simPort(portOpt);
+  const o: RunOptions = typeof opts === "boolean" ? { force: opts } : opts;
+  const isolated = o.isolated || o.instance !== undefined;
+  const port = isolated && o.port === undefined ? await freePort() : simPort(o.port);
+  const exe = resolveSimBinary(o.binary);
 
-  if (!fs.existsSync(BIN_EXE)) {
-    return { pid: null, exe_path: BIN_EXE };
+  if (!fs.existsSync(exe)) {
+    return { pid: null, exe_path: exe };
   }
 
-  if (!force && (await isSimulatorRunning(port))) {
+  if (o.follow && !binaryHasOption(exe, "--follow")) {
+    return { pid: null, exe_path: exe, error: "This simulator build has no --follow; rebuild crosspad-pc." };
+  }
+
+  if (!o.force && (await isSimulatorRunning(port))) {
     return {
       pid: null,
-      exe_path: BIN_EXE,
+      exe_path: exe,
       already_running: true,
       error: `Something already answers on control port ${port}. Pick another port (a second instance cannot share it), or stop that one with crosspad_kill.`,
     };
@@ -256,30 +326,44 @@ export async function crosspadRun(opts: RunOptions | boolean = {}): Promise<RunR
     CROSSPAD_REMOTE_PORT: String(port),
     CROSSPAD_REMOTE_REQUIRED: "1",
   };
-  if (noMidi) env.CROSSPAD_NO_MIDI = "1";
+  const instance = isolated ? o.instance ?? `run-${randomBytes(4).toString("hex")}` : undefined;
+  const profile = instance === undefined ? undefined : isolatedProfile(instance);
+  if (profile) env.CROSSPAD_PROFILE_DIR = profile;
+  if (o.noMidi || (isolated && !o.follow)) env.CROSSPAD_NO_MIDI = "1";
+  const audio = o.audio ?? (isolated ? "off" : undefined);
+  if (audio) env.CROSSPAD_AUDIO = audio;
+  if (isolated) env.CROSSPAD_NO_SPLASH = "1";
+  if (o.fakeBattery) env.CROSSPAD_FAKE_BATTERY = o.fakeBattery;
+  if (o.resolution) env.CROSSPAD_FULLSCREEN_RES = o.resolution;
+  if (o.headless) Object.assign(env, { SDL_VIDEODRIVER: "dummy", SDL_RENDER_DRIVER: "software" });
+
+  const args: string[] = [];
+  if (o.follow) args.push("--follow", ...(typeof o.follow === "string" ? [o.follow] : []));
+  if (o.view === "lcd") args.push("--lcd");
+  if (o.view === "fullscreen") args.push("--fullscreen");
+  if (o.hires) args.push("--hires");
 
   const logPath = simLogPath();
-  const pid = spawnDetached(BIN_EXE, [], CROSSPAD_PC_ROOT, logPath, env);
-  if (pid === null) return { pid, exe_path: BIN_EXE, log_path: logPath };
+  const pid = spawnDetached(exe, args, simWorkDir(), logPath, env);
+  const started = { pid, exe_path: exe, ...(profile ? { instance, profile_dir: profile } : {}), log_path: logPath };
+  if (pid === null) return started;
 
   // Poll for TCP readiness so callers know if the sim actually came up. A
   // process that has already exited will never answer, so stop asking.
   let responsive = false;
   let alive = true;
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 20; i++) {
     await delay(500);
     if (await isSimulatorRunning(port)) { responsive = true; break; }
     if (!processAlive(pid)) { alive = false; break; }
   }
 
-  if (responsive) return { pid, exe_path: BIN_EXE, port, responsive, log_path: logPath };
+  if (responsive) return { ...started, port, responsive };
 
   return {
-    pid,
-    exe_path: BIN_EXE,
+    ...started,
     port,
     responsive,
-    log_path: logPath,
     log_tail: tailFile(logPath, RUN_LOG_TAIL_LINES),
     error: alive
       ? undefined
@@ -448,7 +532,7 @@ function exeOf(pid: number): string | null {
  */
 function isSimProcess(pid: number): boolean {
   const exe = exeOf(pid);
-  return exe !== null && path.basename(exe).replace(/\.exe$/i, "") === path.basename(BIN_EXE).replace(/\.exe$/i, "");
+  return exe !== null && /^CrossPad(-[\w.-]+)?(\.exe)?$/i.test(path.basename(exe));
 }
 
 /** Still the process we meant (a recycled PID has another exe, a zombie none). */

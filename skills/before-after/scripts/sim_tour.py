@@ -1,160 +1,128 @@
 #!/usr/bin/env python3
-"""Open every launcher app in the PC simulator and save its 320x240 screen.
+"""Shoot the home screen and every app of one simulator binary.
 
-Clicks the icon grid by window coordinates and comes back through the virtual
-power button. Both transitions are waited on with app_list ("-" means the
-launcher), because a screenshot taken mid-transition is a black frame, not a
-layout to compare. Icon cells are ~64 px, far wider than the pixel or two a
-font's line height can move them, so the same coordinates hold before and
-after the change under test.
+    sim_tour.py --binary bin/CrossPad --out DIR [--only APP ...] [--card DIR] [--kit SUBSTRING]
+                [-- --lcd --hires | --fullscreen ...]
+
+Each screen gets a simulator of its own: headless, silent, a scratch profile, a
+free port. Nothing of a running CrossPad is touched, nothing carries over from
+one app to the next, and the binary shot is the one named. Frames are the panel
+alone (320x240, or the display's size with --hires / --fullscreen).
 """
-import argparse, base64, io, json, os, socket, sys, time
+import argparse
+import base64
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
 
-from PIL import Image
 
-HOST, PORT = "127.0.0.1", 19840
-POWER = (447, 239)          # virtual power button, window space
-LCD_ORIGIN = (85, 58)       # where the 320x240 panel sits in the window
-COLUMNS = (134, 208, 282, 356)      # window x of the four icon columns
-# Row order is the launcher's, which is app_list order.
-NAMES = ["KitSelector", "Settings", "AppStore", "CITest",
-         "Fishtank", "Instructions", "Mixer", "MLPiano",
-         "Sampler", "Serial", "Update"]
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 class Sim:
-    def __init__(self, timeout=20):
-        self.f = socket.create_connection((HOST, PORT), timeout=timeout).makefile("rwb")
+    def __init__(self, binary, flags, card):
+        self.tmp = tempfile.TemporaryDirectory(prefix="crosspad-tour-")
+        profile = Path(self.tmp.name)
+        if card:
+            shutil.copytree(card, profile / "card")
+        else:
+            (profile / "card").mkdir()
+        (profile / "device_preferences.json").write_text(json.dumps(
+            {"sdcard_path": str(profile / "card"), "pw_takeover_default": False, "fullscreen_hint_shown": True}))
+        (profile / "preferences.json").write_text('{"cfg_system/usb_autoconn": 0}')
+        port = free_port()
+        env = dict(os.environ, CROSSPAD_PROFILE_DIR=str(profile), CROSSPAD_REMOTE_PORT=str(port),
+                   CROSSPAD_REMOTE_REQUIRED="1", CROSSPAD_NO_MIDI="1", CROSSPAD_AUDIO="off",
+                   CROSSPAD_NO_SPLASH="1", SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software")
+        self.log = open(profile / "log", "w+")
+        self.proc = subprocess.Popen([str(binary), *flags], env=env, stdout=self.log, stderr=subprocess.STDOUT)
+        end = time.monotonic() + 30
+        while True:
+            try:
+                self.sock = socket.create_connection(("127.0.0.1", port), timeout=20)
+                break
+            except OSError:
+                if self.proc.poll() is not None or time.monotonic() > end:
+                    self.log.seek(0)
+                    sys.exit("the simulator did not start:\n" + self.log.read()[-2000:])
+                time.sleep(0.2)
+        self.file = self.sock.makefile("rwb")
 
-    def cmd(self, **kw):
-        self.f.write((json.dumps(kw) + "\n").encode())
-        self.f.flush()
-        line = self.f.readline()
-        if not line:
-            raise RuntimeError("simulator closed the control connection")
-        return json.loads(line)
+    def cmd(self, verb, **kw):
+        self.file.write(json.dumps({"cmd": verb, **kw}).encode() + b"\n")
+        self.file.flush()
+        return json.loads(self.file.readline())
 
-    def running(self):
-        return self.cmd(cmd="app_list").get("running", "?")
-
-    def wait_running(self, want, timeout=8.0):
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            if self.running() == want:
-                return True
-            time.sleep(0.25)
-        return False
-
-    def click(self, x, y, hold=150):
-        return self.cmd(cmd="click", x=x, y=y, space="window", hold_ms=hold)
-
-    def to_launcher(self):
-        for _ in range(6):
-            if self.running() == "-":
-                time.sleep(0.5)
-                return True
-            self.click(*POWER)
-            time.sleep(0.6)
-        return False
-
-    def grab(self):
-        r = self.cmd(cmd="screenshot", region="lcd")
-        data = r.get("data") or r.get("png") or r.get("image")
-        if not data:
-            raise RuntimeError(f"no image in reply: {sorted(r)[:8]}")
-        return base64.b64decode(data)
-
-    def shot(self, path, avoid=None, tries=8):
-        """Save a frame that is settled, not black, and not the last screen.
-
-        The simulator answers a screenshot with whatever it last rendered, so
-        right after a transition it can hand back the previous app; and a frame
-        caught mid-transition is all black. Both look like a layout change in a
-        before/after diff, so neither is accepted: the frame has to repeat
-        identically and differ from the screen we came from.
-        """
-        black = ((0, 0), (0, 0), (0, 0))
+    def settled(self, tries=8):
+        """A frame that repeats: not one caught while the screen was being built."""
         prev = None
         for _ in range(tries):
-            raw = self.grab()
-            im = Image.open(io.BytesIO(raw)).convert("RGB")
-            same_as_prev = prev is not None and im.tobytes() == prev
-            stale = avoid is not None and im.tobytes() == avoid
-            if same_as_prev and not stale and im.getextrema() != black:
-                open(path, "wb").write(raw)
-                return im
-            prev = im.tobytes()
             time.sleep(0.7)
-        open(path, "wb").write(raw)
-        return im
+            frame = base64.b64decode(self.cmd("screenshot", region="lcd")["data"])
+            if frame == prev:
+                break
+            prev = frame
+        return prev
 
-
-def icon_rows(im):
-    """Window-space y of each icon row, read off the launcher itself.
-
-    The whole point of the change under test is that line height moves things,
-    so hard-coded rows would drift out of their tiles; the rows are the bands
-    of non-background pixels below the status bar.
-    """
-    px = im.load()
-    wide = [sum(1 for x in range(im.width) if sum(px[x, y]) > 90) > im.width * 0.4
-            for y in range(im.height)]
-    bands, start = [], None
-    for y, on in enumerate(wide + [False]):
-        if on and start is None:
-            start = y
-        elif not on and start is not None:
-            if y - start > 24:                  # skip the status bar
-                bands.append((start + y) // 2)
-            start = None
-    return [b + LCD_ORIGIN[1] for b in bands]
+    def close(self):
+        self.sock.close()
+        self.proc.terminate()
+        try:
+            self.proc.wait(5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        self.log.close()
+        self.tmp.cleanup()
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--only", nargs="*", default=None,
-                    help="capture just these apps (the launcher shot is skipped)")
-    a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
+    argv = sys.argv[1:]
+    cut = argv.index("--") if "--" in argv else len(argv)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--binary", required=True, type=Path)
+    ap.add_argument("--out", required=True, type=Path)
+    ap.add_argument("--only", nargs="*", help="just these apps (app_list names; 'home' for the launcher)")
+    ap.add_argument("--card", type=Path, help="an SD card folder, copied for each instance")
+    ap.add_argument("--kit", help="load the first kit whose name holds this (any case) before each shot")
+    a = ap.parse_args(argv[:cut])
+    flags = argv[cut + 1:]
+    binary = a.binary.resolve()
+    a.out.mkdir(parents=True, exist_ok=True)
 
-    sim = Sim()
-    sim.cmd(cmd="ping")
-    assert sim.to_launcher(), "could not get back to the launcher"
-    time.sleep(1.0)
-    im = sim.shot(os.path.join(a.out, "00_launcher.png"))
-    launcher_bytes = im.tobytes()
-    rows = icon_rows(im)
-    print("launcher, icon rows at window y:", rows)
-    if len(rows) < 3:
-        print("could not find the icon grid", file=sys.stderr)
-        return 2
-    grid = [(NAMES[i], COLUMNS[i % 4], rows[i // 4]) for i in range(len(NAMES))]
-    if a.only:
-        grid = [g for g in grid if g[0] in a.only]
+    sim = Sim(binary, flags, a.card)
+    apps = sim.cmd("app_list")["apps"]
+    sim.close()
 
     bad = []
-    for name, x, y in grid:
-        # A click on the bottom row sometimes lands while the launcher is still
-        # settling and opens nothing; try again rather than score it a failure.
-        for attempt in range(3):
-            sim.click(x, y)
-            if sim.wait_running(name, timeout=5.0):
-                break
-            sim.to_launcher()
-            time.sleep(0.8)
-        else:
-            print(f"{name:14s} DID NOT OPEN (running={sim.running()})")
-            bad.append(name)
-            sim.to_launcher()
-            continue
-        time.sleep(1.2)
-        sim.shot(os.path.join(a.out, f"{name}.png"), avoid=launcher_bytes)
-        print(f"{name:14s} ok")
-        if not sim.to_launcher():
-            print(f"{name:14s} STUCK after screenshot")
-            bad.append(name)
-    print("done ->", a.out, "| problems:", bad or "none")
+    for name in a.only or ["home"] + [n for n in apps if n != "Power OFF"]:
+        sim = Sim(binary, flags, a.card)
+        try:
+            if a.kit:
+                hit = next((k for k in sim.cmd("kit_list")["kits"] if a.kit.lower() in k["name"].lower()), None)
+                if hit is None:
+                    sys.exit(f"no kit holds {a.kit!r} in its name")
+                sim.cmd("kit_load", kit=hit["id"])
+                while sim.cmd("kit_status").get("loading"):
+                    time.sleep(0.5)
+            if name != "home" and not sim.cmd("app_start", name=name).get("ok"):
+                bad.append(name)
+                continue
+            file = a.out / ("00_home.png" if name == "home" else f"{name}.png")
+            file.write_bytes(sim.settled())
+            print(file)
+        finally:
+            sim.close()
+    if bad:
+        print("did not open:", " ".join(bad), file=sys.stderr)
     return 1 if bad else 0
 
 

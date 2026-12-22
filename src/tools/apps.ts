@@ -34,6 +34,7 @@ import {
   type AppListResult,
   type PlatformInfo,
 } from "./app-manager.js";
+import { runRuntimeApps } from "./runtime-apps.js";
 
 export const TOOL_NAME = "crosspad_apps";
 
@@ -44,19 +45,23 @@ const GitRef = z.string().min(1).max(200)
   .regex(/^[A-Za-z0-9._/-]+$/, "Invalid git ref — letters/digits/._/- only")
   .refine((s) => !s.startsWith("-"), "Ref cannot start with '-'")
   .refine((s) => !s.includes(".."), "Ref cannot contain '..'");
-const Platform = z.enum(["idf", "pc", "arduino"]).default("idf")
-  .describe("Platform repo: idf=platform-idf (default), pc=crosspad-pc, arduino=ESP32-S3");
+const Platform = z.enum(["idf", "pc", "arduino", "runtime"]).default("idf")
+  .describe("Platform repo: idf=platform-idf (default), pc=crosspad-pc, arduino=ESP32-S3; runtime = apps installed into a desktop CrossPad without a build (list, new, install, remove)");
 
 // Advertised shape — the SDK cannot publish a JSON schema for a top-level
 // union, so clients see the flat superset and AppsInput does the validating.
 export const AppsInputShape = {
-  action: z.enum(["list", "install", "remove", "update", "sync"])
-    .describe("list reads the registry (no Python needed); install/remove/update/sync mutate a checkout"),
+  action: z.enum(["list", "install", "remove", "update", "sync", "new"])
+    .describe("list reads the registry (no Python needed); install/remove/update/sync mutate a checkout; new (runtime) creates an app folder from the Python example"),
   confirm_token: z.string().optional()
     .describe("Echo the token from a confirmation_required reply to proceed"),
   platform: Platform,
   show_all: z.boolean().optional().describe("list: include apps incompatible with every detected platform"),
-  app_name: AppName.optional().describe("install/remove/update: app ID from the registry, e.g. 'sampler'"),
+  app_name: AppName.optional().describe("install/remove/update: app ID from the registry, e.g. 'sampler'; runtime: the app's id (new, remove)"),
+  path: z.string().min(1).max(1000).optional().describe("runtime: new = the folder to create; install = the app folder or .zip, a program that will run with your rights"),
+  port: z.number().int().min(1).max(65535).optional().describe("runtime list: a running simulator's control port"),
+  instance: z.string().regex(/^[a-z0-9-]{1,32}$/).optional().describe("runtime: the isolated instance to work on (crosspad_run returns it); default the person's CrossPad"),
+  binary: z.string().regex(/^[a-z0-9_-]{1,32}$/).optional().describe("runtime: which simulator: build, installed or <name> (crosspad_run binary)"),
   ref: GitRef.optional().describe("install: git ref to check out (default 'main')"),
   force: z.boolean().optional().describe("install: install even if the registry marks the app incompatible"),
   update_all: z.boolean().optional().describe("update: update every installed app instead of one named app"),
@@ -68,21 +73,36 @@ export const AppsInput = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("list"),
     platform: Platform.optional(),
+    port: z.number().int().optional(),
+    instance: z.string().regex(/^[a-z0-9-]{1,32}$/).optional(),
+    binary: z.string().regex(/^[a-z0-9_-]{1,32}$/).optional(),
     show_all: z.boolean().optional(),
+    confirm_token: ConfirmToken,
+  }),
+  z.object({
+    action: z.literal("new"),
+    platform: Platform,
+    app_name: AppName,
+    path: z.string().min(1),
     confirm_token: ConfirmToken,
   }),
   z.object({
     action: z.literal("install"),
     platform: Platform,
-    app_name: AppName,
+    app_name: AppName.optional(),
+    path: z.string().min(1).optional(),
+    instance: z.string().regex(/^[a-z0-9-]{1,32}$/).optional(),
+    binary: z.string().regex(/^[a-z0-9_-]{1,32}$/).optional(),
     ref: GitRef.optional(),
     force: z.boolean().optional(),
     confirm_token: ConfirmToken,
-  }),
+  }).refine((a) => a.platform === "runtime" || a.app_name !== undefined, "install needs app_name"),
   z.object({
     action: z.literal("remove"),
     platform: Platform,
     app_name: AppName,
+    instance: z.string().regex(/^[a-z0-9-]{1,32}$/).optional(),
+    binary: z.string().regex(/^[a-z0-9_-]{1,32}$/).optional(),
     confirm_token: ConfirmToken,
   }),
   z.object({
@@ -233,6 +253,9 @@ export async function runApps(
   const platform = (args as { platform?: string }).platform ?? "idf";
   const appName = (args as { app_name?: string }).app_name;
 
+  if (platform === "runtime") return runRuntimeApps(args);
+  if (args.action === "new") return fail("new", platform, "INVALID_ARGS", "action=new is for platform=runtime.", "A compiled app: crosspad_workflow recipe=new_app.");
+
   if (MUTATING_ACTIONS.has(args.action) && appName) {
     const refusal = await refuseIfLocalWork(deps, args.action, platform, appName, signal);
     if (refusal) return refusal;
@@ -257,7 +280,7 @@ export async function runApps(
       return payload;
     }
     case "install":
-      return fromAction(await deps.install(args.app_name, platform, args.ref ?? "main", args.force ?? false, onLine, signal));
+      return fromAction(await deps.install(args.app_name!, platform, args.ref ?? "main", args.force ?? false, onLine, signal));
     case "remove":
       return fromAction(await deps.remove(args.app_name, platform, onLine, signal));
     case "update": {
@@ -299,6 +322,7 @@ function summarizeApps(args: AppsArgs): string {
   const app = (args as { app_name?: string }).app_name ?? "";
   switch (args.action) {
     case "list": return details;
+    case "new": return `Create the runtime app ${app} from the Python example.`;
     case "sync": return withHeadline(headline("Rebuild ", platform, "'s app manifest from disk?"), details);
     case "update":
       return withHeadline((args as { update_all?: boolean }).update_all
@@ -327,7 +351,7 @@ export function registerAppsTool(server: McpServer, ctx: ToolContext): Registere
     TOOL_NAME,
     {
       title: "CrossPad app package manager",
-      description: "Manage CrossPad apps from the crosspad-apps registry (git submodules under components/). action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to <repo>/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.",
+      description: "Manage CrossPad apps: the crosspad-apps registry (git submodules), and a desktop CrossPad's runtime apps (platform=runtime). Registry: action=list reads app-registry.json and apps.json across every detected repo and needs no Python; install {app_name, ref?, force?}, remove {app_name}, update {app_name | update_all} and sync (rebuild the manifest from disk) delegate to <repo>/{tools|scripts}/app_manager.py and need the authenticated 'gh' CLI. `platform` selects the repo (idf default, pc, arduino). install/remove/update refuse to run over an app checkout with uncommitted or unpushed work; update_all included, which checks every installed app before it starts. platform=runtime: list, new {app_name, path} (from the Python example), install {path}, remove {app_name}; no rebuild, a running CrossPad picks them up. An installed app is a program with your rights; path must be in a repo or CROSSPAD_MCP_ALLOWED_PATHS (not the temp dir). Not crosspad_list_apps_source, which scans REGISTER_APP() in source. Annotations are static, so the tool is advertised at its worst case: only install/remove/update/sync rewrite a checkout; action=list just reads app-registry.json and apps.json.",
       inputSchema: AppsInputShape,
       outputSchema: O_Apps,
       // Deliberately the worst action this tool has, not a representative one:

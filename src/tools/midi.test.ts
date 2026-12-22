@@ -105,7 +105,7 @@ describe("midi module", () => {
         channel: 5,
         note: 60,
         velocity: 100,
-      });
+      }, { port: undefined });
     });
 
     it("fails fast for program_change (PC sim has no midi_program_change handler)", async () => {
@@ -173,7 +173,7 @@ describe("midi module", () => {
         channel: 3,
         note: 60,
         velocity: 0,
-      });
+      }, { port: undefined });
     });
   });
 });

@@ -45,6 +45,7 @@ for a global install, or `<crosspad-mcp>/skills/crosspad/scripts/` in the repo/p
 | Understand the repos and what lives where | `reference/repos.md` |
 | Why the ecosystem is shaped this way — design principles, where code belongs | `reference/philosophy.md` |
 | I'm a **user** of the MCP/firmware (build sim, flash, manage apps, drive sim) | `reference/role-user.md` |
+| Run the desktop CrossPad (window, full screen, a test instance), or make an app without a board | `reference/role-user.md` |
 | I'm a **firmware developer** (where the code is, interfaces, capabilities, tests) | `reference/role-fw-dev.md` |
 | I'm a **crosspad-mcp contributor** (server `src/`, add a tool, dev/build/test) | `reference/role-contributor.md` |
 | Which tool do I use for a task? | `reference/tools.md` |
@@ -53,7 +54,7 @@ for a global install, or `<crosspad-mcp>/skills/crosspad/scripts/` in the repo/p
 | Something is broken / a tool errors | `reference/faq.md` |
 | I just learned something non-obvious — where do I record it? | `reference/memory.md` |
 | Trace firmware variables in real time over SWD (ST-Link) | use the **`swd-tracer`** skill |
-| Did a change move the UI or cost frames? (screenshots per app + an LVGL_STATS benchmark, before vs after) | use the **`before-after`** skill |
+| Did a change move the UI or cost frames? (screenshots per app, an LVGL_STATS benchmark, the firmware size; before vs after) | use the **`before-after`** skill |
 | Port a game to CrossPad, or make one, as a firmware kit of its own | use the **`crosspad-game-port`** skill |
 
 ## Conventions
