@@ -83,7 +83,8 @@ export async function crosspadBuild(
   if (mode === "clean" || mode === "reconfigure") {
     const configCmd = [
       "cmake -B build -G Ninja",
-      `-DCMAKE_TOOLCHAIN_FILE=${VCPKG_TOOLCHAIN}`,
+      // vcpkg is how Windows gets SDL2; a system without it uses its own.
+      ...(fs.existsSync(VCPKG_TOOLCHAIN) ? [`-DCMAKE_TOOLCHAIN_FILE=${VCPKG_TOOLCHAIN}`] : []),
       `-DCMAKE_BUILD_TYPE=${buildType}`,
       // crosspad_symbol reads build/compile_commands.json; crosspad-pc's own
       // CMakeLists never turns the export on (only a dependency does, in its scope).
