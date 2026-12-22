@@ -124,6 +124,35 @@ export const BUILD_DIR = path.join(CROSSPAD_PC_ROOT, "build");
 const EXE_EXT = IS_WINDOWS ? ".exe" : "";
 export const BIN_EXE = path.join(CROSSPAD_PC_ROOT, "bin", `CrossPad${EXE_EXT}`);
 
+/** Where crosspad-pc's installers put CrossPad. */
+export function installedSimPaths(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  if (platform === "darwin") {
+    return ["/Applications", path.join(os.homedir(), "Applications")].map((d) => `${d}/CrossPad.app/Contents/MacOS/CrossPad`);
+  }
+  if (platform === "win32") {
+    return env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, "Programs", "CrossPad", "CrossPad.exe")] : [];
+  }
+  return ["/usr/bin/CrossPad"];
+}
+
+/** The simulator to start: the one asked for, CROSSPAD_BIN, the checkout's build, an installed one. */
+export function resolveSimBinary(explicit?: string): string {
+  const chosen = explicit || process.env.CROSSPAD_BIN;
+  if (chosen) return path.resolve(chosen);
+  return [BIN_EXE, ...installedSimPaths()].find((p) => fs.existsSync(p)) ?? BIN_EXE;
+}
+
+/** Where the simulator's logs and screenshots go: the checkout, or a temp dir with an installed build only. */
+export function simWorkDir(): string {
+  if (fs.existsSync(CROSSPAD_PC_ROOT)) return CROSSPAD_PC_ROOT;
+  const dir = path.join(os.tmpdir(), "crosspad-mcp");
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // REPOS — dynamic discovery from per-repo paths, cached
 // ═══════════════════════════════════════════════════════════════════════

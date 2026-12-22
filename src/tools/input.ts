@@ -1,6 +1,6 @@
 /**
  * MCP tool: send input events to the running CrossPad simulator.
- * Supports: click, drag, pad_press/release, encoder_rotate/press/release, key.
+ * Supports: click, drag, pad_press/release, encoder_rotate/press/release, power_click/hold, key.
  */
 
 import { sendRemoteCommand, isSimulatorRunning, RemoteResponse } from "../utils/remote-client.js";
@@ -19,8 +19,10 @@ export type InputAction =
   | { action: "pad_press"; pad: number; velocity?: number }
   | { action: "pad_release"; pad: number }
   | { action: "encoder_rotate"; delta: number }
-  | { action: "encoder_press" }
+  | { action: "encoder_press"; hold_ms?: number }
   | { action: "encoder_release" }
+  | { action: "power_click" }
+  | { action: "power_hold" }
   | { action: "key"; keycode: number };
 
 export interface InputResult {
@@ -71,13 +73,18 @@ export async function crosspadInput(input: InputAction, port?: number): Promise<
         cmd = { cmd: "pad_release", pad: input.pad };
         break;
       case "encoder_rotate":
-        cmd = { cmd: "encoder_rotate", delta: input.delta };
+        // Here + is clockwise, as on the board; the port's delta is a mouse wheel's, the other way round.
+        cmd = { cmd: "encoder_rotate", delta: -input.delta };
         break;
       case "encoder_press":
         cmd = { cmd: "encoder_press" };
         break;
       case "encoder_release":
         cmd = { cmd: "encoder_release" };
+        break;
+      case "power_click":
+      case "power_hold":
+        cmd = { cmd: input.action };
         break;
       case "key":
         cmd = { cmd: "key", keycode: input.keycode };
@@ -86,7 +93,11 @@ export async function crosspadInput(input: InputAction, port?: number): Promise<
         return { success: false, action: "unknown", error: "Unknown action" };
     }
 
-    const resp = await sendRemoteCommand(cmd, { port });
+    let resp = await sendRemoteCommand(cmd, { port });
+    if (resp.ok && input.action === "encoder_press" && input.hold_ms !== undefined) {
+      await new Promise((r) => setTimeout(r, input.hold_ms));
+      resp = await sendRemoteCommand({ cmd: "encoder_release" }, { port });
+    }
 
     // A simulator that predates coordinate spaces ignores `space` and clicks
     // the window pixel — silently, at the wrong place. It also does not echo

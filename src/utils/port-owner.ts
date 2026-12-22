@@ -33,11 +33,25 @@ function listeningInodes(port: number): Set<string> {
   return inodes;
 }
 
+/** Windows: the listening rows of `netstat -ano` (a remote end of 0.0.0.0:0; the state's name is localised). */
+export function netstatListeners(text: string, port: number): number[] {
+  const pids = new Set<number>();
+  for (const line of text.split("\n")) {
+    const f = line.trim().split(/\s+/);
+    if (f[0] === "TCP" && f[1]?.endsWith(`:${port}`) && f[2] === "0.0.0.0:0") pids.add(Number(f.at(-1)));
+  }
+  return [...pids];
+}
+
 /**
  * PIDs that hold a listening socket on `port`. Linux walks /proc/<pid>/fd (only
  * processes of the same user are readable, which is the point); elsewhere lsof.
  */
 export function findPortOwnerPids(port: number): number[] {
+  if (process.platform === "win32") {
+    const r = spawnSync("netstat", ["-ano", "-p", "tcp"], { encoding: "utf-8", timeout: 5000 });
+    return netstatListeners(String(r.stdout ?? ""), port);
+  }
   if (process.platform !== "linux") {
     try {
       const r = spawnSync("lsof", ["-ti", `tcp:${port}`, "-sTCP:LISTEN"], { encoding: "utf-8", timeout: 5000 });

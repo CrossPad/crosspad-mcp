@@ -8,15 +8,16 @@ vi.mock("../utils/remote-client.js", () => ({
 }));
 
 import { sendRemoteCommand } from "../utils/remote-client.js";
-import { crosspadScreenshot, LCD_RECT } from "./screenshot.js";
-import { CROSSPAD_PC_ROOT } from "../config.js";
+import { crosspadScreenshot } from "./screenshot.js";
+import { simWorkDir } from "../config.js";
 import { encodePng, decodePng, RgbImage } from "../utils/png.js";
 
-// The emulator window, with a pixel planted at the LCD's top-left corner so a
-// crop that starts at the wrong row is visible rather than merely differently
-// sized. The simulator's own region="lcd" cuts at y=40 — 18 rows too high.
-const WIN_W = 490;
-const WIN_H = 714;
+// A window with a pixel planted at the panel's top-left corner, so a crop that
+// starts at the wrong place is visible rather than merely differently sized.
+const LCD_RECT = { x: 260, y: 155, width: 320, height: 240 };
+const GEOMETRY = { lcd_origin: [LCD_RECT.x, LCD_RECT.y], lcd_size: [LCD_RECT.width, LCD_RECT.height], scale: 1 };
+const WIN_W = 800;
+const WIN_H = 942;
 const MARK = [254, 1, 128];
 
 function window_(): Buffer {
@@ -46,7 +47,7 @@ const send = vi.mocked(sendRemoteCommand);
 beforeEach(() => {
   send.mockReset();
   // Stand in for the simulator: the picture comes back in the reply.
-  send.mockImplementation(async () => ({ ok: true, width: WIN_W, height: WIN_H, data: window_().toString("base64") }));
+  send.mockImplementation(async () => ({ ok: true, width: WIN_W, height: WIN_H, data: window_().toString("base64"), ...GEOMETRY }));
 });
 
 
@@ -58,7 +59,7 @@ describe("crosspadScreenshot region", () => {
     expect(r.region).toBe("full");
   });
 
-  it("never asks the simulator for its own lcd crop — that one is 18 px stale", async () => {
+  it("crops here rather than asking the simulator for its own lcd crop", async () => {
     await crosspadScreenshot(false, undefined, "lcd");
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).not.toHaveProperty("region");
@@ -130,7 +131,7 @@ describe("crosspadScreenshot region", () => {
     ["..", /^screenshot_\d+\.png$/],
   ])("keeps %j inside screenshots/", async (given, name) => {
     const r = await crosspadScreenshot(true, given);
-    expect(path.dirname(r.file_path!)).toBe(path.resolve(CROSSPAD_PC_ROOT, "screenshots"));
+    expect(path.dirname(r.file_path!)).toBe(path.resolve(simWorkDir(), "screenshots"));
     expect(path.basename(r.file_path!)).toMatch(name);
     fs.rmSync(r.file_path!, { force: true });
   });
@@ -139,7 +140,7 @@ describe("crosspadScreenshot region", () => {
     send.mockImplementation(async () => ({ ok: true, width: 1, height: 1, data: Buffer.from("#!/bin/sh\n").toString("base64") }));
     const r = await crosspadScreenshot(true, "not-a-picture.png");
     expect(r.success).toBe(false);
-    expect(fs.existsSync(path.join(CROSSPAD_PC_ROOT, "screenshots", "not-a-picture.png"))).toBe(false);
+    expect(fs.existsSync(path.join(simWorkDir(), "screenshots", "not-a-picture.png"))).toBe(false);
   });
 
   it("saves the crop under the path it returns", async () => {
@@ -152,10 +153,18 @@ describe("crosspadScreenshot region", () => {
     fs.rmSync(r.file_path!, { force: true });
   });
 
+  it("guesses no geometry: without it there is no lcd crop", async () => {
+    send.mockImplementation(async () => ({ ok: true, width: WIN_W, height: WIN_H, data: window_().toString("base64") }));
+    expect((await crosspadScreenshot(false)).lcd_origin).toBeUndefined();
+    const lcd = await crosspadScreenshot(false, undefined, "lcd");
+    expect(lcd.success).toBe(false);
+    expect(lcd.error).toMatch(/does not say where its LCD is/);
+  });
+
   it("reports a window too small to hold the panel instead of returning a broken image", async () => {
     send.mockImplementation(async () => {
       const png = encodePng({ width: 100, height: 100, data: Buffer.alloc(100 * 100 * 3) });
-      return { ok: true, width: 100, height: 100, data: png.toString("base64") };
+      return { ok: true, width: 100, height: 100, data: png.toString("base64"), ...GEOMETRY };
     });
     const r = await crosspadScreenshot(false, undefined, "lcd");
     expect(r.success).toBe(false);

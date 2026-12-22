@@ -128,7 +128,7 @@ describe("crosspad_midi target=sim", () => {
       { target: "sim", type: "note_on", channel: 0, note: 60 },
       fakeExtra(),
     );
-    expect(send).toHaveBeenCalledWith({ cmd: "midi_note_on", channel: 0, note: 60, velocity: 127 });
+    expect(send).toHaveBeenCalledWith({ cmd: "midi_note_on", channel: 0, note: 60, velocity: 127 }, { port: undefined });
     expect(r.structuredContent).toMatchObject({ success: true, target: "sim", type: "note_on" });
     expect(d.calls).toHaveLength(0);
   });

@@ -10,23 +10,10 @@ import { cropPng } from "../utils/png.js";
 import fs from "fs";
 import path from "path";
 import { z } from "zod";
-import { CROSSPAD_PC_ROOT } from "../config.js";
+import { simWorkDir } from "../config.js";
 
-/** What to capture: the whole emulator window, or only the 320x240 panel. */
+/** What to capture: the whole window, or only the LCD panel. */
 export type ScreenshotRegion = "full" | "lcd";
-
-/**
- * Where the LCD panel sits inside the emulator window, from
- * Stm32EmuWindow.hpp: LCD_X = (490 - 320) / 2, LCD_Y = 58, at zoom 1.
- *
- * A current simulator reports its own geometry in every screenshot reply
- * (`lcd_origin`, `lcd_size`, `scale`) and that is what the crop uses; this
- * constant is the fallback for a simulator that predates the field, whose own
- * `region: "lcd"` also cropped 18 rows too high and came back black now and
- * then — which is why the panel is always cut out of a full-window capture here
- * rather than requested.
- */
-export const LCD_RECT = { x: 85, y: 58, width: 320, height: 240 } as const;
 
 /** The panel's place in a full-window capture, in capture pixels. */
 export interface LcdGeometry {
@@ -43,10 +30,13 @@ const LcdGeometrySchema = z.object({
   scale: z.number().positive(),
 });
 
-/** Geometry the simulator reported, or the zoom-1 layout if it reported none. */
-export function lcdGeometryOf(resp: Record<string, unknown>): LcdGeometry {
+/**
+ * Where the reply says the panel is. There is no fallback: the window's size and
+ * layout vary (device window scaled or not, --lcd, --fullscreen, --hires).
+ */
+export function lcdGeometryOf(resp: Record<string, unknown>): LcdGeometry | null {
   const g = LcdGeometrySchema.safeParse(resp);
-  if (!g.success) return { ...LCD_RECT, scale: 1 };
+  if (!g.success) return null;
   return {
     x: g.data.lcd_origin[0],
     y: g.data.lcd_origin[1],
@@ -81,20 +71,20 @@ export interface ScreenshotResult {
   region?: ScreenshotRegion;
   /** Where the panel's top-left pixel is in the returned image ([0, 0] for region "lcd"). */
   lcd_origin?: [number, number];
-  /** Capture pixels per LCD pixel (the SDL window zoom). */
+  /** Capture pixels per display pixel (the SDL window zoom). */
   scale?: number;
   error?: string;
 }
 
 /**
- * <crosspad-pc>/screenshots/<name>. Both kinds of separator count, whatever the
+ * <crosspad-pc>/screenshots/<name> (a temp dir without a checkout). Both kinds of separator count, whatever the
  * host, and a name that is not a plain one gets the generated name instead.
  */
 function screenshotPath(filename: string | undefined): string {
   const base = path.posix.basename((filename ?? "").replace(/\\/g, "/"));
   const named = /\.png$/i.test(base) ? base : `${base}.png`;
   const name = base && /^(?!\.)[\w.-]+\.png$/i.test(named) ? named : `screenshot_${Date.now()}.png`;
-  const dir = path.resolve(CROSSPAD_PC_ROOT, "screenshots");
+  const dir = path.resolve(simWorkDir(), "screenshots");
   const file = path.resolve(dir, name);
   if (path.dirname(file) !== dir) throw new Error(`screenshot name leaves ${dir}`);
   fs.mkdirSync(dir, { recursive: true });
@@ -139,8 +129,11 @@ export async function crosspadScreenshot(
     if (!png.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
       return { success: false, error: "Simulator returned malformed screenshot response: the data is not a PNG" };
     }
-    let origin: [number, number] = [geometry.x, geometry.y];
+    let origin: [number, number] | undefined = geometry ? [geometry.x, geometry.y] : undefined;
     if (region === "lcd") {
+      if (!geometry) {
+        return { success: false, error: "This simulator does not say where its LCD is in the picture; rebuild crosspad-pc, or use region='full'." };
+      }
       try {
         png = cropToLcd(png, geometry);
       } catch (e: any) {
@@ -150,7 +143,7 @@ export async function crosspadScreenshot(
       origin = [0, 0];
     }
 
-    const result: ScreenshotResult = { success: true, width, height, format: "png", region, lcd_origin: origin, scale: geometry.scale };
+    const result: ScreenshotResult = { success: true, width, height, format: "png", region, lcd_origin: origin, scale: geometry?.scale };
     if (!saveToFile) return { ...result, data_base64: png.toString("base64") };
     const filePath = screenshotPath(filename);
     fs.writeFileSync(filePath, png);

@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { spawn, type ChildProcess } from "child_process";
-import { findPortOwnerPids } from "./port-owner.js";
+import { findPortOwnerPids, netstatListeners } from "./port-owner.js";
 
 const linuxIt = process.platform === "linux" ? it : it.skip;
 
@@ -27,5 +27,12 @@ describe("findPortOwnerPids", () => {
     child!.kill();
     await new Promise((r) => child!.once("exit", r));
     expect(findPortOwnerPids(port)).toEqual([]);
+  });
+});
+
+describe("netstatListeners", () => {
+  it("takes the listening rows of the port, whatever the state is called", () => {
+    const text = "  TCP    127.0.0.1:19909   0.0.0.0:0        ABHOREN    4321\r\n  TCP    127.0.0.1:19909   127.0.0.1:50000  ESTABLISHED  7\r\n  TCP    127.0.0.1:199090  0.0.0.0:0  LISTENING  8\r\n";
+    expect(netstatListeners(text, 19909)).toEqual([4321]);
   });
 });

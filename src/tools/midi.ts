@@ -38,8 +38,8 @@ export interface MidiSendResult {
 /**
  * Send a MIDI event to the running simulator.
  */
-export async function crosspadMidiSend(params: MidiSendParams): Promise<MidiSendResult> {
-  const running = await isSimulatorRunning();
+export async function crosspadMidiSend(params: MidiSendParams, port?: number): Promise<MidiSendResult> {
+  const running = await isSimulatorRunning(port);
   if (!running) {
     return {
       success: false,
@@ -132,7 +132,7 @@ export async function crosspadMidiSend(params: MidiSendParams): Promise<MidiSend
   }
 
   try {
-    const resp = await sendRemoteCommand(cmd);
+    const resp = await sendRemoteCommand(cmd, { port });
     return {
       success: resp.ok === true,
       type: params.type,
@@ -195,6 +195,7 @@ export const MidiInputShape = {
   cc_num: z.number().int().min(0).max(127).optional().describe("sim/cc: controller number."),
   value: z.number().int().min(0).max(127).optional().describe("sim/cc: controller value."),
   program: z.number().int().min(0).max(127).optional().describe("sim/program_change: program number."),
+  port: z.number().int().min(1).max(65535).optional().describe("sim: control port (default CROSSPAD_REMOTE_PORT or 19840)."),
 };
 
 export const MidiInput = z.discriminatedUnion("target", [
@@ -219,6 +220,7 @@ export const MidiInput = z.discriminatedUnion("target", [
     cc_num: z.number().int().min(0).max(127).optional(),
     value: z.number().int().min(0).max(127).optional(),
     program: z.number().int().min(0).max(127).optional(),
+    port: z.number().int().min(1).max(65535).optional(),
   }),
 ]);
 export type MidiArgs = z.infer<typeof MidiInput>;
@@ -312,7 +314,7 @@ async function runSim(args: Extract<MidiArgs, { target: "sim" }>): Promise<ToolR
     cc_num: args.cc_num,
     value: args.value,
     program: args.program,
-  });
+  }, args.port);
   return jsonResponse({ target: "sim", ...sent });
 }
 
