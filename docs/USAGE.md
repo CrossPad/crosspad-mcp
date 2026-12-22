@@ -238,6 +238,7 @@ is not on disk has none.
 | `IDF_PATH` | `~/esp/esp-idf` if present | ESP-IDF SDK |
 | `VCPKG_ROOT`, `VCVARSALL` | `~/vcpkg` (`C:/vcpkg`), VS 2022 Community's `vcvarsall.bat` | PC build dependencies; `VCVARSALL` on Windows only |
 | `CROSSPAD_CLANGD`, `STM32_PROG` | on `PATH` | clangd for `crosspad_symbol`; `STM32_Programmer_CLI` for STM flashing (config `stm_programmer_cli` wins) |
+| `CROSSPAD_BIN` | the build in `CROSSPAD_PC_ROOT`, else an installed CrossPad | The simulator `crosspad_run` and the runtime app actions start |
 | `CROSSPAD_REMOTE_HOST`, `CROSSPAD_REMOTE_PORT` | `127.0.0.1`, `19840` | The simulator's control port |
 | `CROSSPAD_TOOLSETS` | every toolset | As `--toolsets` |
 | `CROSSPAD_MCP_POLICY`, `CROSSPAD_MCP_POLICY_FILE` | unset, `~/.config/crosspad-mcp/policy.json` | Policy mode (only stricter) and file ([Confirmation](#confirmation)) |
