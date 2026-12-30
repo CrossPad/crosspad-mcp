@@ -975,7 +975,7 @@ describe("sim toolset input schemas", () => {
 
   it("crosspad_settings_set takes a boolean as well as a number", async () => {
     const value = (await schemaOf("crosspad_settings_set")).properties.value;
-    const types = (value.anyOf ?? [value]).map((v: any) => v.type);
+    const types = (value.anyOf ?? [value]).flatMap((v: any) => v.type);   // zod writes anyOf or a type list, by version
     expect(types).toContain("number");
     expect(types).toContain("boolean");
   });
