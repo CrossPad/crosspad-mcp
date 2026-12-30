@@ -6,6 +6,12 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
+## [12.1.0] — 2026-12-30
+
+**Upgrading:** no tool is removed or renamed. If a script turns the simulator's
+encoder with `crosspad_input action=encoder_rotate`, check the sign of `delta`:
+it now turns the way the documentation says (see Changed).
+
 ### Security
 
 - Dependencies past their published advisories: `ws` 8.23, `zod` 4.6.6 and
