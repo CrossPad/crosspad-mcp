@@ -112,12 +112,15 @@ export function getTail(output: string, n: number): string[] {
   return output.split("\n").filter(l => l.trim()).slice(-n);
 }
 
+/** A first build is ~2000 files: 18 min measured on a 12-thread Windows laptop. */
+const BUILD_TIMEOUT_MS = 45 * 60_000;
+
 async function runIdfCmd(
   cmd: string,
   onLine: OnLine | undefined,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<{ stdout: string; stderr: string; success: boolean }> {
+): Promise<{ stdout: string; stderr: string; success: boolean; timedOut?: boolean }> {
   if (onLine) {
     const r = await runIdfStream(cmd, CROSSPAD_IDF_ROOT, onLine, timeoutMs, signal);
     return r;
@@ -196,9 +199,12 @@ export async function crosspadIdfBuild(
 
   onLine?.("stdout", "[idf] Building...");
 
-  const r = await runIdfCmd(`idf.py ${a} build`, onLine, 600_000, signal);
+  const r = await runIdfCmd(`idf.py ${a} build`, onLine, BUILD_TIMEOUT_MS, signal);
   const combined = r.stdout + "\n" + r.stderr;
   const errors = parseErrors(combined);
+  if (r.timedOut) {
+    errors.push(`The build was stopped at the ${BUILD_TIMEOUT_MS / 60_000} min limit, not by an error in the code. Run it again: it goes on from what is built.`);
+  }
   const warnings = parseWarnings(combined);
 
   const result: IdfBuildResult = {

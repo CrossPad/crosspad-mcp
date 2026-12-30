@@ -47,6 +47,24 @@ describe("crosspadIdfBuild — board resolution failures", () => {
   });
 });
 
+describe("crosspadIdfBuild — time limit", () => {
+  it("names the limit when it, not an error, ended the build", async () => {
+    vi.mocked(resolveBoard).mockResolvedValueOnce({
+      rev: "v2", source: "explicit", device: null, pcb: null, fw_rev: null,
+      build_dir: "build_v2", sdkconfig: "sdkconfig.v2", mismatch: false,
+    } as any);
+    vi.mocked(runIdfStream).mockResolvedValue({
+      success: false, stdout: "[1/2] Building", stderr: "", exitCode: -1, durationMs: 1, timedOut: true,
+    });
+    const result = await crosspadIdfBuild("build", () => {});
+    expect(result.success).toBe(false);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("45 min limit");
+    // An 18 min first build has to fit.
+    expect(vi.mocked(runIdfStream).mock.calls.at(-1)![3]).toBeGreaterThan(18 * 60_000);
+  });
+});
+
 describe("parseErrors (IDF build)", () => {
   it("extracts GCC compile errors", () => {
     const output = `

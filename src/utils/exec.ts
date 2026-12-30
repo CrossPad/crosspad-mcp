@@ -66,6 +66,8 @@ export interface ExecResult {
   stderr: string;
   exitCode: number;
   durationMs: number;
+  /** Set when the call's own time limit ended it. */
+  timedOut?: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -178,9 +180,11 @@ function spawnStreaming(
     let stderrBuf = "";
     let killed = false;
     let cancelled = false;
+    let timedOut = false;
 
     const timer = setTimeout(() => {
       killed = true;
+      timedOut = true;
       child.kill("SIGTERM");
     }, timeoutMs);
 
@@ -229,6 +233,7 @@ function spawnStreaming(
         stderr: normalizeLineEndings(cancelled ? stderr + "\n[cancelled]" : stderr),
         exitCode: killed ? -1 : (code ?? 1),
         durationMs: Date.now() - start,
+        ...(timedOut && !cancelled ? { timedOut } : {}),
       });
     });
 
