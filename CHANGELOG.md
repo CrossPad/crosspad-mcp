@@ -41,6 +41,9 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ### Fixed
 
+- `crosspad_build platform=idf` allows 45 min instead of 10: a first build on Windows
+  takes about 18 and came back as a failure with no errors. A build that does hit
+  the limit now says so in `errors`.
 - `crosspad_kill` on Windows (`netstat`), and on kit builds holding a port.
 - `crosspad_build platform=pc` no longer names a vcpkg toolchain that is not there.
 
