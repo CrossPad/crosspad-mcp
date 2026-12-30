@@ -49,19 +49,23 @@ export interface MonitorResult {
  * Build a Python script that reads from serial port for a given duration.
  * Uses pyserial (available in IDF venv). No TTY dependency.
  */
-function buildSerialReaderScript(port: string, timeoutSeconds: number, resetToBoot = false): string {
+export function buildSerialReaderScript(port: string, timeoutSeconds: number, resetToBoot = false): string {
   // Escape for embedding in shell command
   const escapedPort = port.replace(/'/g, "\\'");
   // Reset-to-run sequence via the STM bridge / esptool truth table:
   //   DTR=0 → ESP IO0 high (run mode, NOT download), then pulse RTS to reset.
   // This makes the capture start at boot t=0 instead of mid-run. Same DTR/RTS
-  // toggling esptool does on every connect.
+  // toggling esptool does on every connect. Windows' usbser.sys sends an RTS
+  // change only with the next DTR write, so each one is followed by it (as in
+  // esptool); without that the board stays in reset until the port is closed.
   const reset = resetToBoot
     ? [
         "ser.dtr = False",
         "ser.rts = True",
+        "ser.dtr = ser.dtr",
         "time.sleep(0.1)",
         "ser.rts = False",
+        "ser.dtr = ser.dtr",
         "ser.reset_input_buffer()",
       ]
     : [];
@@ -163,9 +167,14 @@ export async function crosspadIdfMonitor(
     let totalLines = 0;
     let truncated = false;
     let stdoutBuf = "";
+    let stderrBuf = "";
 
-    // Run Python script with IDF env (has pyserial on PATH)
-    const child = spawn("python3", ["-c", script], {
+    // Run Python script with IDF env (has pyserial on PATH). On Windows the
+    // IDF venv only ships "python" — there "python3" resolves to the Microsoft
+    // Store alias stub, which exits without running anything, so the capture
+    // came back empty with nothing to explain it.
+    const python = IS_WINDOWS ? "python" : "python3";
+    const child = spawn(python, ["-c", script], {
       env,
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],
@@ -223,6 +232,7 @@ export async function crosspadIdfMonitor(
 
     child.stderr?.on("data", (chunk: Buffer) => {
       const text = chunk.toString();
+      stderrBuf += text;
       for (const sline of text.split("\n")) {
         if (sline.trim()) {
           onLine?.("stderr", sline.replace(/\r/g, ""));
@@ -240,13 +250,20 @@ export async function crosspadIdfMonitor(
       const duration = (Date.now() - startTime) / 1000;
       onLine?.("stdout", `[idf-monitor] Captured ${lines.length} lines in ${duration.toFixed(1)}s`);
 
+      const ok = code === 0 || lines.length > 0;
       resolve({
-        success: code === 0 || lines.length > 0,
+        success: ok,
         port: targetPort,
         duration_seconds: duration,
         lines,
         line_count: totalLines,
         truncated,
+        // A failed capture with nothing to show is unactionable — say why the
+        // reader exited instead of returning a bare success:false.
+        ...(ok ? {} : {
+          error: `${python} exited with code ${code} after ${duration.toFixed(1)}s without capturing any line`
+            + (stderrBuf.trim() ? `: ${stderrBuf.trim().split("\n").slice(-3).join(" | ")}` : ""),
+        }),
       });
     });
 

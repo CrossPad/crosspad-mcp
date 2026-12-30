@@ -6,6 +6,12 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ## [Unreleased]
 
+## [12.1.0] — 2026-12-30
+
+**Upgrading:** no tool is removed or renamed. If a script turns the simulator's
+encoder with `crosspad_input action=encoder_rotate`, check the sign of `delta`:
+it now turns the way the documentation says (see Changed).
+
 ### Security
 
 - Dependencies past their published advisories: `ws` 8.23, `zod` 4.6.6 and
@@ -49,6 +55,10 @@ All notable changes to crosspad-mcp-server. Format follows
 - `crosspad_build platform=idf` allows 45 min instead of 10: a first build on Windows
   takes about 18 and came back as a failure with no errors. A build that does hit
   the limit now says so in `errors`.
+- `crosspad_log target=idf` on Windows: it started the Microsoft Store's
+  `python3` placeholder and came back empty; it now runs ESP-IDF's Python, and a
+  failed capture says why. `reset_to_boot` there held the board in reset for the
+  whole capture; it now shows the boot log from the first line.
 - `crosspad_kill` on Windows (`netstat`), and on kit builds holding a port.
 - `crosspad_build platform=pc` no longer names a vcpkg toolchain that is not there.
 
