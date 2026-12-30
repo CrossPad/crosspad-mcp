@@ -8,6 +8,11 @@ All notable changes to crosspad-mcp-server. Format follows
 
 ### Security
 
+- Dependencies past their published advisories: `ws` 8.23, `zod` 4.6.6 and
+  `hono` 4.13.26 as the minimum, vitest and vite for the tests. With this `zod`
+  the listed schemas write several plain types as `"type": ["number", "boolean"]`
+  instead of `anyOf`, and a pair states its length; what the tools accept and
+  return is the same.
 - `crosspad_screenshot` no longer asks the simulator to write the PNG to a path:
   it takes the picture from the reply and writes the file itself (same
   directory, name sanitising and result). The simulator's control port is open
